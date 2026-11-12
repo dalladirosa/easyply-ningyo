@@ -1,4 +1,5 @@
 mod hover;
+mod instance;
 mod popover;
 mod seed;
 mod tray;
@@ -9,7 +10,7 @@ use hover::{HoverAction, HoverTracker, Zone};
 use ningyo_core::{icon_state, open_or_reset, IconState, Store};
 use popover::snapshot::{now_secs, Snapshot};
 use popover::{PopoverView, Signals};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tray_icon::TrayIconEvent;
@@ -38,23 +39,34 @@ fn icon_override() -> Option<IconState> {
     })
 }
 
-/// Dev default; the real location is chosen later.
+/// `NINGYO_DB` (dev and tests) or `~/Library/Application Support/ningyo/ningyo.sqlite3`.
 fn db_path() -> PathBuf {
-    std::env::var_os("NINGYO_DB")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("ningyo-dev.sqlite3"))
+    if let Some(path) = std::env::var_os("NINGYO_DB") {
+        return PathBuf::from(path);
+    }
+    let Some(home) = std::env::var_os("HOME") else {
+        eprintln!("ningyo: HOME is not set; set NINGYO_DB to choose a database file");
+        std::process::exit(1);
+    };
+    PathBuf::from(home).join("Library/Application Support/ningyo/ningyo.sqlite3")
 }
 
-fn open_store() -> Rc<Store> {
+/// Exits before any UI exists if another instance holds the lock next to the database.
+fn open_store(path: &Path) -> (Rc<Store>, instance::InstanceLock) {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let lock = instance::acquire_instance_lock(dir).unwrap_or_else(|e| {
+        eprintln!("ningyo: {e} (lock in {}); exiting", dir.display());
+        std::process::exit(1);
+    });
     let now = now_secs();
-    let store = open_or_reset(&db_path(), now).unwrap_or_else(|e| {
-        eprintln!("cannot open {}: {e}", db_path().display());
+    let store = open_or_reset(path, now).unwrap_or_else(|e| {
+        eprintln!("cannot open {}: {e}", path.display());
         std::process::exit(1);
     });
     if let Err(e) = seed::seed_if_empty(&store, now) {
         eprintln!("seed failed: {e}");
     }
-    Rc::new(store)
+    (Rc::new(store), lock)
 }
 
 /// `cx.update` wraps the closure's own `Result` (e.g. `handle.update`) in an outer one for
@@ -181,7 +193,7 @@ impl Shell {
 
 fn main() {
     Application::new().run(|cx: &mut App| {
-        let store = open_store();
+        let (store, lock) = open_store(&db_path());
         let first = Snapshot::load(&store);
         let override_state = icon_override();
         let state = override_state.unwrap_or_else(|| icon_state(&first.apps, first.running));
@@ -196,6 +208,7 @@ fn main() {
             signals: Rc::new(Signals::default()),
         };
         cx.spawn(async move |cx| {
+            let _lock = lock; // held for the process lifetime: this loop never returns
             let auto = auto_open();
             let mut icon: Option<Zone> = None;
             if auto {

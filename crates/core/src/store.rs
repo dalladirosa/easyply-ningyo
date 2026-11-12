@@ -228,14 +228,31 @@ impl Store {
     }
 }
 
-/// Opens the store; a corrupt file is renamed to `<name>.corrupt-<now>` (bytes kept)
-/// and replaced with a fresh store.
+/// `PRAGMA quick_check` answers `ok` for a healthy file and one row per problem otherwise.
+fn check_verdict(first_row: &str) -> Result<(), StoreError> {
+    if first_row == "ok" { Ok(()) } else { Err(StoreError::Corrupt) }
+}
+
+/// First free `<name>.corrupt-<now>`, then `-1`, `-2`, ... so earlier evidence is never overwritten.
+fn corrupt_target(path: &Path, now: i64) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let free = |suffix: String| path.with_file_name(format!("{name}.corrupt-{now}{suffix}"));
+    (0..).map(|n| free(if n == 0 { String::new() } else { format!("-{n}") })).find(|p| !p.exists()).unwrap_or_else(|| free(String::new()))
+}
+
+/// Opens the store, creating missing parent directories. A file that is not a database or
+/// fails `PRAGMA quick_check` is renamed aside (bytes kept) and replaced with a fresh store.
 pub fn open_or_reset(path: &Path, now: i64) -> Result<Store, StoreError> {
-    match Store::open(path) {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| StoreError::Sql(format!("cannot create {}: {e}", dir.display())))?;
+    }
+    let opened = Store::open(path).and_then(|store| {
+        let first: String = store.conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        check_verdict(&first).map(|()| store)
+    });
+    match opened {
         Err(StoreError::Corrupt) => {
-            let mut name = path.file_name().unwrap_or_default().to_os_string();
-            name.push(format!(".corrupt-{now}"));
-            let moved: PathBuf = path.with_file_name(name);
+            let moved = corrupt_target(path, now);
             std::fs::rename(path, &moved)
                 .map_err(|e| StoreError::Sql(format!("cannot move corrupt store aside: {e}")))?;
             eprintln!(
@@ -409,6 +426,50 @@ mod tests {
         let store = open_or_reset(&path, 5).unwrap();
         assert_eq!(store.list().unwrap().len(), 1);
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn open_or_reset_creates_parent_dir() {
+        let dir = TempDir::new("parent");
+        let path = dir.0.join("a").join("b").join("store.db");
+        let store = open_or_reset(&path, 1).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn rename_target_collision_keeps_both_files() {
+        let dir = TempDir::new("collide");
+        let path = dir.0.join("store.db");
+        for round in 0..3u8 {
+            std::fs::write(&path, [b'x', round].repeat(300)).unwrap();
+            open_or_reset(&path, 77).unwrap();
+        }
+        for (suffix, round) in [("", 0u8), ("-1", 1), ("-2", 2)] {
+            let moved = dir.0.join(format!("store.db.corrupt-77{suffix}"));
+            assert!(std::fs::read(&moved).unwrap() == [b'x', round].repeat(300), "{suffix}");
+        }
+    }
+
+    #[test]
+    fn quick_check_failure_is_corrupt() {
+        let dir = TempDir::new("quick");
+        let path = dir.0.join("store.db");
+        let store = Store::open(&path).unwrap();
+        for i in 0..300 {
+            store.insert(&NewApplication { company: format!("Co {i}"), role: "x".repeat(80), match_pct: 1 }, i).unwrap();
+        }
+        drop(store);
+        // Valid header and schema page, damaged table pages: only quick_check can notice.
+        let mut bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 4096 * 4);
+        bytes[4096 * 2..4096 * 4].fill(0xFF);
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(Store::open(&path).is_ok(), "plain open does not notice the damage");
+
+        let store = open_or_reset(&path, 9).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert!(std::fs::read(dir.0.join("store.db.corrupt-9")).unwrap() == bytes);
     }
 
     #[test]
