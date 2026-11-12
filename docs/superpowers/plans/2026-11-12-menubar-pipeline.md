@@ -297,3 +297,29 @@ scripts/dev/glide.py                copy of spike/gpui-menubar/tools/glide.py
 - **Spec coverage:** menu bar item and icon states (Tasks 2, 6), hover for detail (Tasks 5, 7), popover tabs and Pipeline content (Task 7), slim needs-you banner with inline answer and saved answers (Tasks 3, 8), "Pip is running" switch (Tasks 3, 7), local SQLite and recovery (Tasks 3, 9), spike-derived constraints (Global Constraints, Tasks 5 to 7, 9). Not here by design: rules, profile, CVs, discovery, Send, Gmail (plans 2 to 4), and the daily cap enforcement (needs the agent). The good-news green icon and the flash after a submission are covered by icon state only; the brief "submitted" flash is deferred to plan 4 with Send.
 - **Placeholders to settle in later plans:** daily goal 17 and the Pip artwork are placeholders from the mockup.
 - **Known gaps I could not close here:** keyboard input in a non-key GPUI popup (Task 8 has the fallback), real-mouse behaviour (the spike used synthetic events), second monitor, auto-hidden menu bar and full-screen apps; Task 7 Step 5 and Task 8 Step 5 are the first real checks.
+
+---
+
+## Follow-ups after plan 1 (from the review ledger; nothing here blocks plan 1)
+
+**For plan 2 (profile, CV, agent writes rows):**
+- One undecodable status row makes `Store::list()` fail for every row (`store.rs`); make `list` skip-and-log bad rows.
+- Terminal-stage and `ask`/`with_outcome`-from-`NeedsYou` transitions in `model.rs` have no tests; precedence pairs in `icon_state` and most Idle statuses are untested.
+- Store read errors show "Pip is paused" in the popover (`snapshot.rs`); show an error state instead.
+- `Store::acknowledge` is never called, so an Interview keeps the icon green forever; decide what acknowledges good news (plan 4, Gmail status).
+
+**For the Needs-you tab plan:**
+- Draft answers are lost when the popover closes; keep the draft in `Shell` keyed by application id. Also: a still-focused field is not re-armed after the 60 s idle release; no paste or IME input; caret hidden when the draft overflows the 170 px field; no draft length cap; "+N more" and role text clip on long company names; job rows clip without "…".
+- Needs-you ordering tie on equal `updated_at` should break by id; `set_snapshot` compares `app_id` only, so a re-asked question keeps the old draft.
+- `type_text.py`: non-ASCII digit raises a traceback. `click_at.py` trusts the caller's `--within` rectangle; before the next scripted session, check the window owner under the point (`CGWindowListCopyWindowInfo`).
+
+**Platform and packaging (before anyone else installs this):**
+- Main display only: the tray rect uses the icon window's scale and the popover is clamped to the main display (`tray.rs`, `popover/mod.rs` `zone_for`). Documented in the README.
+- The icon can be hidden behind the notch on a crowded menu bar; no fallback yet (a global hotkey or a Dock/app-window entry would give one).
+- No Quit item; GPUI uses the Regular activation policy so a Dock icon likely appears (read from source, not seen).
+- Corruption warnings go to stderr only; a Finder-launched app has no log sink.
+- DB file is created before it is chmodded 0600 (umask window outside the default 0700 directory); pre-create with `OpenOptions::mode(0o600)`.
+- Dev switches (`NINGYO_ICON_STATE`, `NINGYO_AUTO_OPEN`, `NINGYO_SEED`, `NINGYO_DB`) live in production paths; gate them behind a debug feature later.
+- Idle loop wakes every 100 ms for states that do not animate (`main.rs`); tick only while Working or NeedsYou.
+- Minor: `NINGYO_SEED` with a non-`1` value logs a misleading "ignored" line when an override is set; `needs_pointer`, `tighten = source == Default` and the `seed_allowed` wiring in `open_store` are not covered by a test.
+- Core test coverage against the 80 percent target was not measured (no coverage tool installed).
