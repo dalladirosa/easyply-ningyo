@@ -51,6 +51,12 @@ impl HoverTracker {
         }
     }
 
+    /// Back to the closed state, for when the window went away without the tracker closing it.
+    pub fn reset(&mut self) {
+        self.open = false;
+        self.outside_since = None;
+    }
+
     /// `popover` is only passed while the popover is open; `None` while open means icon-only.
     pub fn update(
         &mut self,
@@ -188,6 +194,26 @@ mod tests {
         assert_eq!(t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)), HoverAction::Close);
         assert_eq!(t.update(ms(base, 600), AWAY, &ICON, None), HoverAction::None);
         assert_eq!(t.update(ms(base, 700), ON_ICON, &ICON, None), HoverAction::Open);
+    }
+
+    #[test]
+    fn reset_allows_reopen_after_external_close() {
+        let (mut t, base) = opened();
+        t.reset();
+        assert_eq!(t.update(ms(base, 100), ON_ICON, &ICON, None), HoverAction::Open);
+    }
+
+    #[test]
+    fn reset_clears_outside_timer() {
+        let (mut t, base) = opened();
+        assert_eq!(t.update(ms(base, 100), AWAY, &ICON, None), HoverAction::None);
+        assert_eq!(t.update(ms(base, 400), AWAY, &ICON, None), HoverAction::None);
+        t.reset();
+        assert_eq!(t.update(ms(base, 410), ON_ICON, &ICON, None), HoverAction::Open);
+        // A stale timer from 100 ms would fire here; a fresh one started at 700 ms does not.
+        assert_eq!(t.update(ms(base, 700), AWAY, &ICON, None), HoverAction::None);
+        assert_eq!(t.update(ms(base, 1000), AWAY, &ICON, None), HoverAction::None);
+        assert_eq!(t.update(ms(base, 1100), AWAY, &ICON, None), HoverAction::Close);
     }
 
     #[test]

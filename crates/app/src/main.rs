@@ -85,6 +85,7 @@ struct Shell {
     state: IconState,
     frame: u32,
     window: Option<WindowHandle<PopoverView>>,
+    tracker: HoverTracker,
 }
 
 impl Shell {
@@ -97,39 +98,39 @@ impl Shell {
             let fresh = snap.clone();
             if cx.update(|cx| handle.update(cx, |view, _, cx| view.set_snapshot(fresh, cx))).is_err() {
                 self.window = None;
+                self.tracker.reset();
             }
         }
         snap
     }
 
-    /// False when no window could be opened.
-    fn open(&mut self, cx: &AsyncApp, icon: &Zone) -> bool {
+    fn open(&mut self, cx: &AsyncApp, icon: &Zone) {
         let snap = self.refresh(cx);
         let store = self.store.clone();
         match cx.update(|cx| popover::open(cx, icon, store, snap)) {
             Ok(Ok(handle)) => {
                 self.window = Some(handle);
                 println!("open");
-                true
             }
             Ok(Err(e)) => {
                 eprintln!("popover: cannot open window: {e}");
-                false
+                self.tracker.reset();
             }
             Err(e) => {
                 eprintln!("popover: app is gone: {e}");
-                false
+                self.tracker.reset();
             }
         }
     }
 
     fn close(&mut self, cx: &AsyncApp) {
+        self.tracker.reset();
         if let Some(handle) = self.window.take() {
             if let Err(e) = cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())) {
                 eprintln!("popover: cannot close window: {e}");
             }
+            println!("closed");
         }
-        println!("closed");
     }
 
     fn animate(&mut self) {
@@ -153,9 +154,9 @@ fn main() {
             state,
             frame: 0,
             window: None,
+            tracker: HoverTracker::new(HOVER_GRACE),
         };
         cx.spawn(async move |cx| {
-            let mut tracker = HoverTracker::new(HOVER_GRACE);
             let mut icon: Option<Zone> = None;
             let (mut last_refresh, mut last_frame) = (Instant::now(), Instant::now());
             loop {
@@ -167,12 +168,9 @@ fn main() {
                     // Only an Enter event may open it; once open, polling decides when to close.
                     let zone = shell.window.map(|_| popover::zone_for(icon, screen_width()));
                     if shell.window.is_some() || entered {
-                        match tracker.update(now, p, icon, zone.as_ref()) {
+                        match shell.tracker.update(now, p, icon, zone.as_ref()) {
                             HoverAction::Open => {
-                                // No window means nothing to close; let the next Enter try again.
-                                if !shell.open(cx, icon) {
-                                    tracker = HoverTracker::new(HOVER_GRACE);
-                                }
+                                shell.open(cx, icon);
                             }
                             HoverAction::Close => shell.close(cx),
                             HoverAction::None => {}
