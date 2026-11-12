@@ -27,7 +27,7 @@ fn main() {
             let mut frame = 0_u32;
             loop {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
-                if state == IconState::Working {
+                if matches!(state, IconState::Working | IconState::NeedsYou(_)) {
                     frame = frame.wrapping_add(1);
                     tray::set_state(&tray, state, frame);
                 }

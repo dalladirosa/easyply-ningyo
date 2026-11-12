@@ -7,6 +7,8 @@ use std::f32::consts::TAU;
 const ORANGE: [f32; 3] = [255.0, 154.0, 60.0];
 const GREEN: [f32; 3] = [52.0, 211.0, 153.0];
 const RED: [f32; 3] = [225.0, 29.0, 72.0];
+/// Idle is a template image: black, alpha only; macOS tints it for the menu bar.
+const TEMPLATE_BLACK: [f32; 3] = [0.0, 0.0, 0.0];
 const DARK_GREY: [f32; 3] = [60.0, 60.0, 67.0];
 const INK: [f32; 3] = [26.0, 15.0, 5.0];
 
@@ -30,7 +32,7 @@ pub fn render_icon(state: IconState, size_px: u32, frame: u32) -> Vec<u8> {
 fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
     let mut c = [0.0_f32; 4];
     match state {
-        IconState::Idle => paint(&mut c, outline(plane_sd(p, 0.9), 2.0 / px), DARK_GREY, px),
+        IconState::Idle => paint(&mut c, outline(plane_sd(p, 0.9), 2.0 / px), TEMPLATE_BLACK, px),
         IconState::Working => {
             let start = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
             paint(&mut c, plane_sd(p, 0.55), DARK_GREY, px);
@@ -40,7 +42,9 @@ fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
             paint(&mut c, square_sd(p), ORANGE, px);
             paint(&mut c, outline(plane_sd(p, 0.6), 2.0 / px), INK, px);
             if n > 0 {
-                paint(&mut c, dist(p, (0.76, 0.24)) - 0.17, RED, px);
+                // Pulse: the badge breathes over the same 12-frame cycle as the working ring.
+                let phase = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
+                paint(&mut c, dist(p, (0.76, 0.24)) - (0.17 + 0.03 * phase.cos()), RED, px);
             }
         }
         IconState::GoodNews => {
@@ -153,6 +157,28 @@ mod tests {
         let buf = render_icon(IconState::Idle, 36, 0);
         for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
             assert_eq!(px(&buf, 36, x, y)[3], 0, "corner ({x},{y})");
+        }
+    }
+
+    #[test]
+    fn idle_has_an_opaque_pixel() {
+        let buf = render_icon(IconState::Idle, 36, 0);
+        assert!(buf.chunks(4).any(|p| p[3] == 255), "no opaque pixel");
+    }
+
+    #[test]
+    fn needs_you_frames_differ() {
+        assert_ne!(
+            render_icon(IconState::NeedsYou(1), 36, 0),
+            render_icon(IconState::NeedsYou(1), 36, 6)
+        );
+    }
+
+    #[test]
+    fn needs_you_centre_orange_every_frame() {
+        for frame in 0..12 {
+            let c = px(&render_icon(IconState::NeedsYou(1), 36, frame), 36, 18, 18);
+            assert!(c[0] == 255 && c[1].abs_diff(154) <= 20 && c[3] == 255, "frame {frame}: {c:?}");
         }
     }
 
