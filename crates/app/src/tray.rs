@@ -35,7 +35,6 @@ pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
     }
 }
 
-#[allow(dead_code)] // used once tray hover events are wired
 /// Tray event rects are physical pixels; zones are points. A non-positive scale is treated as 1.0.
 pub fn icon_zone(rect: &Rect, scale: f32) -> Zone {
     let scale = if scale > 0.0 { scale } else { 1.0 };
@@ -58,7 +57,6 @@ fn scale_from(pixel_width: f64, point_width: f64) -> f32 {
 }
 
 /// Main-display backing scale. `pixels_wide()` reports points on macOS, so read the mode's real pixel width.
-#[allow(dead_code)] // used once tray hover events are wired
 pub fn display_scale() -> f32 {
     let display = core_graphics::display::CGDisplay::main();
     let pixels = display.display_mode().map_or(0.0, |m| m.pixel_width() as f64);

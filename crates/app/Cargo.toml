@@ -8,3 +8,4 @@ ningyo-core = { path = "../core" }
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 tray-icon = "=0.26.1"
 core-graphics = "0.24"
+libc = "0.2"
