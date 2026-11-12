@@ -1,4 +1,4 @@
-//! The needs-you banner at the top of the Pipeline tab: question, inline answer field, Send and Skip.
+//! The Needs you tab: the open question, its inline answer field, Send and Skip.
 
 use super::needs_you::{banner_title, edit, skip, submit_answer, AnswerError, Edit, Editing};
 use super::snapshot::now_secs;
@@ -9,22 +9,34 @@ use gpui::{
 };
 use std::time::Instant;
 
-/// Company and role keep at least this much room however long the question is.
-const CONTEXT_MIN_WIDTH: f32 = 90.0;
-const CONTEXT_SHRINK: f32 = 4.0;
 impl PopoverView {
-    /// The slim one-line banner for the oldest open question, plus an inline error line.
-    pub(super) fn banner(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let item = self.snap.needs.first.as_ref()?;
+    /// The Needs you tab: the oldest open question with room to read it, the answer field, Send and Skip.
+    pub(super) fn needs_you_section(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let Some(item) = self.snap.needs.first.as_ref() else {
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(rgb(theme::MUTED))
+                .child("Nothing needs you right now.");
+        };
         let (question, context) = banner_title(item);
         let more =
             (self.snap.needs.queued > 0).then(|| format!("+{} more", self.snap.needs.queued));
-        let row = div()
+        let error = self.error.clone().map(|e| {
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(theme::BAD))
+                .child(e)
+        });
+        div()
+            .flex_none()
             .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(8.))
-            .py(px(6.))
+            .flex_col()
+            .gap(px(12.))
+            .p(px(12.))
             .rounded(px(16.))
             .border_1()
             .border_color(rgba(0xff9a3c80))
@@ -33,75 +45,57 @@ impl PopoverView {
                 linear_color_stop(rgb(0x3a2108), 0.),
                 linear_color_stop(rgb(0x1d1308), 0.7),
             ))
-            .child(tile())
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
                     .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    // `one_line`, not `truncate`: GPUI 0.2.2 caches a nowrap text's first (unclipped)
-                    // measurement, so `truncate` clips without an ellipsis inside a shrinking flex row.
-                    .child(
-                        div().min_w_0().overflow_hidden().child(
-                            one_line()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(question),
-                        ),
-                    )
+                    .items_start()
+                    .gap(px(10.))
+                    .child(tile())
                     .child(
                         div()
-                            .min_w(px(CONTEXT_MIN_WIDTH))
-                            .overflow_hidden()
+                            .flex_1()
+                            .min_w_0()
                             .child(
-                                one_line()
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(question),
+                            )
+                            .child(
+                                div()
                                     .text_size(px(12.5))
                                     .text_color(rgb(0xa8987f))
                                     .child(context),
-                            )
-                            // Gives way four times faster than the question.
-                            .map(|mut d| {
-                                d.style().flex_shrink = Some(CONTEXT_SHRINK);
-                                d
-                            }),
+                            ),
+                    )
+                    .children(more.map(|m| {
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(rgb(theme::ACCENT))
+                            .child(m)
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(self.field(
+                        item.question.key == "salary",
+                        window,
+                        cx,
+                    )))
+                    .child(
+                        button("send", "Send", true)
+                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                    )
+                    .child(
+                        button("skip", "Skip", false)
+                            .on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))),
                     ),
             )
-            // Outside the clipped group, so a long question can never hide it.
-            .children(more.map(|m| {
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(rgb(theme::ACCENT))
-                    .child(m)
-            }))
-            .child(self.field(item.question.key == "salary", window, cx))
-            .child(
-                button("send", "Send", true)
-                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-            )
-            .child(
-                button("skip", "Skip", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))),
-            );
-        let error = self.error.clone().map(|e| {
-            div()
-                .pl(px(46.))
-                .pt(px(4.))
-                .text_size(px(12.))
-                .text_color(rgb(theme::BAD))
-                .child(e)
-        });
-        Some(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .child(row)
-                .children(error),
-        )
+            .children(error)
     }
 
     fn field(&self, rupiah: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -109,20 +103,19 @@ impl PopoverView {
         div()
             .id("answer")
             .track_focus(&self.field_focus)
-            .w(px(170.))
-            .flex_none()
+            .w_full()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .px(px(11.))
-            .py(px(6.))
+            .gap(px(6.))
+            .px(px(9.))
+            .py(px(5.))
             .overflow_hidden()
             .whitespace_nowrap()
             .rounded(px(10.))
             .bg(rgb(0x000000))
             .border_1()
             .border_color(rgb(if focused { theme::ACCENT } else { 0x4a3a28 }))
-            .text_size(px(14.))
+            .text_size(px(13.))
             .when(rupiah, |f| {
                 f.child(div().text_color(rgb(theme::MUTED)).child("Rp"))
             })
@@ -243,19 +236,14 @@ impl PopoverView {
     }
 }
 
-/// One line of text ending in `…` when it does not fit the width the flex layout gives it.
-fn one_line() -> Div {
-    div().overflow_hidden().text_ellipsis().line_clamp(1)
-}
-
 fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
-        .px(px(15.))
-        .py(px(7.))
+        .px(px(12.))
+        .py(px(5.))
         .rounded_full()
-        .text_size(px(13.))
+        .text_size(px(12.))
         .when(primary, |b| {
             b.bg(rgb(theme::ACCENT))
                 .text_color(rgb(theme::ON_ACCENT))

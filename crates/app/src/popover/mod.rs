@@ -5,11 +5,12 @@ mod jobs;
 pub mod needs_you;
 mod pipeline;
 pub mod snapshot;
+mod tabs;
 mod theme;
 
 use crate::hover::Zone;
 use gpui::{
-    div, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle, FontWeight,
+    div, point, prelude::*, px, rgb, size, AnimationExt, App, Bounds, Context, FocusHandle,
     IntoElement, Render, SharedString, Subscription, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
@@ -17,39 +18,32 @@ use ningyo_core::Store;
 use snapshot::Snapshot;
 use std::cell::Cell;
 use std::rc::Rc;
+use tabs::{switch_animation, Tab};
 
-pub const WIDTH: f32 = 720.0;
-pub const HEIGHT: f32 = 500.0;
+pub const WIDTH: f32 = 600.0;
+pub const HEIGHT: f32 = 252.0;
 const GAP_BELOW_ICON: f32 = 6.0;
-const FONT: &str = "Outfit";
+const FONT: &str = "DM Sans";
 const FALLBACK_FONT: &str = ".SystemUIFont";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tab {
-    Pipeline,
-    NeedsYou,
-    Rules,
-    Cvs,
-    Profile,
-}
+/// DM Sans (SIL OFL 1.1, licence in `assets/fonts/OFL.txt`), bundled because it is not installed
+/// on most Macs. The four weights the popover uses: regular, medium, semibold, bold.
+const BUNDLED_FONTS: [&[u8]; 4] = [
+    include_bytes!("../../assets/fonts/DMSans-Regular.ttf"),
+    include_bytes!("../../assets/fonts/DMSans-Medium.ttf"),
+    include_bytes!("../../assets/fonts/DMSans-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/DMSans-Bold.ttf"),
+];
 
-impl Tab {
-    const ALL: [Tab; 5] = [
-        Tab::Pipeline,
-        Tab::NeedsYou,
-        Tab::Rules,
-        Tab::Cvs,
-        Tab::Profile,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Tab::Pipeline => "Pipeline",
-            Tab::NeedsYou => "Needs you",
-            Tab::Rules => "Rules",
-            Tab::Cvs => "CVs",
-            Tab::Profile => "Profile",
-        }
+/// Make the bundled font available to GPUI. Call once at startup, before opening a window.
+/// On failure the popover falls back to the system font, so this only logs.
+pub fn register_fonts(cx: &App) {
+    let fonts = BUNDLED_FONTS
+        .iter()
+        .map(|f| std::borrow::Cow::Borrowed(*f))
+        .collect();
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        eprintln!("popover: cannot load bundled font, using the system font: {e}");
     }
 }
 
@@ -65,6 +59,10 @@ pub struct Signals {
 pub struct PopoverView {
     snap: Snapshot,
     tab: Tab,
+    /// The tab that was open before the last switch; the highlight slides from it.
+    prev_tab: Tab,
+    /// Bumped on every tab change; keys the switch animations so each change restarts them.
+    switches: usize,
     store: Rc<Store>,
     font: SharedString,
     signals: Rc<Signals>,
@@ -102,6 +100,7 @@ pub fn open(
     let zone = zone_for(icon, screen_width);
     let installed = cx.text_system().all_font_names().iter().any(|n| n == FONT);
     let font: SharedString = if installed { FONT } else { FALLBACK_FONT }.into();
+    dev_log!("popover font: {font}");
     cx.open_window(
         WindowOptions {
             titlebar: None,
@@ -126,9 +125,16 @@ pub fn open(
                             cx.notify();
                         }
                     });
+                let first_tab = if snap.needs.first.is_some() {
+                    Tab::NeedsYou
+                } else {
+                    Tab::Overview
+                };
                 PopoverView {
                     snap,
-                    tab: Tab::Pipeline,
+                    tab: first_tab,
+                    prev_tab: first_tab,
+                    switches: 0,
                     store,
                     font,
                     signals,
@@ -168,52 +174,17 @@ impl PopoverView {
         cx.notify();
     }
 
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_question = self.snap.needs.first.is_some();
-        let tabs = Tab::ALL.into_iter().map(|tab| {
-            let on = tab == self.tab;
-            div()
-                .id(tab.label())
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .px(px(14.))
-                .py(px(7.))
-                .rounded_full()
-                .text_size(px(14.))
-                .text_color(rgb(if on { 0xffffff } else { theme::MUTED }))
-                .when(on, |t| {
-                    t.bg(rgb(theme::CHIP)).font_weight(FontWeight::MEDIUM)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.tab = tab;
-                    cx.notify();
-                }))
-                .child(tab.label())
-                .when(tab == Tab::NeedsYou && has_question, |t| {
-                    t.child(div().size(px(7.)).rounded_full().bg(rgb(theme::ACCENT)))
-                })
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .children(tabs)
-            .child(div().flex_1())
-            .child(self.run_switch(cx))
-    }
-
     fn run_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.snap.running;
         let knob =
             div()
-                .size(px(14.))
+                .size(px(12.))
                 .rounded_full()
                 .bg(rgb(if on { 0x04210f } else { theme::MUTED }));
         let track = div()
             .id("running-switch")
-            .w(px(34.))
-            .h(px(20.))
+            .w(px(30.))
+            .h(px(18.))
             .px(px(3.))
             .flex()
             .items_center()
@@ -228,10 +199,10 @@ impl PopoverView {
             .gap(px(8.))
             .pl(px(12.))
             .pr(px(6.))
-            .py(px(5.))
+            .py(px(4.))
             .rounded_full()
             .bg(rgb(theme::RUN_PILL))
-            .text_size(px(13.))
+            .text_size(px(12.))
             .text_color(rgb(0xd4d4d8))
             .child(if on {
                 "Pip is running"
@@ -244,15 +215,9 @@ impl PopoverView {
 
 impl Render for PopoverView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.tab {
-            Tab::Pipeline => div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .children(self.banner(window, cx))
-                .child(pipeline::view(&self.snap)),
+        let body = match (self.tab, self.tab.section()) {
+            (_, Some(section)) => pipeline::view(&self.snap, section),
+            (Tab::NeedsYou, None) => self.needs_you_section(window, cx),
             _ => div()
                 .flex_1()
                 .flex()
@@ -261,27 +226,54 @@ impl Render for PopoverView {
                 .text_color(rgb(theme::MUTED))
                 .child("Coming soon"),
         };
+        let body = body.with_animation(("tab-body", self.switches), switch_animation(), |el, t| {
+            el.opacity(t).relative().top(px((1.0 - t) * 12.0))
+        });
         div()
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .p(px(16.))
+            .gap(px(10.))
+            .p(px(12.))
             .bg(rgb(theme::BG))
-            .border_1()
-            .border_color(rgba(0xffffff17))
-            .rounded(px(28.))
+            // The window is a titled macOS window: the system clips it and draws its own rim,
+            // so an inner border or corner radius would show as a second outline and a gap.
             .overflow_hidden()
             .font_family(self.font.clone())
             .text_color(rgb(theme::TEXT))
-            .child(self.tabs(cx))
+            .child(self.tabs(window, cx))
             .child(body)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::pipeline::Section;
     use super::*;
+
+    #[test]
+    fn overview_and_jobs_are_the_first_tabs() {
+        let labels: Vec<_> = Tab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(
+            labels,
+            ["Overview", "Jobs", "Needs you", "Rules", "CVs", "Profile"]
+        );
+        assert_eq!(Tab::Overview.section(), Some(Section::Overview));
+        assert_eq!(Tab::Jobs.section(), Some(Section::Jobs));
+        assert_eq!(Tab::NeedsYou.section(), None);
+    }
+
+    #[test]
+    fn every_tab_has_an_embedded_icon() {
+        use gpui::AssetSource;
+        for tab in Tab::ALL {
+            let bytes = crate::assets::Assets
+                .load(tab.icon())
+                .unwrap()
+                .unwrap_or_else(|| panic!("no bundled icon for {}", tab.label()));
+            assert!(bytes.starts_with(b"<svg"), "{} is not an SVG", tab.icon());
+        }
+    }
 
     fn icon_at(x0: f32) -> Zone {
         Zone {
@@ -295,7 +287,11 @@ mod tests {
     #[test]
     fn zone_sits_under_icon_centred() {
         let z = zone_for(&icon_at(1000.0), Some(1512.0));
-        assert_eq!((z.x0, z.y0, z.x1), (652.0, 30.0, 1372.0));
+        // The icon centre is x = 1012; the popover is centred on it.
+        assert_eq!(
+            (z.x0, z.y0, z.x1),
+            (1012.0 - WIDTH / 2.0, 30.0, 1012.0 + WIDTH / 2.0)
+        );
         assert_eq!(z.y1, 30.0 + HEIGHT);
     }
 
@@ -306,7 +302,7 @@ mod tests {
         let left = zone_for(&icon_at(10.0), Some(1512.0));
         assert_eq!(left.x0, 0.0);
         let unknown = zone_for(&icon_at(1480.0), None);
-        assert_eq!(unknown.x0, 1492.0 - 360.0);
+        assert_eq!(unknown.x0, 1492.0 - WIDTH / 2.0);
     }
 
     #[test]

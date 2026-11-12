@@ -1,4 +1,4 @@
-//! Pipeline tab: progress card on the left, live card and job list on the right.
+//! Pipeline sections: Overview (today and the live job side by side) and Jobs.
 
 use super::jobs::job_list;
 use super::snapshot::{week_letters, Snapshot};
@@ -6,30 +6,54 @@ use super::theme;
 use gpui::{canvas, div, point, prelude::*, px, rgb, Div, PathBuilder, Pixels, Point, Window};
 use ningyo_core::Application;
 
-const LEFT_WIDTH: f32 = 230.0;
-const BAR_AREA: f32 = 54.0;
-const RING_SIZE: f32 = 76.0;
-const RING_STROKE: f32 = 9.0;
+const BAR_AREA: f32 = 30.0;
+const LEFT_WIDTH: f32 = 180.0;
+const RING_SIZE: f32 = 52.0;
+const RING_STROKE: f32 = 7.0;
 const RING_SEGMENTS: usize = 64;
 const STEPS: [&str; 5] = ["Found", "Matched", "Tailoring", "Review", "Submit"];
 const LOGO_COLOURS: [u32; 5] = [0x7c5cff, 0x0ea5e9, 0x10b981, 0xf59e0b, 0x64748b];
 
-pub fn view(snap: &Snapshot) -> Div {
-    div()
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .gap(px(14.))
-        .items_start()
-        .child(left_column(snap))
-        .child(right_column(snap))
+/// The two pipeline sections: an overview (today's numbers and the live job) and the job list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Overview,
+    Jobs,
+}
+
+pub fn view(snap: &Snapshot, section: Section) -> Div {
+    let body = match section {
+        Section::Overview => overview(snap),
+        Section::Jobs => job_list(snap),
+    };
+    div().flex().flex_col().flex_1().min_h_0().child(body)
 }
 
 pub(super) fn card() -> Div {
-    div().bg(rgb(theme::CARD)).rounded(px(20.)).p(px(14.))
+    div().bg(rgb(theme::CARD)).rounded(px(16.)).p(px(10.))
 }
 
-fn left_column(snap: &Snapshot) -> Div {
+fn overview(snap: &Snapshot) -> Div {
+    div()
+        .flex()
+        .gap(px(10.))
+        .items_start()
+        .child(today_card(snap))
+        .child(div().flex_1().min_w_0().child(live_section(snap)))
+}
+
+fn live_section(snap: &Snapshot) -> Div {
+    match snap.live() {
+        Some((app, step)) => live_card(app, step),
+        None => card()
+            .py(px(20.))
+            .text_size(px(13.))
+            .text_color(rgb(theme::MUTED))
+            .child("Nothing in progress. Pip will show the job it is working on here."),
+    }
+}
+
+fn today_card(snap: &Snapshot) -> Div {
     let s = &snap.pipeline.summary;
     let letters = week_letters(snap.now, snap.tz_offset_secs);
     let peak = s.week.iter().copied().max().unwrap_or(0).max(1) as f32;
@@ -48,7 +72,7 @@ fn left_column(snap: &Snapshot) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(14.))
+                .gap(px(10.))
                 .child(ring(s.ring_fraction()))
                 .child(
                     div()
@@ -56,14 +80,14 @@ fn left_column(snap: &Snapshot) -> Div {
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(38.))
-                                .line_height(px(38.))
+                                .text_size(px(26.))
+                                .line_height(px(26.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(s.applied_today.to_string()),
                         )
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(11.))
                                 .text_color(rgb(theme::MUTED))
                                 .child(format!("of {} daily goal", s.goal)),
                         ),
@@ -75,23 +99,23 @@ fn left_column(snap: &Snapshot) -> Div {
                 .items_end()
                 .gap(px(6.))
                 .h(px(BAR_AREA))
-                .mt(px(14.))
-                .mb(px(4.))
+                .mt(px(8.))
+                .mb(px(3.))
                 .children(bars),
         )
         .child(
             div()
                 .flex()
                 .justify_between()
-                .text_size(px(10.5))
+                .text_size(px(10.))
                 .text_color(rgb(theme::FAINT))
                 .children(day_labels),
         )
         .child(
             div()
                 .flex()
-                .gap(px(6.))
-                .mt(px(12.))
+                .gap(px(5.))
+                .mt(px(8.))
                 .child(stat(s.waiting, "waiting", theme::TEXT))
                 .child(stat(s.interviews, "interview", theme::GOOD))
                 .child(stat(s.rejected, "rejected", theme::TEXT)),
@@ -104,14 +128,14 @@ fn stat(n: u32, label: &'static str, colour: u32) -> Div {
         .flex()
         .flex_col()
         .items_center()
-        .py(px(7.))
-        .rounded(px(12.))
+        .py(px(4.))
+        .rounded(px(10.))
         .bg(rgb(theme::STAT_TILE))
-        .text_size(px(11.))
+        .text_size(px(10.))
         .text_color(rgb(theme::MUTED))
         .child(
             div()
-                .text_size(px(17.))
+                .text_size(px(15.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(colour))
                 .child(n.to_string()),
@@ -161,19 +185,6 @@ fn ring(fraction: f32) -> impl IntoElement {
     .flex_none()
 }
 
-fn right_column(snap: &Snapshot) -> Div {
-    let live = snap.live().map(|(app, step)| live_card(app, step));
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .gap(px(10.))
-        .children(live)
-        .child(job_list(snap))
-}
-
 pub(super) fn logo(name: &str, id: i64, size: f32) -> Div {
     let letter = name
         .chars()
@@ -187,7 +198,7 @@ pub(super) fn logo(name: &str, id: i64, size: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(10.))
+        .rounded(px(8.))
         .bg(rgb(colour))
         .text_color(rgb(0xffffff))
         .font_weight(gpui::FontWeight::BOLD)
@@ -202,8 +213,8 @@ fn live_card(app: &Application, current: usize) -> Div {
         .map(|(i, label)| step(i, current, label));
     div()
         .flex_none()
-        .p(px(14.))
-        .rounded(px(20.))
+        .p(px(10.))
+        .rounded(px(16.))
         .border_1()
         .border_color(rgb(0x26232f))
         .bg(rgb(0x14121a))
@@ -211,9 +222,9 @@ fn live_card(app: &Application, current: usize) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .mb(px(12.))
-                .child(logo(&app.company, app.id, 34.))
+                .gap(px(9.))
+                .mb(px(8.))
+                .child(logo(&app.company, app.id, 28.))
                 .child(
                     div()
                         .flex_1()
@@ -221,14 +232,14 @@ fn live_card(app: &Application, current: usize) -> Div {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(15.))
+                                .text_size(px(14.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(app.role.clone()),
                         )
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(px(11.))
                                 .text_color(rgb(theme::MUTED))
                                 .child(app.company.clone()),
                         ),
@@ -241,14 +252,14 @@ fn live_card(app: &Application, current: usize) -> Div {
                         .items_end()
                         .child(
                             div()
-                                .text_size(px(22.))
+                                .text_size(px(18.))
                                 .text_color(rgb(theme::GOOD))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(format!("{}%", app.match_pct)),
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(px(9.5))
                                 .text_color(rgb(theme::MUTED))
                                 .child("match"),
                         ),
@@ -260,25 +271,20 @@ fn live_card(app: &Application, current: usize) -> Div {
 fn step(i: usize, current: usize, label: &'static str) -> Div {
     let done = i < current;
     let now = i == current;
-    let line = if done || now {
-        theme::ACCENT
-    } else {
-        theme::CHIP
-    };
     let (circle_bg, circle_fg, text) = match (done, now) {
         (true, _) => (theme::ACCENT, theme::ON_ACCENT, 0xd4d4d8),
         (_, true) => (theme::BG, theme::ACCENT, 0xffffff),
         _ => (theme::CHIP, theme::FAINT, theme::FAINT),
     };
     let mut circle = div()
-        .size(px(22.))
+        .size(px(18.))
         .flex()
         .items_center()
         .justify_center()
         .rounded_full()
         .bg(rgb(circle_bg))
         .text_color(rgb(circle_fg))
-        .text_size(px(11.))
+        .text_size(px(10.))
         .child(if done {
             "✓".to_string()
         } else {
@@ -287,26 +293,58 @@ fn step(i: usize, current: usize, label: &'static str) -> Div {
     if now {
         circle = circle.border_2().border_color(rgb(theme::ACCENT));
     }
+    // Lines sit in the row beside the circle, never under it, so nothing can strike through a digit.
+    let (left, right) = rails(i, current, STEPS.len());
+    let rail = |colour: Option<u32>| {
+        div()
+            .flex_1()
+            .h(px(2.))
+            .when_some(colour, |d, c| d.bg(rgb(c)))
+    };
     div()
         .flex_1()
-        .relative()
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(5.))
-        .text_size(px(11.5))
+        .gap(px(3.))
+        .text_size(px(10.5))
         .text_color(rgb(text))
-        .when(i > 0, |s| {
-            s.child(
-                div()
-                    .absolute()
-                    .top(px(10.))
-                    .left(gpui::relative(-0.5))
-                    .w(gpui::relative(1.0))
-                    .h(px(2.))
-                    .bg(rgb(line)),
-            )
-        })
-        .child(circle)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(rail(left))
+                .child(circle)
+                .child(rail(right)),
+        )
         .child(label)
+}
+
+/// Colours of the line before and after step `i`: none at the two ends, accent up to the current step.
+fn rails(i: usize, current: usize, total: usize) -> (Option<u32>, Option<u32>) {
+    let colour = |reached: bool| if reached { theme::ACCENT } else { theme::CHIP };
+    let left = (i > 0).then(|| colour(i <= current));
+    let right = (i + 1 < total).then(|| colour(i < current));
+    (left, right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rails_stop_at_the_ends() {
+        assert_eq!(rails(0, 2, 5).0, None);
+        assert_eq!(rails(4, 2, 5).1, None);
+    }
+
+    #[test]
+    fn rails_are_accent_up_to_the_current_step_and_faint_after() {
+        let (a, c) = (theme::ACCENT, theme::CHIP);
+        // current = 2 (Tailoring): the lines into steps 1 and 2 are accent, the rest faint.
+        assert_eq!(rails(1, 2, 5), (Some(a), Some(a)));
+        assert_eq!(rails(2, 2, 5), (Some(a), Some(c)));
+        assert_eq!(rails(3, 2, 5), (Some(c), Some(c)));
+    }
 }

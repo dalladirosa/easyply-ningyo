@@ -7,6 +7,7 @@ macro_rules! dev_log {
     };
 }
 
+mod assets;
 mod db_path;
 mod hover;
 mod instance;
@@ -215,72 +216,75 @@ impl Shell {
 }
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
-        let (path, source) = db_path();
-        let (store, lock) = open_store(&path, source);
-        let first = Snapshot::load(&store);
-        let override_state = icon_override();
-        let state = override_state.unwrap_or_else(|| icon_state(&first.apps, first.running));
-        let mut shell = Shell {
-            tray: tray::build_tray(state),
-            store,
-            override_state,
-            state,
-            frame: 0,
-            window: None,
-            tracker: HoverTracker::new(HOVER_GRACE),
-            signals: Rc::new(Signals::default()),
-        };
-        cx.spawn(async move |cx| {
-            let _lock = lock; // held for the process lifetime: this loop never returns
-            let auto = auto_open();
-            let mut icon: Option<Zone> = None;
-            if auto {
-                shell.open(cx, &DEV_ICON);
-            }
-            let (mut last_refresh, mut last_frame) = (Instant::now(), Instant::now());
-            loop {
-                cx.background_executor().timer(POLL).await;
-                let (seen, entered) = drain_tray_events();
-                icon = seen.or(icon);
-                let now = Instant::now();
-                if shell.signals.refresh.take() {
-                    shell.refresh(cx);
+    Application::new()
+        .with_assets(assets::Assets)
+        .run(|cx: &mut App| {
+            popover::register_fonts(cx);
+            let (path, source) = db_path();
+            let (store, lock) = open_store(&path, source);
+            let first = Snapshot::load(&store);
+            let override_state = icon_override();
+            let state = override_state.unwrap_or_else(|| icon_state(&first.apps, first.running));
+            let mut shell = Shell {
+                tray: tray::build_tray(state),
+                store,
+                override_state,
+                state,
+                frame: 0,
+                window: None,
+                tracker: HoverTracker::new(HOVER_GRACE),
+                signals: Rc::new(Signals::default()),
+            };
+            cx.spawn(async move |cx| {
+                let _lock = lock; // held for the process lifetime: this loop never returns
+                let auto = auto_open();
+                let mut icon: Option<Zone> = None;
+                if auto {
+                    shell.open(cx, &DEV_ICON);
                 }
-                // While the answer field has focus the tracker is not consulted at all, so it cannot
-                // close the popover or fall out of step with it.
-                shell.expire_editing(cx, now);
-                let tracking = !auto && shell.signals.editing.get().is_none();
-                // Only an Enter event may open it; once open, polling decides when to close.
-                let poll = tracking && needs_pointer(shell.window.is_some(), entered);
-                let pointer_at = icon
-                    .as_ref()
-                    .filter(|_| poll)
-                    .and_then(|i| Some((i, pointer()?)));
-                if let Some((icon, p)) = pointer_at {
-                    let zone = shell
-                        .window
-                        .map(|_| popover::zone_for(icon, screen_width()));
-                    match shell.tracker.update(now, p, icon, zone.as_ref()) {
-                        HoverAction::Open => {
-                            shell.open(cx, icon);
+                let (mut last_refresh, mut last_frame) = (Instant::now(), Instant::now());
+                loop {
+                    cx.background_executor().timer(POLL).await;
+                    let (seen, entered) = drain_tray_events();
+                    icon = seen.or(icon);
+                    let now = Instant::now();
+                    if shell.signals.refresh.take() {
+                        shell.refresh(cx);
+                    }
+                    // While the answer field has focus the tracker is not consulted at all, so it cannot
+                    // close the popover or fall out of step with it.
+                    shell.expire_editing(cx, now);
+                    let tracking = !auto && shell.signals.editing.get().is_none();
+                    // Only an Enter event may open it; once open, polling decides when to close.
+                    let poll = tracking && needs_pointer(shell.window.is_some(), entered);
+                    let pointer_at = icon
+                        .as_ref()
+                        .filter(|_| poll)
+                        .and_then(|i| Some((i, pointer()?)));
+                    if let Some((icon, p)) = pointer_at {
+                        let zone = shell
+                            .window
+                            .map(|_| popover::zone_for(icon, screen_width()));
+                        match shell.tracker.update(now, p, icon, zone.as_ref()) {
+                            HoverAction::Open => {
+                                shell.open(cx, icon);
+                            }
+                            HoverAction::Close => shell.close(cx),
+                            HoverAction::None => {}
                         }
-                        HoverAction::Close => shell.close(cx),
-                        HoverAction::None => {}
+                    }
+                    if now.duration_since(last_refresh) >= REFRESH_EVERY {
+                        last_refresh = now;
+                        shell.refresh(cx);
+                    }
+                    if now.duration_since(last_frame) >= FRAME_EVERY {
+                        last_frame = now;
+                        shell.animate();
                     }
                 }
-                if now.duration_since(last_refresh) >= REFRESH_EVERY {
-                    last_refresh = now;
-                    shell.refresh(cx);
-                }
-                if now.duration_since(last_frame) >= FRAME_EVERY {
-                    last_frame = now;
-                    shell.animate();
-                }
-            }
-        })
-        .detach();
-    });
+            })
+            .detach();
+        });
 }
 
 /// Main display width in points, to keep the popover on screen.
