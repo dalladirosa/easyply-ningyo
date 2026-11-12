@@ -1,6 +1,7 @@
 //! The hover popover: a borderless pop-up window under the tray icon.
 
-mod needs_you;
+mod banner;
+pub mod needs_you;
 mod pipeline;
 pub mod snapshot;
 mod theme;
@@ -48,7 +49,7 @@ impl Tab {
 #[derive(Default)]
 pub struct Signals {
     /// The answer field has focus: pointer-leave must not close the popover.
-    pub editing: Cell<bool>,
+    pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
     pub refresh: Cell<bool>,
 }
@@ -104,7 +105,7 @@ pub fn open(
                 // Losing key status (a click in another app) ends editing.
                 let activation = cx.observe_window_activation(window, |this: &mut PopoverView, window, cx| {
                     println!("panel key: {}", window.is_window_active());
-                    if !window.is_window_active() && this.signals.editing.get() {
+                    if !window.is_window_active() && this.signals.editing.get().is_some() {
                         this.stop_editing(window);
                         cx.notify();
                     }

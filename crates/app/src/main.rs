@@ -121,7 +121,7 @@ impl Shell {
             if updated.is_err() {
                 self.window = None;
                 self.tracker.reset();
-                self.signals.editing.set(false);
+                self.signals.editing.set(None);
             }
         }
         snap
@@ -148,13 +148,26 @@ impl Shell {
 
     fn close(&mut self, cx: &AsyncApp) {
         self.tracker.reset();
-        self.signals.editing.set(false);
+        self.signals.editing.set(None);
         if let Some(handle) = self.window.take() {
             let closed = flatten_update(cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())));
             if let Err(e) = closed {
                 eprintln!("popover: cannot close window: {e}");
             }
             println!("closed");
+        }
+    }
+
+    /// Ends editing when the panel never became key, lost key status unobserved, or sat idle,
+    /// so the hover tracker can never stay bypassed.
+    fn expire_editing(&mut self, cx: &AsyncApp, now: Instant) {
+        let Some(editing) = self.signals.editing.get() else { return };
+        let active = self.window.is_some_and(|handle| {
+            flatten_update(cx.update(|cx| handle.update(cx, |_, window, _| window.is_window_active()))).unwrap_or(false)
+        });
+        if popover::needs_you::editing_expired(editing, now, active) {
+            println!("editing released (window active: {active})");
+            self.signals.editing.set(None);
         }
     }
 
@@ -199,7 +212,8 @@ fn main() {
                 }
                 // While the answer field has focus the tracker is not consulted at all, so it cannot
                 // close the popover or fall out of step with it.
-                let tracking = !auto && !shell.signals.editing.get();
+                shell.expire_editing(cx, now);
+                let tracking = !auto && shell.signals.editing.get().is_none();
                 if let (true, Some(icon), Some(p)) = (tracking, &icon, pointer()) {
                     // Only an Enter event may open it; once open, polling decides when to close.
                     let zone = shell.window.map(|_| popover::zone_for(icon, screen_width()));

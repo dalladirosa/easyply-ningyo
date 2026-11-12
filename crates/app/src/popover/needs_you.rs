@@ -1,13 +1,8 @@
 //! Needs-you banner logic: answer or skip the oldest open question.
 
-use super::snapshot::now_secs;
-use super::{theme, PopoverView};
-use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, Context, Div, FontWeight,
-    KeyDownEvent, PathBuilder, Stateful, Window,
-};
 use ningyo_core::{truncate, NeedsYouItem, Stage, Status, Store, StoreError};
 use std::fmt;
+use std::time::{Duration, Instant};
 
 const COMPANY_CHARS: usize = 24;
 const ROLE_CHARS: usize = 28;
@@ -15,6 +10,8 @@ const ROLE_CHARS: usize = 28;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnswerError {
     Empty,
+    /// The application is no longer waiting on this question (answered, skipped or moved on).
+    NotWaiting,
     Store(StoreError),
 }
 
@@ -22,6 +19,7 @@ impl fmt::Display for AnswerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AnswerError::Empty => f.write_str("Enter an answer"),
+            AnswerError::NotWaiting => f.write_str("This question is no longer open"),
             AnswerError::Store(e) => write!(f, "{e}"),
         }
     }
@@ -42,20 +40,32 @@ pub fn submit_answer(store: &Store, item: &NeedsYouItem, value: &str, now: i64) 
     if value.is_empty() {
         return Err(AnswerError::Empty);
     }
+    // Checked before saving, so a refused answer leaves nothing behind.
+    let resume_at = still_waiting(store, item)?;
+    store.save_answer(&item.question.key, value)?;
+    store.set_status(item.app_id, &Status::InStage(resume_at), now)?;
+    Ok(())
+}
+
+/// The stage to resume at, if the app (read fresh from the store) still waits on `item`'s question.
+fn still_waiting(store: &Store, item: &NeedsYouItem) -> Result<Stage, AnswerError> {
     let app = store
         .list()?
         .into_iter()
         .find(|a| a.id == item.app_id)
         .ok_or(StoreError::NotFound(item.app_id))?;
-    // Work out the transition before saving, so a refused one leaves no stray answer.
-    let resumed = app.status.answered().map_err(|e| StoreError::Sql(e.to_string()))?;
-    store.save_answer(&item.question.key, value)?;
-    store.set_status(item.app_id, &resumed, now)?;
-    Ok(())
+    match app.status {
+        Status::NeedsYou { resume_at, question } if question.key == item.question.key => Ok(resume_at),
+        _ => Err(AnswerError::NotWaiting),
+    }
 }
 
-pub fn skip(store: &Store, item: &NeedsYouItem, now: i64) -> Result<(), StoreError> {
-    store.set_status(item.app_id, &Status::InStage(Stage::Skipped), now).map(|_| ())
+/// Drops the job, but only while it still waits on this question: a stale banner must not
+/// overwrite an app that has since moved on.
+pub fn skip(store: &Store, item: &NeedsYouItem, now: i64) -> Result<(), AnswerError> {
+    still_waiting(store, item)?;
+    store.set_status(item.app_id, &Status::InStage(Stage::Skipped), now)?;
+    Ok(())
 }
 
 /// Banner strings: (question, "Company · Role"), cut so the line stays one line.
@@ -87,181 +97,22 @@ pub fn edit(draft: &str, key: &str, key_char: Option<&str>, shortcut: bool) -> E
     }
 }
 
-impl PopoverView {
-    /// The slim one-line banner for the oldest open question, plus an inline error line.
-    pub(super) fn banner(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let item = self.snap.needs.first.as_ref()?;
-        let (question, context) = banner_title(item);
-        let more = (self.snap.needs.queued > 0).then(|| format!("+{} more", self.snap.needs.queued));
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(px(16.))
-            .border_1()
-            .border_color(rgba(0xff9a3c80))
-            .bg(linear_gradient(100., linear_color_stop(rgb(0x3a2108), 0.), linear_color_stop(rgb(0x1d1308), 0.7)))
-            .child(tile())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .whitespace_nowrap()
-                    // The question keeps its full width; the company and role are cut first.
-                    .child(div().flex_none().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(question))
-                    .child(div().min_w_0().truncate().text_size(px(12.5)).text_color(rgb(0xa8987f)).child(context))
-                    .children(more.map(|m| div().flex_none().text_size(px(12.)).text_color(rgb(theme::ACCENT)).child(m))),
-            )
-            .child(self.field(item.question.key == "salary", window, cx))
-            .child(button("send", "Send", true).on_click(cx.listener(|this, _, window, cx| this.send(window, cx))))
-            .child(button("skip", "Skip", false).on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))));
-        let error = self.error.clone().map(|e| div().pl(px(46.)).pt(px(4.)).text_size(px(12.)).text_color(rgb(theme::BAD)).child(e));
-        Some(div().flex_none().flex().flex_col().child(row).children(error))
-    }
+/// How long a click in the field may take to make the panel key (activation is asynchronous).
+pub const ACTIVATION_GRACE: Duration = Duration::from_millis(500);
+/// With no keystroke for this long, editing ends even if the panel is still key.
+pub const EDIT_IDLE: Duration = Duration::from_secs(60);
 
-    fn field(&self, rupiah: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.field_focus.is_focused(window);
-        div()
-            .id("answer")
-            .track_focus(&self.field_focus)
-            .w(px(170.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .px(px(11.))
-            .py(px(6.))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .rounded(px(10.))
-            .bg(rgb(0x000000))
-            .border_1()
-            .border_color(rgb(if focused { theme::ACCENT } else { 0x4a3a28 }))
-            .text_size(px(14.))
-            .when(rupiah, |f| f.child(div().text_color(rgb(theme::MUTED)).child("Rp")))
-            .when(self.draft.is_empty() && !focused, |f| f.child(div().text_color(rgb(theme::FAINT)).child("Answer")))
-            .child(self.draft.clone())
-            .when(focused, |f| f.child(div().w(px(2.)).h(px(14.)).flex_none().bg(rgb(theme::ACCENT))))
-            .on_click(cx.listener(|this, _, window, cx| this.start_editing(window, cx)))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                if this.field_focus.is_focused(window) {
-                    this.stop_editing(window);
-                    cx.notify();
-                }
-            }))
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                let k = &e.keystroke;
-                let shortcut = k.modifiers.platform || k.modifiers.control;
-                match edit(&this.draft, &k.key, k.key_char.as_deref(), shortcut) {
-                    Edit::Text(s) => {
-                        this.draft = s;
-                        this.error = None;
-                    }
-                    Edit::Send => this.send(window, cx),
-                    Edit::Cancel => this.stop_editing(window),
-                    Edit::Ignore => return,
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
-    }
-
-    /// A pop-up panel only gets keys once it is the key window; it is non-activating,
-    /// so this does not take focus from the user's frontmost app.
-    fn start_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.activate_window();
-        window.focus(&self.field_focus);
-        self.signals.editing.set(true);
-        println!("field focused");
-        cx.notify();
-    }
-
-    pub(super) fn stop_editing(&mut self, window: &mut Window) {
-        if self.field_focus.is_focused(window) {
-            window.blur();
-        }
-        self.signals.editing.set(false);
-    }
-
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.snap.needs.first.clone() else { return };
-        match submit_answer(&self.store, &item, &self.draft, now_secs()) {
-            Ok(()) => {
-                println!("answer saved for {}", item.app_id);
-                self.done(window);
-            }
-            Err(AnswerError::Empty) => self.error = Some(AnswerError::Empty.to_string().into()),
-            Err(e) => {
-                eprintln!("needs you: cannot save answer for {}: {e}", item.app_id);
-                self.error = Some(format!("Could not save: {e}").into());
-            }
-        }
-        cx.notify();
-    }
-
-    fn skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.snap.needs.first.clone() else { return };
-        match skip(&self.store, &item, now_secs()) {
-            Ok(()) => {
-                println!("skipped {}", item.app_id);
-                self.done(window);
-            }
-            Err(e) => {
-                eprintln!("needs you: cannot skip {}: {e}", item.app_id);
-                self.error = Some(format!("Could not skip: {e}").into());
-            }
-        }
-        cx.notify();
-    }
-
-    /// Clears the field and asks the shell to reload the store, tray icon and this view.
-    fn done(&mut self, window: &mut Window) {
-        self.draft.clear();
-        self.error = None;
-        self.stop_editing(window);
-        self.signals.refresh.set(true);
-    }
+/// When the answer field took focus, and when it last saw a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Editing {
+    pub started: Instant,
+    pub last_key: Instant,
 }
 
-fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .px(px(15.))
-        .py(px(7.))
-        .rounded_full()
-        .text_size(px(13.))
-        .when(primary, |b| b.bg(rgb(theme::ACCENT)).text_color(rgb(theme::ON_ACCENT)).font_weight(FontWeight::SEMIBOLD))
-        .when(!primary, |b| b.bg(rgb(theme::CHIP)).text_color(rgb(0xe4e4e7)).font_weight(FontWeight::MEDIUM))
-        .child(label)
-}
-
-/// Orange tile with Pip's paper-plane glyph (mockup path, viewBox 92x64).
-fn tile() -> Div {
-    const GLYPH: [(f32, f32); 4] = [(8., 34.), (82., 8.), (58., 56.), (46., 38.)];
-    let glyph = canvas(
-        |_, _, _| (),
-        |bounds, _, window, _| {
-            let scale = 17. / 92.;
-            let top = bounds.origin.y + (bounds.size.height - px(64. * scale)) / 2.;
-            let left = bounds.origin.x + (bounds.size.width - px(17.)) / 2.;
-            let points: Vec<_> = GLYPH.iter().map(|&(x, y)| point(left + px(x * scale), top + px(y * scale))).collect();
-            let mut path = PathBuilder::fill();
-            path.add_polygon(&points, true);
-            match path.build() {
-                Ok(p) => window.paint_path(p, rgb(theme::ON_ACCENT)),
-                Err(e) => eprintln!("needs you: cannot draw glyph: {e}"),
-            }
-        },
-    )
-    .size_full();
-    div().size(px(28.)).flex_none().rounded(px(9.)).bg(rgb(theme::ACCENT)).child(glyph)
+/// True when the shell should stop treating the popover as being edited.
+pub fn editing_expired(e: Editing, now: Instant, window_active: bool) -> bool {
+    let never_became_key = !window_active && now.duration_since(e.started) >= ACTIVATION_GRACE;
+    never_became_key || now.duration_since(e.last_key) >= EDIT_IDLE
 }
 
 #[cfg(test)]
@@ -334,7 +185,7 @@ mod tests {
         ask(&store, ids[0], "salary", 20);
         let item = first(&store);
         store.set_status(ids[0], &Status::InStage(Stage::Ready), 25).unwrap();
-        assert!(matches!(submit_answer(&store, &item, "1", 30), Err(AnswerError::Store(_))));
+        assert_eq!(submit_answer(&store, &item, "1", 30), Err(AnswerError::NotWaiting));
         assert_eq!(store.answer("salary").unwrap(), None);
     }
 
@@ -356,6 +207,69 @@ mod tests {
         submit_answer(&store, &first(&store), "1 month", 40).unwrap();
         assert!(NeedsYouVm::build(&store.list().unwrap()).first.is_none());
         assert_eq!(icon_state(&store.list().unwrap(), true), IconState::Working);
+    }
+
+    #[test]
+    fn skip_refuses_when_no_longer_needs_you() {
+        let (store, ids) = store_with("Co", 1);
+        ask(&store, ids[0], "salary", 20);
+        let item = first(&store);
+        store.set_status(ids[0], &Status::InStage(Stage::Submitted), 25).unwrap();
+        assert_eq!(skip(&store, &item, 30), Err(AnswerError::NotWaiting));
+        assert_eq!(status_of(&store, ids[0]), Status::InStage(Stage::Submitted));
+    }
+
+    #[test]
+    fn skip_missing_app_is_not_found() {
+        let (store, ids) = store_with("Co", 1);
+        ask(&store, ids[0], "salary", 20);
+        let item = NeedsYouItem { app_id: 999, ..first(&store) };
+        assert_eq!(skip(&store, &item, 30), Err(AnswerError::Store(StoreError::NotFound(999))));
+    }
+
+    #[test]
+    fn submit_answer_refuses_stale_question_key() {
+        let (store, ids) = store_with("Co", 1);
+        ask(&store, ids[0], "salary", 20);
+        let item = first(&store);
+        // The app was answered and then asked something else.
+        store.set_status(ids[0], &Status::InStage(Stage::Tailoring), 22).unwrap();
+        ask(&store, ids[0], "notice", 24);
+        assert_eq!(submit_answer(&store, &item, "18000000", 30), Err(AnswerError::NotWaiting));
+        assert_eq!(store.answer("salary").unwrap(), None);
+        assert_eq!(store.answer("notice").unwrap(), None);
+        assert!(matches!(status_of(&store, ids[0]), Status::NeedsYou { .. }));
+    }
+
+    fn editing_at(base: Instant) -> Editing {
+        Editing { started: base, last_key: base }
+    }
+
+    #[test]
+    fn editing_holds_during_activation_grace() {
+        let base = Instant::now();
+        let e = editing_at(base);
+        assert!(!editing_expired(e, base + Duration::from_millis(100), false));
+        assert!(!editing_expired(e, base + ACTIVATION_GRACE - Duration::from_millis(1), false));
+        assert!(!editing_expired(e, base + Duration::from_secs(30), true));
+    }
+
+    #[test]
+    fn editing_releases_when_inactive_past_grace() {
+        let base = Instant::now();
+        let e = editing_at(base);
+        assert!(editing_expired(e, base + ACTIVATION_GRACE, false));
+        assert!(editing_expired(e, base + Duration::from_secs(5), false));
+    }
+
+    #[test]
+    fn editing_releases_after_idle_timeout() {
+        let base = Instant::now();
+        let e = editing_at(base);
+        assert!(editing_expired(e, base + EDIT_IDLE, true));
+        let typed = Editing { last_key: base + Duration::from_secs(50), ..e };
+        assert!(!editing_expired(typed, base + EDIT_IDLE, true));
+        assert!(editing_expired(typed, base + Duration::from_secs(50) + EDIT_IDLE, true));
     }
 
     #[test]
