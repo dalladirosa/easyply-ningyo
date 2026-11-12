@@ -1,16 +1,18 @@
 //! The hover popover: a borderless pop-up window under the tray icon.
 
+mod needs_you;
 mod pipeline;
 pub mod snapshot;
 mod theme;
 
 use crate::hover::Zone;
 use gpui::{
-    div, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FontWeight, IntoElement, Render, SharedString,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    div, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle, FontWeight, IntoElement, Render,
+    SharedString, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use ningyo_core::Store;
 use snapshot::Snapshot;
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub const WIDTH: f32 = 720.0;
@@ -42,11 +44,25 @@ impl Tab {
     }
 }
 
+/// Flags the view raises for the shell's polling loop (both run on the main thread).
+#[derive(Default)]
+pub struct Signals {
+    /// The answer field has focus: pointer-leave must not close the popover.
+    pub editing: Cell<bool>,
+    /// The store changed: reload the snapshot, tray icon and popover now.
+    pub refresh: Cell<bool>,
+}
+
 pub struct PopoverView {
     snap: Snapshot,
     tab: Tab,
     store: Rc<Store>,
     font: SharedString,
+    signals: Rc<Signals>,
+    draft: String,
+    error: Option<SharedString>,
+    field_focus: FocusHandle,
+    _activation: Subscription,
 }
 
 /// Screen rectangle (points) the popover occupies for an icon, x clamped to the screen when its width is known.
@@ -64,6 +80,7 @@ pub fn open(
     icon: &Zone,
     store: Rc<Store>,
     snap: Snapshot,
+    signals: Rc<Signals>,
 ) -> Result<WindowHandle<PopoverView>, String> {
     let screen_width = cx.primary_display().map(|d| f32::from(d.bounds().size.width));
     let zone = zone_for(icon, screen_width);
@@ -82,13 +99,42 @@ pub fn open(
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         },
-        move |_, cx| cx.new(|_| PopoverView { snap, tab: Tab::Pipeline, store, font }),
+        move |window, cx| {
+            cx.new(|cx| {
+                // Losing key status (a click in another app) ends editing.
+                let activation = cx.observe_window_activation(window, |this: &mut PopoverView, window, cx| {
+                    println!("panel key: {}", window.is_window_active());
+                    if !window.is_window_active() && this.signals.editing.get() {
+                        this.stop_editing(window);
+                        cx.notify();
+                    }
+                });
+                PopoverView {
+                    snap,
+                    tab: Tab::Pipeline,
+                    store,
+                    font,
+                    signals,
+                    draft: String::new(),
+                    error: None,
+                    field_focus: cx.focus_handle(),
+                    _activation: activation,
+                }
+            })
+        },
     )
     .map_err(|e| e.to_string())
 }
 
 impl PopoverView {
-    pub fn set_snapshot(&mut self, snap: Snapshot, cx: &mut Context<Self>) {
+    /// A periodic refresh keeps the draft; a different question starts clean.
+    pub fn set_snapshot(&mut self, snap: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let question = |s: &Snapshot| s.needs.first.as_ref().map(|q| q.app_id);
+        if question(&snap) != question(&self.snap) {
+            self.draft.clear();
+            self.error = None;
+            self.stop_editing(window);
+        }
         self.snap = snap;
         cx.notify();
     }
@@ -161,9 +207,16 @@ impl PopoverView {
 }
 
 impl Render for PopoverView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.tab {
-            Tab::Pipeline => pipeline::view(&self.snap),
+            Tab::Pipeline => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children(self.banner(window, cx))
+                .child(pipeline::view(&self.snap)),
             _ => div()
                 .flex_1()
                 .flex()

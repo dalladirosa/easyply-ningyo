@@ -8,7 +8,7 @@ use gpui::{App, Application, AsyncApp, WindowHandle};
 use hover::{HoverAction, HoverTracker, Zone};
 use ningyo_core::{icon_state, open_or_reset, IconState, Store};
 use popover::snapshot::{now_secs, Snapshot};
-use popover::PopoverView;
+use popover::{PopoverView, Signals};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -18,6 +18,14 @@ const POLL: Duration = Duration::from_millis(30);
 const HOVER_GRACE: Duration = Duration::from_millis(400);
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
 const FRAME_EVERY: Duration = Duration::from_millis(100);
+/// Icon rect used by `NINGYO_AUTO_OPEN`, as a real icon left of the notch would report it.
+const DEV_ICON: Zone = Zone { x0: 880.0, y0: 0.0, x1: 916.0, y1: 33.0 };
+
+/// Dev only: `NINGYO_AUTO_OPEN=1` opens the popover at start-up under `DEV_ICON` and never
+/// closes it on pointer movement, for when the real icon is hidden behind the notch.
+fn auto_open() -> bool {
+    std::env::var("NINGYO_AUTO_OPEN").as_deref() == Ok("1")
+}
 
 /// Dev only: `NINGYO_ICON_STATE=idle|working|needs|good` overrides the state derived from the store.
 fn icon_override() -> Option<IconState> {
@@ -96,6 +104,7 @@ struct Shell {
     frame: u32,
     window: Option<WindowHandle<PopoverView>>,
     tracker: HoverTracker,
+    signals: Rc<Signals>,
 }
 
 impl Shell {
@@ -107,10 +116,12 @@ impl Shell {
         if let Some(handle) = self.window {
             let fresh = snap.clone();
             // Either error means the window is gone (the app update itself failed, or the window was closed).
-            let updated = flatten_update(cx.update(|cx| handle.update(cx, |view, _, cx| view.set_snapshot(fresh, cx))));
+            let updated =
+                flatten_update(cx.update(|cx| handle.update(cx, |view, window, cx| view.set_snapshot(fresh, window, cx))));
             if updated.is_err() {
                 self.window = None;
                 self.tracker.reset();
+                self.signals.editing.set(false);
             }
         }
         snap
@@ -118,8 +129,8 @@ impl Shell {
 
     fn open(&mut self, cx: &AsyncApp, icon: &Zone) {
         let snap = self.refresh(cx);
-        let store = self.store.clone();
-        match cx.update(|cx| popover::open(cx, icon, store, snap)) {
+        let (store, signals) = (self.store.clone(), self.signals.clone());
+        match cx.update(|cx| popover::open(cx, icon, store, snap, signals)) {
             Ok(Ok(handle)) => {
                 self.window = Some(handle);
                 println!("open");
@@ -137,6 +148,7 @@ impl Shell {
 
     fn close(&mut self, cx: &AsyncApp) {
         self.tracker.reset();
+        self.signals.editing.set(false);
         if let Some(handle) = self.window.take() {
             let closed = flatten_update(cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())));
             if let Err(e) = closed {
@@ -168,16 +180,27 @@ fn main() {
             frame: 0,
             window: None,
             tracker: HoverTracker::new(HOVER_GRACE),
+            signals: Rc::new(Signals::default()),
         };
         cx.spawn(async move |cx| {
+            let auto = auto_open();
             let mut icon: Option<Zone> = None;
+            if auto {
+                shell.open(cx, &DEV_ICON);
+            }
             let (mut last_refresh, mut last_frame) = (Instant::now(), Instant::now());
             loop {
                 cx.background_executor().timer(POLL).await;
                 let (seen, entered) = drain_tray_events();
                 icon = seen.or(icon);
                 let now = Instant::now();
-                if let (Some(icon), Some(p)) = (&icon, pointer()) {
+                if shell.signals.refresh.take() {
+                    shell.refresh(cx);
+                }
+                // While the answer field has focus the tracker is not consulted at all, so it cannot
+                // close the popover or fall out of step with it.
+                let tracking = !auto && !shell.signals.editing.get();
+                if let (true, Some(icon), Some(p)) = (tracking, &icon, pointer()) {
                     // Only an Enter event may open it; once open, polling decides when to close.
                     let zone = shell.window.map(|_| popover::zone_for(icon, screen_width()));
                     if shell.window.is_some() || entered {
