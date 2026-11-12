@@ -49,6 +49,16 @@ fn open_store() -> Rc<Store> {
     Rc::new(store)
 }
 
+/// `cx.update` wraps the closure's own `Result` (e.g. `handle.update`) in an outer one for
+/// "app gone"; both layers mean the update did not happen.
+fn flatten_update<T, E1: std::fmt::Display, E2: std::fmt::Display>(r: Result<Result<T, E2>, E1>) -> Result<T, String> {
+    match r {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Global pointer position in points, top-left origin. GPUI never reports the
 /// pointer leaving a non-key pop-up, so closing is driven by polling this.
 fn pointer() -> Option<(f32, f32)> {
@@ -96,7 +106,9 @@ impl Shell {
         tray::set_state(&self.tray, self.state, self.frame);
         if let Some(handle) = self.window {
             let fresh = snap.clone();
-            if cx.update(|cx| handle.update(cx, |view, _, cx| view.set_snapshot(fresh, cx))).is_err() {
+            // Either error means the window is gone (the app update itself failed, or the window was closed).
+            let updated = flatten_update(cx.update(|cx| handle.update(cx, |view, _, cx| view.set_snapshot(fresh, cx))));
+            if updated.is_err() {
                 self.window = None;
                 self.tracker.reset();
             }
@@ -126,7 +138,8 @@ impl Shell {
     fn close(&mut self, cx: &AsyncApp) {
         self.tracker.reset();
         if let Some(handle) = self.window.take() {
-            if let Err(e) = cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())) {
+            let closed = flatten_update(cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())));
+            if let Err(e) = closed {
                 eprintln!("popover: cannot close window: {e}");
             }
             println!("closed");
@@ -195,4 +208,16 @@ fn main() {
 fn screen_width() -> Option<f32> {
     let w = core_graphics::display::CGDisplay::main().bounds().size.width as f32;
     (w > 0.0).then_some(w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_update_result_is_flattened() {
+        assert_eq!(flatten_update::<_, &str, &str>(Ok(Ok(7))), Ok(7));
+        assert_eq!(flatten_update::<(), &str, &str>(Ok(Err("window gone"))), Err("window gone".to_string()));
+        assert_eq!(flatten_update::<(), &str, &str>(Err("app gone")), Err("app gone".to_string()));
+    }
 }
