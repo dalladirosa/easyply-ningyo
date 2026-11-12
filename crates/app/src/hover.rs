@@ -35,6 +35,12 @@ pub enum HoverAction {
     Close,
 }
 
+/// The pointer matters only while the popover is open (to close it) or just after an `Enter`
+/// (to open it); reading it every tick otherwise is wasted work.
+pub fn needs_pointer(window_open: bool, entered: bool) -> bool {
+    window_open || entered
+}
+
 #[derive(Debug)]
 pub struct HoverTracker {
     grace: Duration,
@@ -92,6 +98,21 @@ impl HoverTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_not_polled_when_idle() {
+        assert!(!needs_pointer(false, false));
+    }
+
+    #[test]
+    fn pointer_polled_when_window_open() {
+        assert!(needs_pointer(true, false));
+    }
+
+    #[test]
+    fn pointer_polled_right_after_enter() {
+        assert!(needs_pointer(false, true));
+    }
 
     const GRACE: Duration = Duration::from_millis(400);
     const ICON: Zone = Zone {

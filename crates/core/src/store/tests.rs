@@ -183,7 +183,7 @@ fn corrupt_file_is_moved_aside() {
     std::fs::write(&path, &garbage).unwrap();
     assert_eq!(Store::open(&path).err(), Some(StoreError::Corrupt));
 
-    let store = open_or_reset(&path, 1234).unwrap();
+    let store = open_or_reset(&path, 1234, false).unwrap();
     assert!(store.list().unwrap().is_empty());
     let moved = dir.0.join("store.db.corrupt-1234");
     assert_eq!(std::fs::read(&moved).unwrap(), garbage);
@@ -195,7 +195,7 @@ fn open_or_reset_keeps_a_healthy_file() {
     let dir = TempDir::new("healthy");
     let path = dir.0.join("store.db");
     Store::open(&path).unwrap().insert(&new_app(), 1).unwrap();
-    let store = open_or_reset(&path, 5).unwrap();
+    let store = open_or_reset(&path, 5, false).unwrap();
     assert_eq!(store.list().unwrap().len(), 1);
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
 }
@@ -204,7 +204,7 @@ fn open_or_reset_keeps_a_healthy_file() {
 fn open_or_reset_creates_parent_dir() {
     let dir = TempDir::new("parent");
     let path = dir.0.join("a").join("b").join("store.db");
-    let store = open_or_reset(&path, 1).unwrap();
+    let store = open_or_reset(&path, 1, false).unwrap();
     assert!(store.list().unwrap().is_empty());
     assert!(path.exists());
 }
@@ -215,7 +215,7 @@ fn rename_target_collision_keeps_both_files() {
     let path = dir.0.join("store.db");
     for round in 0..3u8 {
         std::fs::write(&path, [b'x', round].repeat(300)).unwrap();
-        open_or_reset(&path, 77).unwrap();
+        open_or_reset(&path, 77, false).unwrap();
     }
     for (suffix, round) in [("", 0u8), ("-1", 1), ("-2", 2)] {
         let moved = dir.0.join(format!("store.db.corrupt-77{suffix}"));
@@ -254,7 +254,7 @@ fn quick_check_failure_is_corrupt() {
         "plain open does not notice the damage"
     );
 
-    let store = open_or_reset(&path, 9).unwrap();
+    let store = open_or_reset(&path, 9, false).unwrap();
     assert!(store.list().unwrap().is_empty());
     assert!(std::fs::read(dir.0.join("store.db.corrupt-9")).unwrap() == bytes);
 }
@@ -282,40 +282,53 @@ fn set_mode(path: &Path, mode: u32) {
 fn private_dir_is_created_0700() {
     let dir = TempDir::new("private");
     let nested = dir.0.join("ningyo").join("deeper");
-    ensure_private_dir(&nested).unwrap();
+    ensure_private_dir(&nested, false).unwrap();
     assert_eq!(mode(&nested), 0o700);
     assert_eq!(mode(&dir.0.join("ningyo")), 0o700);
 }
 
 #[test]
-fn existing_app_dir_is_tightened_and_others_are_left_alone() {
+fn existing_dir_is_tightened_only_when_asked() {
     let dir = TempDir::new("tighten");
-    let (own, other, strict) = (
-        dir.0.join("ningyo"),
-        dir.0.join("elsewhere"),
-        dir.0.join("x").join("ningyo"),
-    );
+    let (own, strict) = (dir.0.join("ningyo"), dir.0.join("x").join("strict"));
     std::fs::create_dir_all(&own).unwrap();
-    std::fs::create_dir_all(&other).unwrap();
     std::fs::create_dir_all(&strict).unwrap();
     set_mode(&own, 0o755);
-    set_mode(&other, 0o755);
     set_mode(&strict, 0o500);
-    for d in [&own, &other, &strict] {
-        ensure_private_dir(d).unwrap();
+    for d in [&own, &strict] {
+        ensure_private_dir(d, true).unwrap();
     }
-    assert_eq!(
-        (mode(&own), mode(&other), mode(&strict)),
-        (0o700, 0o755, 0o500)
-    );
+    // Group/other bits go; an already stricter mode is kept.
+    assert_eq!((mode(&own), mode(&strict)), (0o700, 0o500));
     set_mode(&strict, 0o700);
+}
+
+#[test]
+fn existing_dir_not_tightened_when_not_default() {
+    let dir = TempDir::new("keep");
+    let own = dir.0.join("ningyo");
+    std::fs::create_dir_all(&own).unwrap();
+    set_mode(&own, 0o755);
+    ensure_private_dir(&own, false).unwrap();
+    assert_eq!(mode(&own), 0o755);
+}
+
+#[test]
+fn symlinked_dir_is_not_tightened() {
+    let dir = TempDir::new("symlink");
+    let (real, link) = (dir.0.join("real"), dir.0.join("ningyo"));
+    std::fs::create_dir_all(&real).unwrap();
+    set_mode(&real, 0o755);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    ensure_private_dir(&link, true).unwrap();
+    assert_eq!(mode(&real), 0o755);
 }
 
 #[test]
 fn db_file_is_0600() {
     let dir = TempDir::new("dbmode");
     let path = dir.0.join("store.db");
-    open_or_reset(&path, 1)
+    open_or_reset(&path, 1, false)
         .unwrap()
         .insert(&new_app(), 1)
         .unwrap();

@@ -8,28 +8,41 @@ use tray_icon::{Icon, Rect, TrayIcon, TrayIconBuilder};
 /// Rendered at 2x so it stays sharp on Retina menu bars.
 const ICON_PX: u32 = 36;
 
-fn icon(state: IconState, frame: u32) -> Icon {
+fn icon(state: IconState, frame: u32) -> Result<Icon, tray_icon::BadIcon> {
     Icon::from_rgba(render_icon(state, ICON_PX, frame), ICON_PX, ICON_PX)
-        .expect("icon buffer is size*size*4")
 }
 
-/// Must be called on the main thread.
+/// Must be called on the main thread. Without a tray icon the app has no UI, so a failure
+/// prints one line and exits 1.
 pub fn build_tray(state: IconState) -> TrayIcon {
-    let builder = TrayIconBuilder::new();
-    // Only Idle is a template (alpha-only, tinted by macOS); coloured states keep their colours.
-    let builder = if state == IconState::Idle {
-        builder.with_icon_templated(icon(state, 0))
-    } else {
-        builder.with_icon(icon(state, 0))
-    };
-    builder
-        .with_tooltip("Ningyo")
-        .build()
-        .expect("create tray icon")
+    let built = icon(state, 0).map_err(|e| e.to_string()).and_then(|first| {
+        let builder = TrayIconBuilder::new();
+        // Only Idle is a template (alpha-only, tinted by macOS); coloured states keep their colours.
+        let builder = if state == IconState::Idle {
+            builder.with_icon_templated(first)
+        } else {
+            builder.with_icon(first)
+        };
+        builder
+            .with_tooltip("Ningyo")
+            .build()
+            .map_err(|e| e.to_string())
+    });
+    built.unwrap_or_else(|e| {
+        eprintln!("ningyo: cannot create the menu bar icon: {e}");
+        std::process::exit(1);
+    })
 }
 
+/// A frame that cannot be built is skipped; the next tick tries again.
 pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
-    let icon = Some(icon(state, frame));
+    let icon = match icon(state, frame) {
+        Ok(icon) => Some(icon),
+        Err(e) => {
+            eprintln!("tray: cannot build icon frame: {e}");
+            return;
+        }
+    };
     let result = if state == IconState::Idle {
         tray.set_icon_templated(icon)
     } else {

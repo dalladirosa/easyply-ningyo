@@ -1,4 +1,5 @@
-//! Dev-only sample data so the popover has something to show (`NINGYO_SEED=1`).
+//! Dev-only sample data so the popover has something to show. The caller decides whether
+//! seeding is allowed (`db_path::seed_allowed`); this module only fills an empty store.
 
 use ningyo_core::fixtures::sample_applications;
 use ningyo_core::{Question, Stage, Status, Store, StoreError};
@@ -7,10 +8,10 @@ const MIN: i64 = 60;
 const HOUR: i64 = 3_600;
 const DAY: i64 = 86_400;
 
-/// Inserts the sample jobs and spreads them over the pipeline, but only when
-/// `NINGYO_SEED=1` and the store has no applications yet.
+/// Inserts the sample jobs and spreads them over the pipeline, but only into a store with no
+/// applications yet.
 pub fn seed_if_empty(store: &Store, now: i64) -> Result<(), StoreError> {
-    if std::env::var("NINGYO_SEED").as_deref() != Ok("1") || !store.list()?.is_empty() {
+    if !store.list()?.is_empty() {
         return Ok(());
     }
     let apps = sample_applications()
@@ -46,19 +47,12 @@ mod tests {
     use super::*;
     use crate::popover::snapshot::Snapshot;
 
-    // Env vars are process-wide, so one test covers both the off and on cases.
     #[test]
-    fn seeds_only_when_asked_and_covers_every_state() {
+    fn seeds_an_empty_store_once_and_covers_every_state() {
         let now = 1_700_000_000;
         let store = Store::open_in_memory().unwrap();
-        std::env::remove_var("NINGYO_SEED");
-        seed_if_empty(&store, now).unwrap();
-        assert!(store.list().unwrap().is_empty());
-
-        std::env::set_var("NINGYO_SEED", "1");
         seed_if_empty(&store, now).unwrap();
         seed_if_empty(&store, now).unwrap(); // second call is a no-op
-        std::env::remove_var("NINGYO_SEED");
 
         let snap = Snapshot::from_parts(store.list().unwrap(), true, now, 0);
         assert_eq!(snap.pipeline.rows.len(), 8);

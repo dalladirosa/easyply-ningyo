@@ -272,14 +272,13 @@ fn check_verdict(first_row: &str) -> Result<(), StoreError> {
     }
 }
 
-const APP_DIR_NAME: &str = "ningyo";
 const SIDECARS: [&str; 4] = ["", "-journal", "-wal", "-shm"];
 const MAX_CORRUPT_COPIES: u32 = 1000;
 
-/// Creates `path` (and missing parents) with mode 0700. An existing directory is touched only
-/// if it is the app's own (named `ningyo`) and not a symlink; then a group/other-accessible mode
-/// is tightened to 0700. Any other existing directory, or one already stricter, is left as is.
-pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
+/// Creates `path` (and missing parents) with mode 0700. An existing directory is left alone
+/// unless `tighten_existing` (the caller vouches it is the app's own default directory); then a
+/// group/other-accessible mode becomes 0700. Symlinks and non-directories are never touched.
+pub fn ensure_private_dir(path: &Path, tighten_existing: bool) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
@@ -288,8 +287,7 @@ pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
             .create(path),
         Err(e) => Err(e),
         Ok(meta) => {
-            let own = meta.is_dir() && path.file_name().is_some_and(|n| n == APP_DIR_NAME);
-            if own && meta.permissions().mode() & 0o077 != 0 {
+            if tighten_existing && meta.is_dir() && meta.permissions().mode() & 0o077 != 0 {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
             }
             Ok(())
@@ -336,11 +334,15 @@ fn move_aside(path: &Path, now: i64) -> Result<PathBuf, StoreError> {
     Ok(sibling(path, "", &suffix))
 }
 
-/// Opens the store, creating missing parent directories. A file that is not a database or
+/// Opens the store, creating missing parent directories (see `ensure_private_dir`). A file that is not a database or
 /// fails `PRAGMA quick_check` is renamed aside (bytes kept) and replaced with a fresh store.
-pub fn open_or_reset(path: &Path, now: i64) -> Result<Store, StoreError> {
+pub fn open_or_reset(
+    path: &Path,
+    now: i64,
+    tighten_existing_dir: bool,
+) -> Result<Store, StoreError> {
     if let Some(dir) = path.parent() {
-        ensure_private_dir(dir)
+        ensure_private_dir(dir, tighten_existing_dir)
             .map_err(|e| StoreError::Sql(format!("cannot create {}: {e}", dir.display())))?;
     }
     let opened = Store::open(path).and_then(|store| {

@@ -1,3 +1,13 @@
+/// Debug builds print dev-script breadcrumbs; release builds stay quiet. Never log personal data.
+macro_rules! dev_log {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            println!($($arg)*);
+        }
+    };
+}
+
+mod db_path;
 mod hover;
 mod instance;
 mod popover;
@@ -5,13 +15,13 @@ mod seed;
 mod tray;
 mod tray_icon_art;
 
+use db_path::{db_path, seed_allowed, DbSource};
 use gpui::{App, Application, AsyncApp, WindowHandle};
-use hover::{HoverAction, HoverTracker, Zone};
+use hover::{needs_pointer, HoverAction, HoverTracker, Zone};
 use ningyo_core::{icon_state, open_or_reset, IconState, Store};
 use popover::snapshot::{now_secs, Snapshot};
 use popover::{PopoverView, Signals};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tray_icon::TrayIconEvent;
@@ -45,42 +55,27 @@ fn icon_override() -> Option<IconState> {
     })
 }
 
-/// `NINGYO_DB` (dev and tests) or `<home>/Library/Application Support/ningyo/ningyo.sqlite3`.
-/// An empty override, or an empty or relative `HOME`, counts as unset, so the database can never
-/// land in the current directory.
-fn resolve_db_path(
-    override_db: Option<OsString>,
-    home: Option<OsString>,
-) -> Result<PathBuf, &'static str> {
-    if let Some(path) = override_db.filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(path));
-    }
-    let home = home.map(PathBuf::from).filter(|h| h.is_absolute());
-    home.map(|h| h.join("Library/Application Support/ningyo/ningyo.sqlite3"))
-        .ok_or("no absolute HOME; set NINGYO_DB to choose a database file")
-}
-
-fn db_path() -> PathBuf {
-    resolve_db_path(std::env::var_os("NINGYO_DB"), std::env::var_os("HOME")).unwrap_or_else(|why| {
-        eprintln!("ningyo: {why}");
-        std::process::exit(1);
-    })
-}
-
 /// Exits before any UI exists if another instance holds the lock next to the database.
-fn open_store(path: &Path) -> (Rc<Store>, instance::InstanceLock) {
+fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLock) {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let lock = instance::acquire_instance_lock(dir).unwrap_or_else(|e| {
+    // Only the default app directory may be tightened; a dev override may sit in any directory.
+    let tighten = source == DbSource::Default;
+    let lock = instance::acquire_instance_lock(dir, tighten).unwrap_or_else(|e| {
         eprintln!("ningyo: {e} (lock in {}); exiting", dir.display());
         std::process::exit(1);
     });
     let now = now_secs();
-    let store = open_or_reset(path, now).unwrap_or_else(|e| {
+    let store = open_or_reset(path, now, tighten).unwrap_or_else(|e| {
         eprintln!("cannot open {}: {e}", path.display());
         std::process::exit(1);
     });
-    if let Err(e) = seed::seed_if_empty(&store, now) {
-        eprintln!("seed failed: {e}");
+    let seed_env = std::env::var("NINGYO_SEED").ok();
+    if seed_allowed(source, seed_env.as_deref()) {
+        if let Err(e) = seed::seed_if_empty(&store, now) {
+            eprintln!("seed failed: {e}");
+        }
+    } else if seed_env.is_some() {
+        eprintln!("ningyo: NINGYO_SEED ignored: sample data needs an explicit NINGYO_DB file");
     }
     (Rc::new(store), lock)
 }
@@ -166,7 +161,7 @@ impl Shell {
         match cx.update(|cx| popover::open(cx, icon, store, snap, signals)) {
             Ok(Ok(handle)) => {
                 self.window = Some(handle);
-                println!("open");
+                dev_log!("open");
             }
             Ok(Err(e)) => {
                 eprintln!("popover: cannot open window: {e}");
@@ -189,7 +184,7 @@ impl Shell {
             if let Err(e) = closed {
                 eprintln!("popover: cannot close window: {e}");
             }
-            println!("closed");
+            dev_log!("closed");
         }
     }
 
@@ -206,7 +201,7 @@ impl Shell {
             .unwrap_or(false)
         });
         if popover::needs_you::editing_expired(editing, now, active) {
-            println!("editing released (window active: {active})");
+            dev_log!("editing released (window active: {active})");
             self.signals.editing.set(None);
         }
     }
@@ -221,7 +216,8 @@ impl Shell {
 
 fn main() {
     Application::new().run(|cx: &mut App| {
-        let (store, lock) = open_store(&db_path());
+        let (path, source) = db_path();
+        let (store, lock) = open_store(&path, source);
         let first = Snapshot::load(&store);
         let override_state = icon_override();
         let state = override_state.unwrap_or_else(|| icon_state(&first.apps, first.running));
@@ -255,19 +251,22 @@ fn main() {
                 // close the popover or fall out of step with it.
                 shell.expire_editing(cx, now);
                 let tracking = !auto && shell.signals.editing.get().is_none();
-                if let (true, Some(icon), Some(p)) = (tracking, &icon, pointer()) {
-                    // Only an Enter event may open it; once open, polling decides when to close.
+                // Only an Enter event may open it; once open, polling decides when to close.
+                let poll = tracking && needs_pointer(shell.window.is_some(), entered);
+                let pointer_at = icon
+                    .as_ref()
+                    .filter(|_| poll)
+                    .and_then(|i| Some((i, pointer()?)));
+                if let Some((icon, p)) = pointer_at {
                     let zone = shell
                         .window
                         .map(|_| popover::zone_for(icon, screen_width()));
-                    if shell.window.is_some() || entered {
-                        match shell.tracker.update(now, p, icon, zone.as_ref()) {
-                            HoverAction::Open => {
-                                shell.open(cx, icon);
-                            }
-                            HoverAction::Close => shell.close(cx),
-                            HoverAction::None => {}
+                    match shell.tracker.update(now, p, icon, zone.as_ref()) {
+                        HoverAction::Open => {
+                            shell.open(cx, icon);
                         }
+                        HoverAction::Close => shell.close(cx),
+                        HoverAction::None => {}
                     }
                 }
                 if now.duration_since(last_refresh) >= REFRESH_EVERY {
@@ -296,43 +295,6 @@ fn screen_width() -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn os(s: &str) -> Option<OsString> {
-        Some(OsString::from(s))
-    }
-
-    #[test]
-    fn home_empty_is_unset() {
-        assert!(resolve_db_path(None, os("")).is_err());
-        assert!(resolve_db_path(None, None).is_err());
-    }
-
-    #[test]
-    fn home_relative_is_unset() {
-        assert!(resolve_db_path(None, os("home/me")).is_err());
-        assert!(resolve_db_path(None, os(".")).is_err());
-    }
-
-    #[test]
-    fn env_override_wins() {
-        let db = resolve_db_path(os("/x/y.sqlite3"), os("/Users/me")).unwrap();
-        assert_eq!(db, PathBuf::from("/x/y.sqlite3"));
-        // The override needs no HOME at all; an empty one is ignored.
-        assert_eq!(
-            resolve_db_path(os("/x/y.sqlite3"), None).unwrap(),
-            PathBuf::from("/x/y.sqlite3")
-        );
-        assert!(resolve_db_path(os(""), None).is_err());
-    }
-
-    #[test]
-    fn absolute_home_gives_the_application_support_path() {
-        let db = resolve_db_path(None, os("/Users/me")).unwrap();
-        assert_eq!(
-            db,
-            PathBuf::from("/Users/me/Library/Application Support/ningyo/ningyo.sqlite3")
-        );
-    }
 
     #[test]
     fn nested_update_result_is_flattened() {

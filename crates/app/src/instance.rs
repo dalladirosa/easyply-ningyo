@@ -27,8 +27,12 @@ impl fmt::Display for LockError {
 #[derive(Debug)]
 pub struct InstanceLock(#[allow(dead_code)] File);
 
-pub fn acquire_instance_lock(dir: &Path) -> Result<InstanceLock, LockError> {
-    ningyo_core::ensure_private_dir(dir).map_err(LockError::Io)?;
+/// `tighten_existing`: see `ningyo_core::ensure_private_dir`; true only for the default app directory.
+pub fn acquire_instance_lock(
+    dir: &Path,
+    tighten_existing: bool,
+) -> Result<InstanceLock, LockError> {
+    ningyo_core::ensure_private_dir(dir, tighten_existing).map_err(LockError::Io)?;
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -61,9 +65,9 @@ mod tests {
     #[test]
     fn second_lock_in_same_dir_is_refused() {
         let dir = temp_dir("same");
-        let _first = acquire_instance_lock(&dir).unwrap();
+        let _first = acquire_instance_lock(&dir, false).unwrap();
         assert!(matches!(
-            acquire_instance_lock(&dir),
+            acquire_instance_lock(&dir, false),
             Err(LockError::AlreadyRunning)
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -72,8 +76,8 @@ mod tests {
     #[test]
     fn lock_is_released_when_guard_drops() {
         let dir = temp_dir("drop");
-        drop(acquire_instance_lock(&dir).unwrap());
-        assert!(acquire_instance_lock(&dir).is_ok());
+        drop(acquire_instance_lock(&dir, false).unwrap());
+        assert!(acquire_instance_lock(&dir, false).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -81,7 +85,7 @@ mod tests {
     fn lock_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir("mode");
-        let _lock = acquire_instance_lock(&dir).unwrap();
+        let _lock = acquire_instance_lock(&dir, false).unwrap();
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir.join(LOCK_FILE)), 0o600);
         assert_eq!(mode(&dir), 0o700);
@@ -89,10 +93,25 @@ mod tests {
     }
 
     #[test]
+    fn existing_dir_is_tightened_only_when_asked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("tighten");
+        std::fs::create_dir_all(&dir).unwrap();
+        let set = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        let mode = || std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        set(0o755);
+        drop(acquire_instance_lock(&dir, false).unwrap());
+        assert_eq!(mode(), 0o755);
+        drop(acquire_instance_lock(&dir, true).unwrap());
+        assert_eq!(mode(), 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn lock_in_different_dir_is_independent() {
         let (a, b) = (temp_dir("a"), temp_dir("b"));
-        let _first = acquire_instance_lock(&a).unwrap();
-        assert!(acquire_instance_lock(&b).is_ok());
+        let _first = acquire_instance_lock(&a, false).unwrap();
+        assert!(acquire_instance_lock(&b, false).is_ok());
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
     }
