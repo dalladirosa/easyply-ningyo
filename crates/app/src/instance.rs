@@ -3,6 +3,7 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const LOCK_FILE: &str = "ningyo.lock";
@@ -27,10 +28,11 @@ impl fmt::Display for LockError {
 pub struct InstanceLock(#[allow(dead_code)] File);
 
 pub fn acquire_instance_lock(dir: &Path) -> Result<InstanceLock, LockError> {
-    std::fs::create_dir_all(dir).map_err(LockError::Io)?;
+    ningyo_core::ensure_private_dir(dir).map_err(LockError::Io)?;
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
+        .mode(0o600)
         .write(true)
         .open(dir.join(LOCK_FILE))
         .map_err(LockError::Io)?;
@@ -69,6 +71,17 @@ mod tests {
         let dir = temp_dir("drop");
         drop(acquire_instance_lock(&dir).unwrap());
         assert!(acquire_instance_lock(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_file_is_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("mode");
+        let _lock = acquire_instance_lock(&dir).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.join(LOCK_FILE)), 0o600);
+        assert_eq!(mode(&dir), 0o700);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

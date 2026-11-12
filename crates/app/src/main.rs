@@ -10,6 +10,7 @@ use hover::{HoverAction, HoverTracker, Zone};
 use ningyo_core::{icon_state, open_or_reset, IconState, Store};
 use popover::snapshot::{now_secs, Snapshot};
 use popover::{PopoverView, Signals};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -39,16 +40,23 @@ fn icon_override() -> Option<IconState> {
     })
 }
 
-/// `NINGYO_DB` (dev and tests) or `~/Library/Application Support/ningyo/ningyo.sqlite3`.
-fn db_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("NINGYO_DB") {
-        return PathBuf::from(path);
+/// `NINGYO_DB` (dev and tests) or `<home>/Library/Application Support/ningyo/ningyo.sqlite3`.
+/// An empty override, or an empty or relative `HOME`, counts as unset, so the database can never
+/// land in the current directory.
+fn resolve_db_path(override_db: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, &'static str> {
+    if let Some(path) = override_db.filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(path));
     }
-    let Some(home) = std::env::var_os("HOME") else {
-        eprintln!("ningyo: HOME is not set; set NINGYO_DB to choose a database file");
+    let home = home.map(PathBuf::from).filter(|h| h.is_absolute());
+    home.map(|h| h.join("Library/Application Support/ningyo/ningyo.sqlite3"))
+        .ok_or("no absolute HOME; set NINGYO_DB to choose a database file")
+}
+
+fn db_path() -> PathBuf {
+    resolve_db_path(std::env::var_os("NINGYO_DB"), std::env::var_os("HOME")).unwrap_or_else(|why| {
+        eprintln!("ningyo: {why}");
         std::process::exit(1);
-    };
-    PathBuf::from(home).join("Library/Application Support/ningyo/ningyo.sqlite3")
+    })
 }
 
 /// Exits before any UI exists if another instance holds the lock next to the database.
@@ -263,6 +271,37 @@ fn screen_width() -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn os(s: &str) -> Option<OsString> {
+        Some(OsString::from(s))
+    }
+
+    #[test]
+    fn home_empty_is_unset() {
+        assert!(resolve_db_path(None, os("")).is_err());
+        assert!(resolve_db_path(None, None).is_err());
+    }
+
+    #[test]
+    fn home_relative_is_unset() {
+        assert!(resolve_db_path(None, os("home/me")).is_err());
+        assert!(resolve_db_path(None, os(".")).is_err());
+    }
+
+    #[test]
+    fn env_override_wins() {
+        let db = resolve_db_path(os("/x/y.sqlite3"), os("/Users/me")).unwrap();
+        assert_eq!(db, PathBuf::from("/x/y.sqlite3"));
+        // The override needs no HOME at all; an empty one is ignored.
+        assert_eq!(resolve_db_path(os("/x/y.sqlite3"), None).unwrap(), PathBuf::from("/x/y.sqlite3"));
+        assert!(resolve_db_path(os(""), None).is_err());
+    }
+
+    #[test]
+    fn absolute_home_gives_the_application_support_path() {
+        let db = resolve_db_path(None, os("/Users/me")).unwrap();
+        assert_eq!(db, PathBuf::from("/Users/me/Library/Application Support/ningyo/ningyo.sqlite3"));
+    }
 
     #[test]
     fn nested_update_result_is_flattened() {

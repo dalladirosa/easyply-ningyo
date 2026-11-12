@@ -16,7 +16,7 @@ Only one instance runs at a time: a second launch logs a line and exits with sta
 
 ## Where the data lives
 
-`~/Library/Application Support/ningyo/ningyo.sqlite3`, with `ningyo.lock` beside it.
+`~/Library/Application Support/ningyo/ningyo.sqlite3`, with `ningyo.lock` beside it (directory mode 0700, files 0600).
 A file that is not a valid database (or fails `PRAGMA quick_check`) is renamed to
 `ningyo.sqlite3.corrupt-<unix time>` (a `-1`, `-2`, ... suffix if that exists) and a fresh store is created.
 

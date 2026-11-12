@@ -7,6 +7,6 @@ pub mod view_model;
 
 pub use icon_state::{icon_state, IconState};
 pub use model::{Application, ModelError, NewApplication, Question, Stage, Status};
-pub use store::{open_or_reset, Store, StoreError};
+pub use store::{ensure_private_dir, open_or_reset, Store, StoreError};
 pub use summary::{DaySummary, DEFAULT_GOAL};
 pub use view_model::{chip_for, truncate, Chip, JobRow, NeedsYouItem, NeedsYouVm, PipelineVm, Tone};

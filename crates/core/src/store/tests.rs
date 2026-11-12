@@ -1,0 +1,291 @@
+use super::*;
+use crate::fixtures::sample_applications;
+use std::path::PathBuf;
+
+fn new_app() -> NewApplication {
+    NewApplication { company: "Kopi Studio".into(), role: "Designer".into(), match_pct: 90 }
+}
+
+fn salary_q() -> Question {
+    Question { key: "salary".into(), prompt: "Expected salary?".into() }
+}
+
+/// Unique temp dir, removed on drop (also when a test panics).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir()
+            .join(format!("ningyo-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn insert_then_list_round_trips() {
+    let store = Store::open_in_memory().unwrap();
+    let inserted = store.insert(&new_app(), 100).unwrap();
+    assert_eq!(inserted.status, Status::InStage(Stage::Found));
+    assert!(!inserted.acknowledged);
+    assert_eq!(inserted.submitted_at, None);
+    assert_eq!(store.list().unwrap(), vec![inserted]);
+}
+
+#[test]
+fn list_is_ordered_by_updated_at_descending() {
+    let store = Store::open_in_memory().unwrap();
+    let old = store.insert(&new_app(), 100).unwrap();
+    let newer = store.insert(&new_app(), 200).unwrap();
+    let ids: Vec<i64> = store.list().unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(ids, vec![newer.id, old.id]);
+    store.set_status(old.id, &Status::InStage(Stage::Matched), 300).unwrap();
+    let ids: Vec<i64> = store.list().unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(ids, vec![old.id, newer.id]);
+}
+
+#[test]
+fn list_empty_is_ok() {
+    assert!(Store::open_in_memory().unwrap().list().unwrap().is_empty());
+}
+
+#[test]
+fn set_status_persists_needs_you_with_question() {
+    let store = Store::open_in_memory().unwrap();
+    let app = store.insert(&new_app(), 100).unwrap();
+    let status = Status::NeedsYou { resume_at: Stage::Tailoring, question: salary_q() };
+    let returned = store.set_status(app.id, &status, 200).unwrap();
+    assert_eq!(returned.status, status);
+    assert_eq!(returned.updated_at, 200);
+    assert_eq!(store.list().unwrap()[0].status, status);
+}
+
+#[test]
+fn status_encoding_round_trips_awkward_text() {
+    let store = Store::open_in_memory().unwrap();
+    let app = store.insert(&new_app(), 100).unwrap();
+    for text in ["a|b", "\\", "\\|", "||", "x\\", "say \"hi\"\n'it's'", "|\\|\\\\|", "", "needs:a|b"] {
+        let question = Question { key: text.into(), prompt: text.into() };
+        let status = Status::NeedsYou { resume_at: Stage::Ready, question };
+        store.set_status(app.id, &status, 200).unwrap();
+        assert_eq!(store.list().unwrap()[0].status, status, "text {text:?}");
+    }
+}
+
+#[test]
+fn submitted_at_set_once() {
+    let store = Store::open_in_memory().unwrap();
+    let app = store.insert(&new_app(), 100).unwrap();
+    let submitted = store.set_status(app.id, &Status::InStage(Stage::Submitted), 200).unwrap();
+    assert_eq!(submitted.submitted_at, Some(200));
+    let waiting = store.set_status(app.id, &Status::InStage(Stage::Waiting), 300).unwrap();
+    assert_eq!(waiting.submitted_at, Some(200));
+    assert_eq!(waiting.updated_at, 300);
+    let again = store.set_status(app.id, &Status::InStage(Stage::Submitted), 400).unwrap();
+    assert_eq!(again.submitted_at, Some(200));
+}
+
+#[test]
+fn set_status_unknown_id_is_not_found() {
+    let store = Store::open_in_memory().unwrap();
+    let err = store.set_status(42, &Status::InStage(Stage::Matched), 1).unwrap_err();
+    assert_eq!(err, StoreError::NotFound(42));
+}
+
+#[test]
+fn acknowledge_sets_flag_and_unknown_id_is_not_found() {
+    let store = Store::open_in_memory().unwrap();
+    let app = store.insert(&new_app(), 100).unwrap();
+    store.acknowledge(app.id).unwrap();
+    assert!(store.list().unwrap()[0].acknowledged);
+    assert_eq!(store.acknowledge(99), Err(StoreError::NotFound(99)));
+}
+
+#[test]
+fn answers_round_trip_and_overwrite() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.answer("salary").unwrap(), None);
+    store.save_answer("salary", "18.000.000").unwrap();
+    assert_eq!(store.answer("salary").unwrap(), Some("18.000.000".to_string()));
+    store.save_answer("salary", "20.000.000").unwrap();
+    assert_eq!(store.answer("salary").unwrap(), Some("20.000.000".to_string()));
+}
+
+#[test]
+fn running_defaults_true_and_persists() {
+    let dir = TempDir::new("running");
+    let path = dir.0.join("store.db");
+    let store = Store::open(&path).unwrap();
+    assert!(store.is_running().unwrap());
+    store.set_running(false).unwrap();
+    assert!(!store.is_running().unwrap());
+    drop(store);
+    assert!(!Store::open(&path).unwrap().is_running().unwrap());
+}
+
+#[test]
+fn corrupt_file_is_moved_aside() {
+    let dir = TempDir::new("corrupt");
+    let path = dir.0.join("store.db");
+    let garbage = b"this is definitely not a sqlite database, just some garbage bytes".repeat(20);
+    std::fs::write(&path, &garbage).unwrap();
+    assert_eq!(Store::open(&path).err(), Some(StoreError::Corrupt));
+
+    let store = open_or_reset(&path, 1234).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    let moved = dir.0.join("store.db.corrupt-1234");
+    assert_eq!(std::fs::read(&moved).unwrap(), garbage);
+    assert!(path.exists(), "a fresh store replaces the moved file");
+}
+
+#[test]
+fn open_or_reset_keeps_a_healthy_file() {
+    let dir = TempDir::new("healthy");
+    let path = dir.0.join("store.db");
+    Store::open(&path).unwrap().insert(&new_app(), 1).unwrap();
+    let store = open_or_reset(&path, 5).unwrap();
+    assert_eq!(store.list().unwrap().len(), 1);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn open_or_reset_creates_parent_dir() {
+    let dir = TempDir::new("parent");
+    let path = dir.0.join("a").join("b").join("store.db");
+    let store = open_or_reset(&path, 1).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    assert!(path.exists());
+}
+
+#[test]
+fn rename_target_collision_keeps_both_files() {
+    let dir = TempDir::new("collide");
+    let path = dir.0.join("store.db");
+    for round in 0..3u8 {
+        std::fs::write(&path, [b'x', round].repeat(300)).unwrap();
+        open_or_reset(&path, 77).unwrap();
+    }
+    for (suffix, round) in [("", 0u8), ("-1", 1), ("-2", 2)] {
+        let moved = dir.0.join(format!("store.db.corrupt-77{suffix}"));
+        assert!(std::fs::read(&moved).unwrap() == [b'x', round].repeat(300), "{suffix}");
+    }
+}
+
+#[test]
+fn quick_check_failure_is_corrupt() {
+    let dir = TempDir::new("quick");
+    let path = dir.0.join("store.db");
+    let store = Store::open(&path).unwrap();
+    for i in 0..300 {
+        store.insert(&NewApplication { company: format!("Co {i}"), role: "x".repeat(80), match_pct: 1 }, i).unwrap();
+    }
+    drop(store);
+    // Valid header and schema page, damaged table pages: only quick_check can notice.
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.len() > 4096 * 4);
+    bytes[4096 * 2..4096 * 4].fill(0xFF);
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(Store::open(&path).is_ok(), "plain open does not notice the damage");
+
+    let store = open_or_reset(&path, 9).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    assert!(std::fs::read(dir.0.join("store.db.corrupt-9")).unwrap() == bytes);
+}
+
+#[test]
+fn fixtures_insert_cleanly() {
+    let store = Store::open_in_memory().unwrap();
+    for (i, new) in sample_applications().iter().enumerate() {
+        store.insert(new, i as i64).unwrap();
+    }
+    assert_eq!(store.list().unwrap().len(), 8);
+}
+
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn private_dir_is_created_0700() {
+    let dir = TempDir::new("private");
+    let nested = dir.0.join("ningyo").join("deeper");
+    ensure_private_dir(&nested).unwrap();
+    assert_eq!(mode(&nested), 0o700);
+    assert_eq!(mode(&dir.0.join("ningyo")), 0o700);
+}
+
+#[test]
+fn existing_app_dir_is_tightened_and_others_are_left_alone() {
+    let dir = TempDir::new("tighten");
+    let (own, other, strict) = (dir.0.join("ningyo"), dir.0.join("elsewhere"), dir.0.join("x").join("ningyo"));
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::create_dir_all(&strict).unwrap();
+    set_mode(&own, 0o755);
+    set_mode(&other, 0o755);
+    set_mode(&strict, 0o500);
+    for d in [&own, &other, &strict] {
+        ensure_private_dir(d).unwrap();
+    }
+    assert_eq!((mode(&own), mode(&other), mode(&strict)), (0o700, 0o755, 0o500));
+    set_mode(&strict, 0o700);
+}
+
+#[test]
+fn db_file_is_0600() {
+    let dir = TempDir::new("dbmode");
+    let path = dir.0.join("store.db");
+    open_or_reset(&path, 1).unwrap().insert(&new_app(), 1).unwrap();
+    assert_eq!(mode(&path), 0o600);
+}
+
+// Called directly: SQLite itself deletes most stale sidecars during the failed open, so
+// `open_or_reset` alone rarely meets any; this pins what happens to those that do survive.
+#[test]
+fn corrupt_sidecars_move_with_the_file() {
+    let dir = TempDir::new("sidecars");
+    let path = dir.0.join("store.db");
+    std::fs::write(&path, b"garbage").unwrap();
+    for ext in ["-journal", "-wal", "-shm"] {
+        std::fs::write(dir.0.join(format!("store.db{ext}")), ext.as_bytes()).unwrap();
+    }
+    std::fs::write(dir.0.join("store.db-wal.corrupt-5"), b"older").unwrap();
+    let moved = move_aside(&path, 5).unwrap();
+    assert_eq!(moved, dir.0.join("store.db.corrupt-5-1"));
+    // The older -wal evidence forces the whole set onto the next suffix.
+    assert_eq!(std::fs::read(dir.0.join("store.db-wal.corrupt-5")).unwrap(), b"older");
+    assert_eq!(std::fs::read(&moved).unwrap(), b"garbage");
+    for ext in ["-journal", "-wal", "-shm"] {
+        assert_eq!(std::fs::read(dir.0.join(format!("store.db{ext}.corrupt-5-1"))).unwrap(), ext.as_bytes());
+        assert!(!dir.0.join(format!("store.db{ext}")).exists(), "{ext} must not stay behind");
+    }
+}
+
+#[test]
+fn too_many_corrupt_copies_is_an_error() {
+    let dir = TempDir::new("toomany");
+    let path = dir.0.join("store.db");
+    std::fs::write(&path, b"garbage").unwrap();
+    std::fs::write(dir.0.join("store.db.corrupt-5"), b"").unwrap();
+    for n in 1..MAX_CORRUPT_COPIES {
+        std::fs::write(dir.0.join(format!("store.db.corrupt-5-{n}")), b"").unwrap();
+    }
+    assert!(matches!(move_aside(&path, 5), Err(StoreError::Sql(m)) if m.contains("too many")));
+    assert_eq!(std::fs::read(&path).unwrap(), b"garbage");
+}
