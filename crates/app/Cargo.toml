@@ -1,0 +1,10 @@
+[package]
+name = "ningyo-app"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+ningyo-core = { path = "../core" }
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+tray-icon = "=0.26.1"
+core-graphics = "0.24"
