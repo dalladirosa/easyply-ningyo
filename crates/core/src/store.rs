@@ -70,8 +70,16 @@ fn encode_status(status: &Status) -> String {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('|', "\\|");
     match status {
         Status::InStage(s) => format!("stage:{}", s.label()),
-        Status::NeedsYou { resume_at, question } => {
-            format!("needs:{}|{}|{}", resume_at.label(), esc(&question.key), esc(&question.prompt))
+        Status::NeedsYou {
+            resume_at,
+            question,
+        } => {
+            format!(
+                "needs:{}|{}|{}",
+                resume_at.label(),
+                esc(&question.key),
+                esc(&question.prompt)
+            )
         }
     }
 }
@@ -101,7 +109,9 @@ fn decode_status(s: &str) -> Result<Status, String> {
     if let Some(label) = s.strip_prefix("stage:") {
         return stage_from_label(label).map(Status::InStage);
     }
-    let rest = s.strip_prefix("needs:").ok_or_else(|| format!("unknown status {s:?}"))?;
+    let rest = s
+        .strip_prefix("needs:")
+        .ok_or_else(|| format!("unknown status {s:?}"))?;
     match <[String; 3]>::try_from(split_unescaped(rest)?) {
         Ok([label, key, prompt]) => Ok(Status::NeedsYou {
             resume_at: stage_from_label(&label)?,
@@ -156,7 +166,13 @@ impl Store {
         self.conn.execute(
             "INSERT INTO applications (company, role, status_json, match_pct, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![new.company, new.role, encode_status(&status), new.match_pct, now],
+            params![
+                new.company,
+                new.role,
+                encode_status(&status),
+                new.match_pct,
+                now
+            ],
         )?;
         Ok(Application {
             id: self.conn.last_insert_rowid(),
@@ -177,7 +193,12 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn set_status(&self, id: i64, status: &Status, now: i64) -> Result<Application, StoreError> {
+    pub fn set_status(
+        &self,
+        id: i64,
+        status: &Status,
+        now: i64,
+    ) -> Result<Application, StoreError> {
         let is_submitted = *status == Status::InStage(Stage::Submitted);
         let changed = self.conn.execute(
             "UPDATE applications SET status_json = ?1, updated_at = ?2,
@@ -193,7 +214,10 @@ impl Store {
     }
 
     pub fn acknowledge(&self, id: i64) -> Result<(), StoreError> {
-        match self.conn.execute("UPDATE applications SET acknowledged = 1 WHERE id = ?1", [id])? {
+        match self.conn.execute(
+            "UPDATE applications SET acknowledged = 1 WHERE id = ?1",
+            [id],
+        )? {
             0 => Err(StoreError::NotFound(id)),
             _ => Ok(()),
         }
@@ -211,7 +235,9 @@ impl Store {
     pub fn answer(&self, key: &str) -> Result<Option<String>, StoreError> {
         Ok(self
             .conn
-            .query_row("SELECT value FROM answers WHERE key = ?1", [key], |r| r.get(0))
+            .query_row("SELECT value FROM answers WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
             .optional()?)
     }
 
@@ -227,7 +253,11 @@ impl Store {
     pub fn is_running(&self) -> Result<bool, StoreError> {
         let value: Option<String> = self
             .conn
-            .query_row("SELECT value FROM settings WHERE key = 'running'", [], |r| r.get(0))
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'running'",
+                [],
+                |r| r.get(0),
+            )
             .optional()?;
         Ok(value.as_deref() != Some("0"))
     }
@@ -235,7 +265,11 @@ impl Store {
 
 /// `PRAGMA quick_check` answers `ok` for a healthy file and one row per problem otherwise.
 fn check_verdict(first_row: &str) -> Result<(), StoreError> {
-    if first_row == "ok" { Ok(()) } else { Err(StoreError::Corrupt) }
+    if first_row == "ok" {
+        Ok(())
+    } else {
+        Err(StoreError::Corrupt)
+    }
 }
 
 const APP_DIR_NAME: &str = "ningyo";
@@ -248,9 +282,10 @@ const MAX_CORRUPT_COPIES: u32 = 1000;
 pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path),
         Err(e) => Err(e),
         Ok(meta) => {
             let own = meta.is_dir() && path.file_name().is_some_and(|n| n == APP_DIR_NAME);
@@ -272,8 +307,18 @@ fn sibling(path: &Path, ext: &str, suffix: &str) -> PathBuf {
 /// would overwrite earlier evidence.
 fn corrupt_suffix(path: &Path, now: i64) -> Result<String, StoreError> {
     (0..MAX_CORRUPT_COPIES)
-        .map(|n| if n == 0 { format!(".corrupt-{now}") } else { format!(".corrupt-{now}-{n}") })
-        .find(|suffix| SIDECARS.iter().all(|ext| !sibling(path, ext, suffix).exists()))
+        .map(|n| {
+            if n == 0 {
+                format!(".corrupt-{now}")
+            } else {
+                format!(".corrupt-{now}-{n}")
+            }
+        })
+        .find(|suffix| {
+            SIDECARS
+                .iter()
+                .all(|ext| !sibling(path, ext, suffix).exists())
+        })
         .ok_or_else(|| StoreError::Sql("too many .corrupt files".into()))
 }
 
@@ -295,10 +340,13 @@ fn move_aside(path: &Path, now: i64) -> Result<PathBuf, StoreError> {
 /// fails `PRAGMA quick_check` is renamed aside (bytes kept) and replaced with a fresh store.
 pub fn open_or_reset(path: &Path, now: i64) -> Result<Store, StoreError> {
     if let Some(dir) = path.parent() {
-        ensure_private_dir(dir).map_err(|e| StoreError::Sql(format!("cannot create {}: {e}", dir.display())))?;
+        ensure_private_dir(dir)
+            .map_err(|e| StoreError::Sql(format!("cannot create {}: {e}", dir.display())))?;
     }
     let opened = Store::open(path).and_then(|store| {
-        let first: String = store.conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        let first: String = store
+            .conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         check_verdict(&first).map(|()| store)
     });
     match opened {

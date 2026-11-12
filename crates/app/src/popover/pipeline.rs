@@ -2,7 +2,7 @@
 
 use super::snapshot::{relative_time, week_letters, Snapshot};
 use super::theme::{self, tone_bg, tone_text};
-use gpui::{canvas, point, prelude::*, px, rgb, div, Div, PathBuilder, Pixels, Point, Window};
+use gpui::{canvas, div, point, prelude::*, px, rgb, Div, PathBuilder, Pixels, Point, Window};
 use ningyo_core::{Application, JobRow};
 
 const LEFT_WIDTH: f32 = 230.0;
@@ -53,12 +53,39 @@ fn left_column(snap: &Snapshot) -> Div {
                     div()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(38.)).line_height(px(38.)).font_weight(gpui::FontWeight::SEMIBOLD).child(s.applied_today.to_string()))
-                        .child(div().text_size(px(12.5)).text_color(rgb(theme::MUTED)).child(format!("of {} daily goal", s.goal))),
+                        .child(
+                            div()
+                                .text_size(px(38.))
+                                .line_height(px(38.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(s.applied_today.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(rgb(theme::MUTED))
+                                .child(format!("of {} daily goal", s.goal)),
+                        ),
                 ),
         )
-        .child(div().flex().items_end().gap(px(6.)).h(px(BAR_AREA)).mt(px(14.)).mb(px(4.)).children(bars))
-        .child(div().flex().justify_between().text_size(px(10.5)).text_color(rgb(theme::FAINT)).children(day_labels))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(6.))
+                .h(px(BAR_AREA))
+                .mt(px(14.))
+                .mb(px(4.))
+                .children(bars),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(px(10.5))
+                .text_color(rgb(theme::FAINT))
+                .children(day_labels),
+        )
         .child(
             div()
                 .flex()
@@ -81,7 +108,13 @@ fn stat(n: u32, label: &'static str, colour: u32) -> Div {
         .bg(rgb(theme::STAT_TILE))
         .text_size(px(11.))
         .text_color(rgb(theme::MUTED))
-        .child(div().text_size(px(17.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(colour)).child(n.to_string()))
+        .child(
+            div()
+                .text_size(px(17.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(colour))
+                .child(n.to_string()),
+        )
         .child(label)
 }
 
@@ -90,8 +123,12 @@ fn arc_points(centre: Point<Pixels>, radius: f32, fraction: f32) -> Vec<Point<Pi
     let steps = ((RING_SEGMENTS as f32 * fraction).ceil() as usize).max(1);
     (0..=steps)
         .map(|i| {
-            let angle = (i as f32 / steps as f32 * fraction) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            point(centre.x + px(radius * angle.cos()), centre.y + px(radius * angle.sin()))
+            let angle = (i as f32 / steps as f32 * fraction) * std::f32::consts::TAU
+                - std::f32::consts::FRAC_PI_2;
+            point(
+                centre.x + px(radius * angle.cos()),
+                centre.y + px(radius * angle.sin()),
+            )
         })
         .collect()
 }
@@ -137,7 +174,11 @@ fn right_column(snap: &Snapshot) -> Div {
 }
 
 fn logo(name: &str, id: i64, size: f32) -> Div {
-    let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let letter = name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_default();
     let colour = LOGO_COLOURS[id.rem_euclid(LOGO_COLOURS.len() as i64) as usize];
     div()
         .size(px(size))
@@ -154,7 +195,10 @@ fn logo(name: &str, id: i64, size: f32) -> Div {
 }
 
 fn live_card(app: &Application, current: usize) -> Div {
-    let steps = STEPS.iter().enumerate().map(|(i, label)| step(i, current, label));
+    let steps = STEPS
+        .iter()
+        .enumerate()
+        .map(|(i, label)| step(i, current, label));
     div()
         .flex_none()
         .p(px(14.))
@@ -173,8 +217,20 @@ fn live_card(app: &Application, current: usize) -> Div {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(app.role.clone()))
-                        .child(div().truncate().text_size(px(12.)).text_color(rgb(theme::MUTED)).child(app.company.clone())),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(app.role.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(rgb(theme::MUTED))
+                                .child(app.company.clone()),
+                        ),
                 )
                 .child(
                     div()
@@ -182,8 +238,19 @@ fn live_card(app: &Application, current: usize) -> Div {
                         .flex()
                         .flex_col()
                         .items_end()
-                        .child(div().text_size(px(22.)).text_color(rgb(theme::GOOD)).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{}%", app.match_pct)))
-                        .child(div().text_size(px(10.5)).text_color(rgb(theme::MUTED)).child("match")),
+                        .child(
+                            div()
+                                .text_size(px(22.))
+                                .text_color(rgb(theme::GOOD))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(format!("{}%", app.match_pct)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(theme::MUTED))
+                                .child("match"),
+                        ),
                 ),
         )
         .child(div().flex().items_center().children(steps))
@@ -192,7 +259,11 @@ fn live_card(app: &Application, current: usize) -> Div {
 fn step(i: usize, current: usize, label: &'static str) -> Div {
     let done = i < current;
     let now = i == current;
-    let line = if done || now { theme::ACCENT } else { theme::CHIP };
+    let line = if done || now {
+        theme::ACCENT
+    } else {
+        theme::CHIP
+    };
     let (circle_bg, circle_fg, text) = match (done, now) {
         (true, _) => (theme::ACCENT, theme::ON_ACCENT, 0xd4d4d8),
         (_, true) => (theme::BG, theme::ACCENT, 0xffffff),
@@ -207,7 +278,11 @@ fn step(i: usize, current: usize, label: &'static str) -> Div {
         .bg(rgb(circle_bg))
         .text_color(rgb(circle_fg))
         .text_size(px(11.))
-        .child(if done { "✓".to_string() } else { (i + 1).to_string() });
+        .child(if done {
+            "✓".to_string()
+        } else {
+            (i + 1).to_string()
+        });
     if now {
         circle = circle.border_2().border_color(rgb(theme::ACCENT));
     }
@@ -221,7 +296,15 @@ fn step(i: usize, current: usize, label: &'static str) -> Div {
         .text_size(px(11.5))
         .text_color(rgb(text))
         .when(i > 0, |s| {
-            s.child(div().absolute().top(px(10.)).left(gpui::relative(-0.5)).w(gpui::relative(1.0)).h(px(2.)).bg(rgb(line)))
+            s.child(
+                div()
+                    .absolute()
+                    .top(px(10.))
+                    .left(gpui::relative(-0.5))
+                    .w(gpui::relative(1.0))
+                    .h(px(2.))
+                    .bg(rgb(line)),
+            )
         })
         .child(circle)
         .child(label)
@@ -244,9 +327,22 @@ fn job_list(snap: &Snapshot) -> Div {
             .child("No jobs yet. Pip will list what it finds here.")
             .into_any_element()
     } else {
-        div().id("jobs").flex().flex_col().overflow_y_scroll().children(rows).into_any_element()
+        div()
+            .id("jobs")
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .children(rows)
+            .into_any_element()
     };
-    card().flex_1().min_h_0().py(px(8.)).flex().flex_col().overflow_hidden().child(body)
+    card()
+        .flex_1()
+        .min_h_0()
+        .py(px(8.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(body)
 }
 
 fn job_row(index: usize, row: &JobRow, app: &Application, now: i64) -> Div {
@@ -259,7 +355,9 @@ fn job_row(index: usize, row: &JobRow, app: &Application, now: i64) -> Div {
         .px(px(4.))
         .overflow_hidden()
         .text_size(px(14.))
-        .when(index > 0, |r| r.border_t_1().border_color(rgb(theme::DIVIDER)))
+        .when(index > 0, |r| {
+            r.border_t_1().border_color(rgb(theme::DIVIDER))
+        })
         .child(logo(&app.company, app.id, 30.))
         .child(
             div()
@@ -267,9 +365,22 @@ fn job_row(index: usize, row: &JobRow, app: &Application, now: i64) -> Div {
                 .min_w_0()
                 .overflow_hidden()
                 .child(div().truncate().child(row.title.clone()))
-                .child(div().truncate().text_size(px(12.)).text_color(rgb(theme::MUTED)).child(row.company.clone())),
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(rgb(theme::MUTED))
+                        .child(row.company.clone()),
+                ),
         )
-        .child(div().w(px(46.)).flex_none().text_right().text_size(px(13.)).child(format!("{}%", row.match_pct)))
+        .child(
+            div()
+                .w(px(46.))
+                .flex_none()
+                .text_right()
+                .text_size(px(13.))
+                .child(format!("{}%", row.match_pct)),
+        )
         .child(
             div()
                 .w(px(92.))

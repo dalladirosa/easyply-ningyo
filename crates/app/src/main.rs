@@ -21,7 +21,12 @@ const HOVER_GRACE: Duration = Duration::from_millis(400);
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
 const FRAME_EVERY: Duration = Duration::from_millis(100);
 /// Icon rect used by `NINGYO_AUTO_OPEN`, as a real icon left of the notch would report it.
-const DEV_ICON: Zone = Zone { x0: 880.0, y0: 0.0, x1: 916.0, y1: 33.0 };
+const DEV_ICON: Zone = Zone {
+    x0: 880.0,
+    y0: 0.0,
+    x1: 916.0,
+    y1: 33.0,
+};
 
 /// Dev only: `NINGYO_AUTO_OPEN=1` opens the popover at start-up under `DEV_ICON` and never
 /// closes it on pointer movement, for when the real icon is hidden behind the notch.
@@ -43,7 +48,10 @@ fn icon_override() -> Option<IconState> {
 /// `NINGYO_DB` (dev and tests) or `<home>/Library/Application Support/ningyo/ningyo.sqlite3`.
 /// An empty override, or an empty or relative `HOME`, counts as unset, so the database can never
 /// land in the current directory.
-fn resolve_db_path(override_db: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, &'static str> {
+fn resolve_db_path(
+    override_db: Option<OsString>,
+    home: Option<OsString>,
+) -> Result<PathBuf, &'static str> {
     if let Some(path) = override_db.filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -79,7 +87,9 @@ fn open_store(path: &Path) -> (Rc<Store>, instance::InstanceLock) {
 
 /// `cx.update` wraps the closure's own `Result` (e.g. `handle.update`) in an outer one for
 /// "app gone"; both layers mean the update did not happen.
-fn flatten_update<T, E1: std::fmt::Display, E2: std::fmt::Display>(r: Result<Result<T, E2>, E1>) -> Result<T, String> {
+fn flatten_update<T, E1: std::fmt::Display, E2: std::fmt::Display>(
+    r: Result<Result<T, E2>, E1>,
+) -> Result<T, String> {
     match r {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(e.to_string()),
@@ -131,13 +141,16 @@ impl Shell {
     /// Reloads the store, repaints the tray, and refreshes an open popover.
     fn refresh(&mut self, cx: &AsyncApp) -> Snapshot {
         let snap = Snapshot::load(&self.store);
-        self.state = self.override_state.unwrap_or_else(|| icon_state(&snap.apps, snap.running));
+        self.state = self
+            .override_state
+            .unwrap_or_else(|| icon_state(&snap.apps, snap.running));
         tray::set_state(&self.tray, self.state, self.frame);
         if let Some(handle) = self.window {
             let fresh = snap.clone();
             // Either error means the window is gone (the app update itself failed, or the window was closed).
-            let updated =
-                flatten_update(cx.update(|cx| handle.update(cx, |view, window, cx| view.set_snapshot(fresh, window, cx))));
+            let updated = flatten_update(cx.update(|cx| {
+                handle.update(cx, |view, window, cx| view.set_snapshot(fresh, window, cx))
+            }));
             if updated.is_err() {
                 self.window = None;
                 self.tracker.reset();
@@ -170,7 +183,9 @@ impl Shell {
         self.tracker.reset();
         self.signals.editing.set(None);
         if let Some(handle) = self.window.take() {
-            let closed = flatten_update(cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())));
+            let closed = flatten_update(
+                cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window())),
+            );
             if let Err(e) = closed {
                 eprintln!("popover: cannot close window: {e}");
             }
@@ -181,9 +196,14 @@ impl Shell {
     /// Ends editing when the panel never became key, lost key status unobserved, or sat idle,
     /// so the hover tracker can never stay bypassed.
     fn expire_editing(&mut self, cx: &AsyncApp, now: Instant) {
-        let Some(editing) = self.signals.editing.get() else { return };
+        let Some(editing) = self.signals.editing.get() else {
+            return;
+        };
         let active = self.window.is_some_and(|handle| {
-            flatten_update(cx.update(|cx| handle.update(cx, |_, window, _| window.is_window_active()))).unwrap_or(false)
+            flatten_update(
+                cx.update(|cx| handle.update(cx, |_, window, _| window.is_window_active())),
+            )
+            .unwrap_or(false)
         });
         if popover::needs_you::editing_expired(editing, now, active) {
             println!("editing released (window active: {active})");
@@ -237,7 +257,9 @@ fn main() {
                 let tracking = !auto && shell.signals.editing.get().is_none();
                 if let (true, Some(icon), Some(p)) = (tracking, &icon, pointer()) {
                     // Only an Enter event may open it; once open, polling decides when to close.
-                    let zone = shell.window.map(|_| popover::zone_for(icon, screen_width()));
+                    let zone = shell
+                        .window
+                        .map(|_| popover::zone_for(icon, screen_width()));
                     if shell.window.is_some() || entered {
                         match shell.tracker.update(now, p, icon, zone.as_ref()) {
                             HoverAction::Open => {
@@ -264,7 +286,10 @@ fn main() {
 
 /// Main display width in points, to keep the popover on screen.
 fn screen_width() -> Option<f32> {
-    let w = core_graphics::display::CGDisplay::main().bounds().size.width as f32;
+    let w = core_graphics::display::CGDisplay::main()
+        .bounds()
+        .size
+        .width as f32;
     (w > 0.0).then_some(w)
 }
 
@@ -293,20 +318,32 @@ mod tests {
         let db = resolve_db_path(os("/x/y.sqlite3"), os("/Users/me")).unwrap();
         assert_eq!(db, PathBuf::from("/x/y.sqlite3"));
         // The override needs no HOME at all; an empty one is ignored.
-        assert_eq!(resolve_db_path(os("/x/y.sqlite3"), None).unwrap(), PathBuf::from("/x/y.sqlite3"));
+        assert_eq!(
+            resolve_db_path(os("/x/y.sqlite3"), None).unwrap(),
+            PathBuf::from("/x/y.sqlite3")
+        );
         assert!(resolve_db_path(os(""), None).is_err());
     }
 
     #[test]
     fn absolute_home_gives_the_application_support_path() {
         let db = resolve_db_path(None, os("/Users/me")).unwrap();
-        assert_eq!(db, PathBuf::from("/Users/me/Library/Application Support/ningyo/ningyo.sqlite3"));
+        assert_eq!(
+            db,
+            PathBuf::from("/Users/me/Library/Application Support/ningyo/ningyo.sqlite3")
+        );
     }
 
     #[test]
     fn nested_update_result_is_flattened() {
         assert_eq!(flatten_update::<_, &str, &str>(Ok(Ok(7))), Ok(7));
-        assert_eq!(flatten_update::<(), &str, &str>(Ok(Err("window gone"))), Err("window gone".to_string()));
-        assert_eq!(flatten_update::<(), &str, &str>(Err("app gone")), Err("app gone".to_string()));
+        assert_eq!(
+            flatten_update::<(), &str, &str>(Ok(Err("window gone"))),
+            Err("window gone".to_string())
+        );
+        assert_eq!(
+            flatten_update::<(), &str, &str>(Err("app gone")),
+            Err("app gone".to_string())
+        );
     }
 }

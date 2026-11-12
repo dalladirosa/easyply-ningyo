@@ -14,11 +14,17 @@ pub fn icon_state(apps: &[Application], running: bool) -> IconState {
     if !running {
         return IconState::Idle;
     }
-    let questions = apps.iter().filter(|a| matches!(a.status, Status::NeedsYou { .. })).count();
+    let questions = apps
+        .iter()
+        .filter(|a| matches!(a.status, Status::NeedsYou { .. }))
+        .count();
     if questions > 0 {
         return IconState::NeedsYou(questions as u32);
     }
-    if apps.iter().any(|a| a.status == Status::InStage(Stage::Interview) && !a.acknowledged) {
+    if apps
+        .iter()
+        .any(|a| a.status == Status::InStage(Stage::Interview) && !a.acknowledged)
+    {
         return IconState::GoodNews;
     }
     let working = apps.iter().any(|a| {
@@ -53,13 +59,19 @@ mod tests {
     }
 
     fn acknowledged(a: Application) -> Application {
-        Application { acknowledged: true, ..a }
+        Application {
+            acknowledged: true,
+            ..a
+        }
     }
 
     fn needs_you() -> Status {
         Status::NeedsYou {
             resume_at: Stage::Tailoring,
-            question: Question { key: "salary".into(), prompt: "Expected salary?".into() },
+            question: Question {
+                key: "salary".into(),
+                prompt: "Expected salary?".into(),
+            },
         }
     }
 

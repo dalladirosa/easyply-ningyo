@@ -94,8 +94,18 @@ mod tests {
     use super::*;
 
     const GRACE: Duration = Duration::from_millis(400);
-    const ICON: Zone = Zone { x0: 100.0, y0: 0.0, x1: 130.0, y1: 24.0 };
-    const POPOVER: Zone = Zone { x0: 40.0, y0: 24.0, x1: 200.0, y1: 300.0 };
+    const ICON: Zone = Zone {
+        x0: 100.0,
+        y0: 0.0,
+        x1: 130.0,
+        y1: 24.0,
+    };
+    const POPOVER: Zone = Zone {
+        x0: 40.0,
+        y0: 24.0,
+        x1: 200.0,
+        y1: 300.0,
+    };
     const AWAY: (f32, f32) = (500.0, 500.0);
     const ON_ICON: (f32, f32) = (110.0, 10.0);
 
@@ -113,13 +123,19 @@ mod tests {
     #[test]
     fn opens_when_pointer_enters_icon() {
         let mut t = HoverTracker::new(GRACE);
-        assert_eq!(t.update(Instant::now(), ON_ICON, &ICON, None), HoverAction::Open);
+        assert_eq!(
+            t.update(Instant::now(), ON_ICON, &ICON, None),
+            HoverAction::Open
+        );
     }
 
     #[test]
     fn none_when_pointer_far_away() {
         let mut t = HoverTracker::new(GRACE);
-        assert_eq!(t.update(Instant::now(), AWAY, &ICON, None), HoverAction::None);
+        assert_eq!(
+            t.update(Instant::now(), AWAY, &ICON, None),
+            HoverAction::None
+        );
     }
 
     #[test]
@@ -134,19 +150,43 @@ mod tests {
     #[test]
     fn closes_only_after_grace() {
         let (mut t, base) = opened();
-        assert_eq!(t.update(ms(base, 100), AWAY, &ICON, Some(&POPOVER)), HoverAction::None);
-        assert_eq!(t.update(ms(base, 499), AWAY, &ICON, Some(&POPOVER)), HoverAction::None);
-        assert_eq!(t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)), HoverAction::Close);
+        assert_eq!(
+            t.update(ms(base, 100), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 499), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::Close
+        );
     }
 
     #[test]
     fn returning_inside_cancels_close() {
         let (mut t, base) = opened();
-        assert_eq!(t.update(ms(base, 100), AWAY, &ICON, Some(&POPOVER)), HoverAction::None);
-        assert_eq!(t.update(ms(base, 400), AWAY, &ICON, Some(&POPOVER)), HoverAction::None);
-        assert_eq!(t.update(ms(base, 450), ON_ICON, &ICON, Some(&POPOVER)), HoverAction::None);
-        assert_eq!(t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)), HoverAction::None);
-        assert_eq!(t.update(ms(base, 800), AWAY, &ICON, Some(&POPOVER)), HoverAction::None);
+        assert_eq!(
+            t.update(ms(base, 100), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 400), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 450), ON_ICON, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 800), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
     }
 
     #[test]
@@ -173,47 +213,94 @@ mod tests {
         let (mut t, base) = opened();
         for i in 1..=66u64 {
             let x = if i % 2 == 0 { ICON.x1 } else { ICON.x1 + 0.5 };
-            assert_eq!(t.update(ms(base, i * 30), (x, 12.0), &ICON, None), HoverAction::None);
+            assert_eq!(
+                t.update(ms(base, i * 30), (x, 12.0), &ICON, None),
+                HoverAction::None
+            );
         }
     }
 
     #[test]
     fn negative_coordinates_work() {
-        let icon = Zone { x0: -1400.0, y0: -20.0, x1: -1370.0, y1: 4.0 };
+        let icon = Zone {
+            x0: -1400.0,
+            y0: -20.0,
+            x1: -1370.0,
+            y1: 4.0,
+        };
         let base = Instant::now();
         let mut t = HoverTracker::new(GRACE);
-        assert_eq!(t.update(base, (-1385.0, -8.0), &icon, None), HoverAction::Open);
-        assert_eq!(t.update(ms(base, 10), (-900.0, 300.0), &icon, None), HoverAction::None);
-        assert_eq!(t.update(ms(base, 410), (-900.0, 300.0), &icon, None), HoverAction::Close);
+        assert_eq!(
+            t.update(base, (-1385.0, -8.0), &icon, None),
+            HoverAction::Open
+        );
+        assert_eq!(
+            t.update(ms(base, 10), (-900.0, 300.0), &icon, None),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 410), (-900.0, 300.0), &icon, None),
+            HoverAction::Close
+        );
     }
 
     #[test]
     fn reopens_after_close() {
         let (mut t, base) = opened();
         t.update(ms(base, 100), AWAY, &ICON, Some(&POPOVER));
-        assert_eq!(t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)), HoverAction::Close);
-        assert_eq!(t.update(ms(base, 600), AWAY, &ICON, None), HoverAction::None);
-        assert_eq!(t.update(ms(base, 700), ON_ICON, &ICON, None), HoverAction::Open);
+        assert_eq!(
+            t.update(ms(base, 500), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::Close
+        );
+        assert_eq!(
+            t.update(ms(base, 600), AWAY, &ICON, None),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 700), ON_ICON, &ICON, None),
+            HoverAction::Open
+        );
     }
 
     #[test]
     fn reset_allows_reopen_after_external_close() {
         let (mut t, base) = opened();
         t.reset();
-        assert_eq!(t.update(ms(base, 100), ON_ICON, &ICON, None), HoverAction::Open);
+        assert_eq!(
+            t.update(ms(base, 100), ON_ICON, &ICON, None),
+            HoverAction::Open
+        );
     }
 
     #[test]
     fn reset_clears_outside_timer() {
         let (mut t, base) = opened();
-        assert_eq!(t.update(ms(base, 100), AWAY, &ICON, None), HoverAction::None);
-        assert_eq!(t.update(ms(base, 400), AWAY, &ICON, None), HoverAction::None);
+        assert_eq!(
+            t.update(ms(base, 100), AWAY, &ICON, None),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 400), AWAY, &ICON, None),
+            HoverAction::None
+        );
         t.reset();
-        assert_eq!(t.update(ms(base, 410), ON_ICON, &ICON, None), HoverAction::Open);
+        assert_eq!(
+            t.update(ms(base, 410), ON_ICON, &ICON, None),
+            HoverAction::Open
+        );
         // A stale timer from 100 ms would fire here; a fresh one started at 700 ms does not.
-        assert_eq!(t.update(ms(base, 700), AWAY, &ICON, None), HoverAction::None);
-        assert_eq!(t.update(ms(base, 1000), AWAY, &ICON, None), HoverAction::None);
-        assert_eq!(t.update(ms(base, 1100), AWAY, &ICON, None), HoverAction::Close);
+        assert_eq!(
+            t.update(ms(base, 700), AWAY, &ICON, None),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 1000), AWAY, &ICON, None),
+            HoverAction::None
+        );
+        assert_eq!(
+            t.update(ms(base, 1100), AWAY, &ICON, None),
+            HoverAction::Close
+        );
     }
 
     #[test]

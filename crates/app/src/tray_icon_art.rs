@@ -22,7 +22,10 @@ pub fn render_icon(state: IconState, size_px: u32, frame: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((size_px * size_px * 4) as usize);
     for y in 0..size_px {
         for x in 0..size_px {
-            let p = ((x as f32 + 0.5) / size_px as f32, (y as f32 + 0.5) / size_px as f32);
+            let p = (
+                (x as f32 + 0.5) / size_px as f32,
+                (y as f32 + 0.5) / size_px as f32,
+            );
             out.extend_from_slice(&pixel(state, p, size_px as f32, frame));
         }
     }
@@ -32,7 +35,12 @@ pub fn render_icon(state: IconState, size_px: u32, frame: u32) -> Vec<u8> {
 fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
     let mut c = [0.0_f32; 4];
     match state {
-        IconState::Idle => paint(&mut c, outline(plane_sd(p, 0.9), 2.0 / px), TEMPLATE_BLACK, px),
+        IconState::Idle => paint(
+            &mut c,
+            outline(plane_sd(p, 0.9), 2.0 / px),
+            TEMPLATE_BLACK,
+            px,
+        ),
         IconState::Working => {
             let start = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
             paint(&mut c, plane_sd(p, 0.55), DARK_GREY, px);
@@ -44,7 +52,12 @@ fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
             if n > 0 {
                 // Pulse: the badge breathes over the same 12-frame cycle as the working ring.
                 let phase = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
-                paint(&mut c, dist(p, (0.76, 0.24)) - (0.17 + 0.03 * phase.cos()), RED, px);
+                paint(
+                    &mut c,
+                    dist(p, (0.76, 0.24)) - (0.17 + 0.03 * phase.cos()),
+                    RED,
+                    px,
+                );
             }
         }
         IconState::GoodNews => {
@@ -52,7 +65,12 @@ fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
             paint(&mut c, outline(plane_sd(p, 0.6), 2.0 / px), INK, px);
         }
     }
-    [c[0] as u8, c[1] as u8, c[2] as u8, (c[3] * 255.0).round() as u8]
+    [
+        c[0] as u8,
+        c[1] as u8,
+        c[2] as u8,
+        (c[3] * 255.0).round() as u8,
+    ]
 }
 
 /// Composite `rgb` over `c` (straight alpha) with antialiased coverage from a unit-space distance.
@@ -78,7 +96,10 @@ fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
 
 fn square_sd(p: (f32, f32)) -> f32 {
     let (half, r) = (0.47, 0.22);
-    let q = ((p.0 - 0.5).abs() - (half - r), (p.1 - 0.5).abs() - (half - r));
+    let q = (
+        (p.0 - 0.5).abs() - (half - r),
+        (p.1 - 0.5).abs() - (half - r),
+    );
     (q.0.max(0.0).powi(2) + q.1.max(0.0).powi(2)).sqrt() + q.0.max(q.1).min(0.0) - r
 }
 
@@ -103,7 +124,11 @@ fn plane_sd(p: (f32, f32), scale: f32) -> f32 {
             inside = !inside;
         }
     }
-    if inside { -d } else { d }
+    if inside {
+        -d
+    } else {
+        d
+    }
 }
 
 fn segment_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -142,7 +167,10 @@ mod tests {
         assert_eq!(centre[0], 255);
         assert!(centre[1].abs_diff(154) <= 20, "centre {centre:?}");
         let badge = px(&buf, 36, 28, 8);
-        assert!(badge[0] > 200 && badge[1] < 80 && badge[2] < 100, "badge {badge:?}");
+        assert!(
+            badge[0] > 200 && badge[1] < 80 && badge[2] < 100,
+            "badge {badge:?}"
+        );
     }
 
     #[test]
@@ -178,7 +206,10 @@ mod tests {
     fn needs_you_centre_orange_every_frame() {
         for frame in 0..12 {
             let c = px(&render_icon(IconState::NeedsYou(1), 36, frame), 36, 18, 18);
-            assert!(c[0] == 255 && c[1].abs_diff(154) <= 20 && c[3] == 255, "frame {frame}: {c:?}");
+            assert!(
+                c[0] == 255 && c[1].abs_diff(154) <= 20 && c[3] == 255,
+                "frame {frame}: {c:?}"
+            );
         }
     }
 

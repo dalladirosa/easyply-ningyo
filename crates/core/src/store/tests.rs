@@ -3,11 +3,18 @@ use crate::fixtures::sample_applications;
 use std::path::PathBuf;
 
 fn new_app() -> NewApplication {
-    NewApplication { company: "Kopi Studio".into(), role: "Designer".into(), match_pct: 90 }
+    NewApplication {
+        company: "Kopi Studio".into(),
+        role: "Designer".into(),
+        match_pct: 90,
+    }
 }
 
 fn salary_q() -> Question {
-    Question { key: "salary".into(), prompt: "Expected salary?".into() }
+    Question {
+        key: "salary".into(),
+        prompt: "Expected salary?".into(),
+    }
 }
 
 /// Unique temp dir, removed on drop (also when a test panics).
@@ -19,8 +26,8 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir()
-            .join(format!("ningyo-{name}-{}-{nanos}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ningyo-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
@@ -49,7 +56,9 @@ fn list_is_ordered_by_updated_at_descending() {
     let newer = store.insert(&new_app(), 200).unwrap();
     let ids: Vec<i64> = store.list().unwrap().iter().map(|a| a.id).collect();
     assert_eq!(ids, vec![newer.id, old.id]);
-    store.set_status(old.id, &Status::InStage(Stage::Matched), 300).unwrap();
+    store
+        .set_status(old.id, &Status::InStage(Stage::Matched), 300)
+        .unwrap();
     let ids: Vec<i64> = store.list().unwrap().iter().map(|a| a.id).collect();
     assert_eq!(ids, vec![old.id, newer.id]);
 }
@@ -63,7 +72,10 @@ fn list_empty_is_ok() {
 fn set_status_persists_needs_you_with_question() {
     let store = Store::open_in_memory().unwrap();
     let app = store.insert(&new_app(), 100).unwrap();
-    let status = Status::NeedsYou { resume_at: Stage::Tailoring, question: salary_q() };
+    let status = Status::NeedsYou {
+        resume_at: Stage::Tailoring,
+        question: salary_q(),
+    };
     let returned = store.set_status(app.id, &status, 200).unwrap();
     assert_eq!(returned.status, status);
     assert_eq!(returned.updated_at, 200);
@@ -74,9 +86,25 @@ fn set_status_persists_needs_you_with_question() {
 fn status_encoding_round_trips_awkward_text() {
     let store = Store::open_in_memory().unwrap();
     let app = store.insert(&new_app(), 100).unwrap();
-    for text in ["a|b", "\\", "\\|", "||", "x\\", "say \"hi\"\n'it's'", "|\\|\\\\|", "", "needs:a|b"] {
-        let question = Question { key: text.into(), prompt: text.into() };
-        let status = Status::NeedsYou { resume_at: Stage::Ready, question };
+    for text in [
+        "a|b",
+        "\\",
+        "\\|",
+        "||",
+        "x\\",
+        "say \"hi\"\n'it's'",
+        "|\\|\\\\|",
+        "",
+        "needs:a|b",
+    ] {
+        let question = Question {
+            key: text.into(),
+            prompt: text.into(),
+        };
+        let status = Status::NeedsYou {
+            resume_at: Stage::Ready,
+            question,
+        };
         store.set_status(app.id, &status, 200).unwrap();
         assert_eq!(store.list().unwrap()[0].status, status, "text {text:?}");
     }
@@ -86,19 +114,27 @@ fn status_encoding_round_trips_awkward_text() {
 fn submitted_at_set_once() {
     let store = Store::open_in_memory().unwrap();
     let app = store.insert(&new_app(), 100).unwrap();
-    let submitted = store.set_status(app.id, &Status::InStage(Stage::Submitted), 200).unwrap();
+    let submitted = store
+        .set_status(app.id, &Status::InStage(Stage::Submitted), 200)
+        .unwrap();
     assert_eq!(submitted.submitted_at, Some(200));
-    let waiting = store.set_status(app.id, &Status::InStage(Stage::Waiting), 300).unwrap();
+    let waiting = store
+        .set_status(app.id, &Status::InStage(Stage::Waiting), 300)
+        .unwrap();
     assert_eq!(waiting.submitted_at, Some(200));
     assert_eq!(waiting.updated_at, 300);
-    let again = store.set_status(app.id, &Status::InStage(Stage::Submitted), 400).unwrap();
+    let again = store
+        .set_status(app.id, &Status::InStage(Stage::Submitted), 400)
+        .unwrap();
     assert_eq!(again.submitted_at, Some(200));
 }
 
 #[test]
 fn set_status_unknown_id_is_not_found() {
     let store = Store::open_in_memory().unwrap();
-    let err = store.set_status(42, &Status::InStage(Stage::Matched), 1).unwrap_err();
+    let err = store
+        .set_status(42, &Status::InStage(Stage::Matched), 1)
+        .unwrap_err();
     assert_eq!(err, StoreError::NotFound(42));
 }
 
@@ -116,9 +152,15 @@ fn answers_round_trip_and_overwrite() {
     let store = Store::open_in_memory().unwrap();
     assert_eq!(store.answer("salary").unwrap(), None);
     store.save_answer("salary", "18.000.000").unwrap();
-    assert_eq!(store.answer("salary").unwrap(), Some("18.000.000".to_string()));
+    assert_eq!(
+        store.answer("salary").unwrap(),
+        Some("18.000.000".to_string())
+    );
     store.save_answer("salary", "20.000.000").unwrap();
-    assert_eq!(store.answer("salary").unwrap(), Some("20.000.000".to_string()));
+    assert_eq!(
+        store.answer("salary").unwrap(),
+        Some("20.000.000".to_string())
+    );
 }
 
 #[test]
@@ -177,7 +219,10 @@ fn rename_target_collision_keeps_both_files() {
     }
     for (suffix, round) in [("", 0u8), ("-1", 1), ("-2", 2)] {
         let moved = dir.0.join(format!("store.db.corrupt-77{suffix}"));
-        assert!(std::fs::read(&moved).unwrap() == [b'x', round].repeat(300), "{suffix}");
+        assert!(
+            std::fs::read(&moved).unwrap() == [b'x', round].repeat(300),
+            "{suffix}"
+        );
     }
 }
 
@@ -187,7 +232,16 @@ fn quick_check_failure_is_corrupt() {
     let path = dir.0.join("store.db");
     let store = Store::open(&path).unwrap();
     for i in 0..300 {
-        store.insert(&NewApplication { company: format!("Co {i}"), role: "x".repeat(80), match_pct: 1 }, i).unwrap();
+        store
+            .insert(
+                &NewApplication {
+                    company: format!("Co {i}"),
+                    role: "x".repeat(80),
+                    match_pct: 1,
+                },
+                i,
+            )
+            .unwrap();
     }
     drop(store);
     // Valid header and schema page, damaged table pages: only quick_check can notice.
@@ -195,7 +249,10 @@ fn quick_check_failure_is_corrupt() {
     assert!(bytes.len() > 4096 * 4);
     bytes[4096 * 2..4096 * 4].fill(0xFF);
     std::fs::write(&path, &bytes).unwrap();
-    assert!(Store::open(&path).is_ok(), "plain open does not notice the damage");
+    assert!(
+        Store::open(&path).is_ok(),
+        "plain open does not notice the damage"
+    );
 
     let store = open_or_reset(&path, 9).unwrap();
     assert!(store.list().unwrap().is_empty());
@@ -233,7 +290,11 @@ fn private_dir_is_created_0700() {
 #[test]
 fn existing_app_dir_is_tightened_and_others_are_left_alone() {
     let dir = TempDir::new("tighten");
-    let (own, other, strict) = (dir.0.join("ningyo"), dir.0.join("elsewhere"), dir.0.join("x").join("ningyo"));
+    let (own, other, strict) = (
+        dir.0.join("ningyo"),
+        dir.0.join("elsewhere"),
+        dir.0.join("x").join("ningyo"),
+    );
     std::fs::create_dir_all(&own).unwrap();
     std::fs::create_dir_all(&other).unwrap();
     std::fs::create_dir_all(&strict).unwrap();
@@ -243,7 +304,10 @@ fn existing_app_dir_is_tightened_and_others_are_left_alone() {
     for d in [&own, &other, &strict] {
         ensure_private_dir(d).unwrap();
     }
-    assert_eq!((mode(&own), mode(&other), mode(&strict)), (0o700, 0o755, 0o500));
+    assert_eq!(
+        (mode(&own), mode(&other), mode(&strict)),
+        (0o700, 0o755, 0o500)
+    );
     set_mode(&strict, 0o700);
 }
 
@@ -251,7 +315,10 @@ fn existing_app_dir_is_tightened_and_others_are_left_alone() {
 fn db_file_is_0600() {
     let dir = TempDir::new("dbmode");
     let path = dir.0.join("store.db");
-    open_or_reset(&path, 1).unwrap().insert(&new_app(), 1).unwrap();
+    open_or_reset(&path, 1)
+        .unwrap()
+        .insert(&new_app(), 1)
+        .unwrap();
     assert_eq!(mode(&path), 0o600);
 }
 
@@ -269,11 +336,20 @@ fn corrupt_sidecars_move_with_the_file() {
     let moved = move_aside(&path, 5).unwrap();
     assert_eq!(moved, dir.0.join("store.db.corrupt-5-1"));
     // The older -wal evidence forces the whole set onto the next suffix.
-    assert_eq!(std::fs::read(dir.0.join("store.db-wal.corrupt-5")).unwrap(), b"older");
+    assert_eq!(
+        std::fs::read(dir.0.join("store.db-wal.corrupt-5")).unwrap(),
+        b"older"
+    );
     assert_eq!(std::fs::read(&moved).unwrap(), b"garbage");
     for ext in ["-journal", "-wal", "-shm"] {
-        assert_eq!(std::fs::read(dir.0.join(format!("store.db{ext}.corrupt-5-1"))).unwrap(), ext.as_bytes());
-        assert!(!dir.0.join(format!("store.db{ext}")).exists(), "{ext} must not stay behind");
+        assert_eq!(
+            std::fs::read(dir.0.join(format!("store.db{ext}.corrupt-5-1"))).unwrap(),
+            ext.as_bytes()
+        );
+        assert!(
+            !dir.0.join(format!("store.db{ext}")).exists(),
+            "{ext} must not stay behind"
+        );
     }
 }
 

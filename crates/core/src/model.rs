@@ -41,7 +41,10 @@ impl Stage {
     }
 
     fn is_pre_submit(self) -> bool {
-        matches!(self, Stage::Found | Stage::Matched | Stage::Tailoring | Stage::Ready)
+        matches!(
+            self,
+            Stage::Found | Stage::Matched | Stage::Tailoring | Stage::Ready
+        )
     }
 }
 
@@ -54,7 +57,10 @@ pub struct Question {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     InStage(Stage),
-    NeedsYou { resume_at: Stage, question: Question },
+    NeedsYou {
+        resume_at: Stage,
+        question: Question,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,16 +83,20 @@ impl std::error::Error for ModelError {}
 impl Status {
     pub fn advance(&self) -> Result<Status, ModelError> {
         match self {
-            Status::InStage(s) => s.next().map(Status::InStage).ok_or(ModelError::InvalidTransition),
+            Status::InStage(s) => s
+                .next()
+                .map(Status::InStage)
+                .ok_or(ModelError::InvalidTransition),
             Status::NeedsYou { .. } => Err(ModelError::InvalidTransition),
         }
     }
 
     pub fn ask(&self, q: Question) -> Result<Status, ModelError> {
         match self {
-            Status::InStage(s) if s.is_pre_submit() => {
-                Ok(Status::NeedsYou { resume_at: *s, question: q })
-            }
+            Status::InStage(s) if s.is_pre_submit() => Ok(Status::NeedsYou {
+                resume_at: *s,
+                question: q,
+            }),
             Status::InStage(_) => Err(ModelError::AlreadySubmitted),
             Status::NeedsYou { .. } => Err(ModelError::InvalidTransition),
         }
@@ -133,7 +143,10 @@ mod tests {
     use super::*;
 
     fn q() -> Question {
-        Question { key: "salary".into(), prompt: "Expected salary?".into() }
+        Question {
+            key: "salary".into(),
+            prompt: "Expected salary?".into(),
+        }
     }
 
     #[test]
@@ -173,22 +186,42 @@ mod tests {
     #[test]
     fn ask_pauses_and_answered_resumes() {
         let asked = Status::InStage(Stage::Tailoring).ask(q()).unwrap();
-        assert_eq!(asked, Status::NeedsYou { resume_at: Stage::Tailoring, question: q() });
+        assert_eq!(
+            asked,
+            Status::NeedsYou {
+                resume_at: Stage::Tailoring,
+                question: q()
+            }
+        );
         assert_eq!(asked.answered(), Ok(Status::InStage(Stage::Tailoring)));
-        assert_eq!(Status::InStage(Stage::Found).answered(), Err(ModelError::InvalidTransition));
+        assert_eq!(
+            Status::InStage(Stage::Found).answered(),
+            Err(ModelError::InvalidTransition)
+        );
     }
 
     #[test]
     fn cannot_ask_after_submit() {
-        assert_eq!(Status::InStage(Stage::Submitted).ask(q()), Err(ModelError::AlreadySubmitted));
+        assert_eq!(
+            Status::InStage(Stage::Submitted).ask(q()),
+            Err(ModelError::AlreadySubmitted)
+        );
     }
 
     #[test]
     fn outcome_only_from_waiting() {
         let waiting = Status::InStage(Stage::Waiting);
-        assert_eq!(waiting.with_outcome(Stage::Interview), Ok(Status::InStage(Stage::Interview)));
-        assert_eq!(waiting.with_outcome(Stage::Rejected), Ok(Status::InStage(Stage::Rejected)));
-        assert!(Status::InStage(Stage::Ready).with_outcome(Stage::Interview).is_err());
+        assert_eq!(
+            waiting.with_outcome(Stage::Interview),
+            Ok(Status::InStage(Stage::Interview))
+        );
+        assert_eq!(
+            waiting.with_outcome(Stage::Rejected),
+            Ok(Status::InStage(Stage::Rejected))
+        );
+        assert!(Status::InStage(Stage::Ready)
+            .with_outcome(Stage::Interview)
+            .is_err());
         assert!(waiting.with_outcome(Stage::Tailoring).is_err());
     }
 

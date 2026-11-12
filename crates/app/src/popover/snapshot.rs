@@ -30,7 +30,12 @@ impl Snapshot {
         Snapshot::from_parts(apps, running, now_secs(), local_offset_secs())
     }
 
-    pub fn from_parts(apps: Vec<Application>, running: bool, now: i64, tz_offset_secs: i32) -> Snapshot {
+    pub fn from_parts(
+        apps: Vec<Application>,
+        running: bool,
+        now: i64,
+        tz_offset_secs: i32,
+    ) -> Snapshot {
         Snapshot {
             pipeline: PipelineVm::build(&apps, now, tz_offset_secs, DEFAULT_GOAL),
             needs: NeedsYouVm::build(&apps),
@@ -132,13 +137,22 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let mut ids = Vec::new();
         for c in ["A", "B", "C"] {
-            let new = NewApplication { company: c.into(), role: "R".into(), match_pct: 80 };
+            let new = NewApplication {
+                company: c.into(),
+                role: "R".into(),
+                match_pct: 80,
+            };
             ids.push(store.insert(&new, 10).unwrap().id);
         }
-        let q = Question { key: "k".into(), prompt: "p".into() };
+        let q = Question {
+            key: "k".into(),
+            prompt: "p".into(),
+        };
         let ask = Status::InStage(Stage::Found).ask(q).unwrap();
         store.set_status(ids[0], &ask, 20).unwrap();
-        store.set_status(ids[1], &Status::InStage(Stage::Tailoring), 30).unwrap();
+        store
+            .set_status(ids[1], &Status::InStage(Stage::Tailoring), 30)
+            .unwrap();
         let snap = Snapshot::load(&store);
         let (app, step) = snap.live().unwrap();
         assert_eq!((app.id, step), (ids[1], 2));

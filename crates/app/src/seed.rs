@@ -17,10 +17,14 @@ pub fn seed_if_empty(store: &Store, now: i64) -> Result<(), StoreError> {
         .iter()
         .map(|new| store.insert(new, now - 7 * DAY))
         .collect::<Result<Vec<_>, _>>()?;
-    let set = |i: usize, stage: Stage, at: i64| store.set_status(apps[i].id, &Status::InStage(stage), at);
+    let set =
+        |i: usize, stage: Stage, at: i64| store.set_status(apps[i].id, &Status::InStage(stage), at);
     set(0, Stage::Tailoring, now - 2 * MIN)?; // live card
     let ask = Status::InStage(Stage::Tailoring)
-        .ask(Question { key: "salary".into(), prompt: "Expected monthly salary?".into() })
+        .ask(Question {
+            key: "salary".into(),
+            prompt: "Expected monthly salary?".into(),
+        })
         .map_err(|e| StoreError::Sql(e.to_string()))?;
     store.set_status(apps[1].id, &ask, now - 20)?;
     set(2, Stage::Submitted, now - DAY)?; // earlier days give the week bars variety
@@ -58,7 +62,10 @@ mod tests {
 
         let snap = Snapshot::from_parts(store.list().unwrap(), true, now, 0);
         assert_eq!(snap.pipeline.rows.len(), 8);
-        assert_eq!(snap.needs.first.as_ref().map(|q| q.question.key.as_str()), Some("salary"));
+        assert_eq!(
+            snap.needs.first.as_ref().map(|q| q.question.key.as_str()),
+            Some("salary")
+        );
         let s = &snap.pipeline.summary;
         assert_eq!((s.waiting, s.interviews, s.rejected), (3, 1, 1));
         assert!(s.week.iter().filter(|&&n| n > 0).count() >= 3);

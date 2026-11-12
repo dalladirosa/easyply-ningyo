@@ -36,7 +36,14 @@ impl DaySummary {
                 }
             }
         }
-        DaySummary { applied_today: week[6], goal, waiting, interviews, rejected, week }
+        DaySummary {
+            applied_today: week[6],
+            goal,
+            waiting,
+            interviews,
+            rejected,
+            week,
+        }
     }
 
     pub fn ring_fraction(&self) -> f32 {
@@ -98,7 +105,10 @@ mod tests {
         let day0 = NOW - NOW.rem_euclid(86_400);
         let sub = app(Status::InStage(Stage::Submitted), Some(day0 + 20 * 3600));
         let now = day0 + 86_400 + 10 * 3600;
-        assert_eq!(DaySummary::compute(std::slice::from_ref(&sub), now, 0, 17).week[5], 1);
+        assert_eq!(
+            DaySummary::compute(std::slice::from_ref(&sub), now, 0, 17).week[5],
+            1
+        );
         let local = DaySummary::compute(&[sub], now, 25_200, 17);
         assert_eq!((local.week[5], local.week[6]), (0, 1));
     }

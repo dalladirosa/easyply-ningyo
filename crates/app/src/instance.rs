@@ -62,7 +62,10 @@ mod tests {
     fn second_lock_in_same_dir_is_refused() {
         let dir = temp_dir("same");
         let _first = acquire_instance_lock(&dir).unwrap();
-        assert!(matches!(acquire_instance_lock(&dir), Err(LockError::AlreadyRunning)));
+        assert!(matches!(
+            acquire_instance_lock(&dir),
+            Err(LockError::AlreadyRunning)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

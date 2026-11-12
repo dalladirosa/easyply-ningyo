@@ -8,8 +8,9 @@ mod theme;
 
 use crate::hover::Zone;
 use gpui::{
-    div, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle, FontWeight, IntoElement, Render,
-    SharedString, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    div, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle, FontWeight,
+    IntoElement, Render, SharedString, Subscription, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use ningyo_core::Store;
 use snapshot::Snapshot;
@@ -32,7 +33,13 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [Tab::Pipeline, Tab::NeedsYou, Tab::Rules, Tab::Cvs, Tab::Profile];
+    const ALL: [Tab; 5] = [
+        Tab::Pipeline,
+        Tab::NeedsYou,
+        Tab::Rules,
+        Tab::Cvs,
+        Tab::Profile,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -72,7 +79,12 @@ pub fn zone_for(icon: &Zone, screen_width: Option<f32>) -> Zone {
     let max_x = screen_width.map_or(f32::MAX, |w| (w - WIDTH).max(0.0));
     let x0 = (centre - WIDTH / 2.0).clamp(0.0, max_x);
     let y0 = icon.y1 + GAP_BELOW_ICON;
-    Zone { x0, y0, x1: x0 + WIDTH, y1: y0 + HEIGHT }
+    Zone {
+        x0,
+        y0,
+        x1: x0 + WIDTH,
+        y1: y0 + HEIGHT,
+    }
 }
 
 /// Opens the popover under `icon`. Must run on the main thread.
@@ -83,7 +95,9 @@ pub fn open(
     snap: Snapshot,
     signals: Rc<Signals>,
 ) -> Result<WindowHandle<PopoverView>, String> {
-    let screen_width = cx.primary_display().map(|d| f32::from(d.bounds().size.width));
+    let screen_width = cx
+        .primary_display()
+        .map(|d| f32::from(d.bounds().size.width));
     let zone = zone_for(icon, screen_width);
     let installed = cx.text_system().all_font_names().iter().any(|n| n == FONT);
     let font: SharedString = if installed { FONT } else { FALLBACK_FONT }.into();
@@ -103,13 +117,14 @@ pub fn open(
         move |window, cx| {
             cx.new(|cx| {
                 // Losing key status (a click in another app) ends editing.
-                let activation = cx.observe_window_activation(window, |this: &mut PopoverView, window, cx| {
-                    println!("panel key: {}", window.is_window_active());
-                    if !window.is_window_active() && this.signals.editing.get().is_some() {
-                        this.stop_editing(window);
-                        cx.notify();
-                    }
-                });
+                let activation =
+                    cx.observe_window_activation(window, |this: &mut PopoverView, window, cx| {
+                        println!("panel key: {}", window.is_window_active());
+                        if !window.is_window_active() && this.signals.editing.get().is_some() {
+                            this.stop_editing(window);
+                            cx.notify();
+                        }
+                    });
                 PopoverView {
                     snap,
                     tab: Tab::Pipeline,
@@ -163,7 +178,9 @@ impl PopoverView {
                 .rounded_full()
                 .text_size(px(14.))
                 .text_color(rgb(if on { 0xffffff } else { theme::MUTED }))
-                .when(on, |t| t.bg(rgb(theme::CHIP)).font_weight(FontWeight::MEDIUM))
+                .when(on, |t| {
+                    t.bg(rgb(theme::CHIP)).font_weight(FontWeight::MEDIUM)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tab = tab;
                     cx.notify();
@@ -173,12 +190,22 @@ impl PopoverView {
                     t.child(div().size(px(7.)).rounded_full().bg(rgb(theme::ACCENT)))
                 })
         });
-        div().flex().items_center().gap(px(4.)).children(tabs).child(div().flex_1()).child(self.run_switch(cx))
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .children(tabs)
+            .child(div().flex_1())
+            .child(self.run_switch(cx))
     }
 
     fn run_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.snap.running;
-        let knob = div().size(px(14.)).rounded_full().bg(rgb(if on { 0x04210f } else { theme::MUTED }));
+        let knob =
+            div()
+                .size(px(14.))
+                .rounded_full()
+                .bg(rgb(if on { 0x04210f } else { theme::MUTED }));
         let track = div()
             .id("running-switch")
             .w(px(34.))
@@ -202,7 +229,11 @@ impl PopoverView {
             .bg(rgb(theme::RUN_PILL))
             .text_size(px(13.))
             .text_color(rgb(0xd4d4d8))
-            .child(if on { "Pip is running" } else { "Pip is paused" })
+            .child(if on {
+                "Pip is running"
+            } else {
+                "Pip is paused"
+            })
             .child(track)
     }
 }
@@ -249,7 +280,12 @@ mod tests {
     use super::*;
 
     fn icon_at(x0: f32) -> Zone {
-        Zone { x0, y0: 0.0, x1: x0 + 24.0, y1: 24.0 }
+        Zone {
+            x0,
+            y0: 0.0,
+            x1: x0 + 24.0,
+            y1: 24.0,
+        }
     }
 
     #[test]

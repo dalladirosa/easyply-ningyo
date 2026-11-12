@@ -35,7 +35,12 @@ impl From<StoreError> for AnswerError {
 
 /// Saves the trimmed answer and resumes the application where it paused. The status is
 /// read fresh from the store, so a stale banner cannot resume an app that moved on.
-pub fn submit_answer(store: &Store, item: &NeedsYouItem, value: &str, now: i64) -> Result<(), AnswerError> {
+pub fn submit_answer(
+    store: &Store,
+    item: &NeedsYouItem,
+    value: &str,
+    now: i64,
+) -> Result<(), AnswerError> {
     let value = value.trim();
     if value.is_empty() {
         return Err(AnswerError::Empty);
@@ -55,7 +60,10 @@ fn still_waiting(store: &Store, item: &NeedsYouItem) -> Result<Stage, AnswerErro
         .find(|a| a.id == item.app_id)
         .ok_or(StoreError::NotFound(item.app_id))?;
     match app.status {
-        Status::NeedsYou { resume_at, question } if question.key == item.question.key => Ok(resume_at),
+        Status::NeedsYou {
+            resume_at,
+            question,
+        } if question.key == item.question.key => Ok(resume_at),
         _ => Err(AnswerError::NotWaiting),
     }
 }
@@ -70,7 +78,11 @@ pub fn skip(store: &Store, item: &NeedsYouItem, now: i64) -> Result<(), AnswerEr
 
 /// Banner strings: (question, "Company · Role"), cut so the line stays one line.
 pub fn banner_title(item: &NeedsYouItem) -> (String, String) {
-    let context = format!("{} · {}", truncate(&item.company, COMPANY_CHARS), truncate(&item.role, ROLE_CHARS));
+    let context = format!(
+        "{} · {}",
+        truncate(&item.company, COMPANY_CHARS),
+        truncate(&item.role, ROLE_CHARS)
+    );
     (item.question.prompt.clone(), context)
 }
 
@@ -92,7 +104,9 @@ pub fn edit(draft: &str, key: &str, key_char: Option<&str>, shortcut: bool) -> E
             s.pop();
             Edit::Text(s)
         }
-        (_, Some(c)) if !shortcut && !c.chars().any(char::is_control) => Edit::Text(format!("{draft}{c}")),
+        (_, Some(c)) if !shortcut && !c.chars().any(char::is_control) => {
+            Edit::Text(format!("{draft}{c}"))
+        }
         _ => Edit::Ignore,
     }
 }
@@ -124,7 +138,11 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let ids = (0..n)
             .map(|i| {
-                let new = NewApplication { company: format!("{company}{i}"), role: "Analyst".into(), match_pct: 80 };
+                let new = NewApplication {
+                    company: format!("{company}{i}"),
+                    role: "Analyst".into(),
+                    match_pct: 80,
+                };
                 store.insert(&new, 10).unwrap().id
             })
             .collect();
@@ -132,7 +150,10 @@ mod tests {
     }
 
     fn ask(store: &Store, id: i64, key: &str, at: i64) {
-        let q = Question { key: key.into(), prompt: "Expected monthly salary?".into() };
+        let q = Question {
+            key: key.into(),
+            prompt: "Expected monthly salary?".into(),
+        };
         let status = Status::InStage(Stage::Tailoring).ask(q).unwrap();
         store.set_status(id, &status, at).unwrap();
     }
@@ -142,7 +163,13 @@ mod tests {
     }
 
     fn status_of(store: &Store, id: i64) -> Status {
-        store.list().unwrap().into_iter().find(|a| a.id == id).unwrap().status
+        store
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == id)
+            .unwrap()
+            .status
     }
 
     #[test]
@@ -151,14 +178,20 @@ mod tests {
         ask(&store, ids[0], "salary", 20);
         submit_answer(&store, &first(&store), "18.000.000", 30).unwrap();
         assert_eq!(status_of(&store, ids[0]), Status::InStage(Stage::Tailoring));
-        assert_eq!(store.answer("salary").unwrap().as_deref(), Some("18.000.000"));
+        assert_eq!(
+            store.answer("salary").unwrap().as_deref(),
+            Some("18.000.000")
+        );
     }
 
     #[test]
     fn empty_answer_is_rejected_and_state_unchanged() {
         let (store, ids) = store_with("Co", 1);
         ask(&store, ids[0], "salary", 20);
-        assert_eq!(submit_answer(&store, &first(&store), "  \t ", 30), Err(AnswerError::Empty));
+        assert_eq!(
+            submit_answer(&store, &first(&store), "  \t ", 30),
+            Err(AnswerError::Empty)
+        );
         assert!(matches!(status_of(&store, ids[0]), Status::NeedsYou { .. }));
         assert_eq!(store.answer("salary").unwrap(), None);
     }
@@ -184,8 +217,13 @@ mod tests {
         let (store, ids) = store_with("Co", 1);
         ask(&store, ids[0], "salary", 20);
         let item = first(&store);
-        store.set_status(ids[0], &Status::InStage(Stage::Ready), 25).unwrap();
-        assert_eq!(submit_answer(&store, &item, "1", 30), Err(AnswerError::NotWaiting));
+        store
+            .set_status(ids[0], &Status::InStage(Stage::Ready), 25)
+            .unwrap();
+        assert_eq!(
+            submit_answer(&store, &item, "1", 30),
+            Err(AnswerError::NotWaiting)
+        );
         assert_eq!(store.answer("salary").unwrap(), None);
     }
 
@@ -194,7 +232,10 @@ mod tests {
         let (store, ids) = store_with("Co", 2);
         ask(&store, ids[0], "salary", 20);
         ask(&store, ids[1], "notice", 25);
-        assert_eq!(icon_state(&store.list().unwrap(), true), IconState::NeedsYou(2));
+        assert_eq!(
+            icon_state(&store.list().unwrap(), true),
+            IconState::NeedsYou(2)
+        );
 
         let item = first(&store);
         assert_eq!(item.app_id, ids[0]);
@@ -202,7 +243,10 @@ mod tests {
         let vm = NeedsYouVm::build(&store.list().unwrap());
         assert_eq!(vm.first.as_ref().map(|i| i.app_id), Some(ids[1]));
         assert_eq!(vm.queued, 0);
-        assert_eq!(icon_state(&store.list().unwrap(), true), IconState::NeedsYou(1));
+        assert_eq!(
+            icon_state(&store.list().unwrap(), true),
+            IconState::NeedsYou(1)
+        );
 
         submit_answer(&store, &first(&store), "1 month", 40).unwrap();
         assert!(NeedsYouVm::build(&store.list().unwrap()).first.is_none());
@@ -214,7 +258,9 @@ mod tests {
         let (store, ids) = store_with("Co", 1);
         ask(&store, ids[0], "salary", 20);
         let item = first(&store);
-        store.set_status(ids[0], &Status::InStage(Stage::Submitted), 25).unwrap();
+        store
+            .set_status(ids[0], &Status::InStage(Stage::Submitted), 25)
+            .unwrap();
         assert_eq!(skip(&store, &item, 30), Err(AnswerError::NotWaiting));
         assert_eq!(status_of(&store, ids[0]), Status::InStage(Stage::Submitted));
     }
@@ -223,8 +269,14 @@ mod tests {
     fn skip_missing_app_is_not_found() {
         let (store, ids) = store_with("Co", 1);
         ask(&store, ids[0], "salary", 20);
-        let item = NeedsYouItem { app_id: 999, ..first(&store) };
-        assert_eq!(skip(&store, &item, 30), Err(AnswerError::Store(StoreError::NotFound(999))));
+        let item = NeedsYouItem {
+            app_id: 999,
+            ..first(&store)
+        };
+        assert_eq!(
+            skip(&store, &item, 30),
+            Err(AnswerError::Store(StoreError::NotFound(999)))
+        );
     }
 
     #[test]
@@ -233,24 +285,40 @@ mod tests {
         ask(&store, ids[0], "salary", 20);
         let item = first(&store);
         // The app was answered and then asked something else.
-        store.set_status(ids[0], &Status::InStage(Stage::Tailoring), 22).unwrap();
+        store
+            .set_status(ids[0], &Status::InStage(Stage::Tailoring), 22)
+            .unwrap();
         ask(&store, ids[0], "notice", 24);
-        assert_eq!(submit_answer(&store, &item, "18000000", 30), Err(AnswerError::NotWaiting));
+        assert_eq!(
+            submit_answer(&store, &item, "18000000", 30),
+            Err(AnswerError::NotWaiting)
+        );
         assert_eq!(store.answer("salary").unwrap(), None);
         assert_eq!(store.answer("notice").unwrap(), None);
         assert!(matches!(status_of(&store, ids[0]), Status::NeedsYou { .. }));
     }
 
     fn editing_at(base: Instant) -> Editing {
-        Editing { started: base, last_key: base }
+        Editing {
+            started: base,
+            last_key: base,
+        }
     }
 
     #[test]
     fn editing_holds_during_activation_grace() {
         let base = Instant::now();
         let e = editing_at(base);
-        assert!(!editing_expired(e, base + Duration::from_millis(100), false));
-        assert!(!editing_expired(e, base + ACTIVATION_GRACE - Duration::from_millis(1), false));
+        assert!(!editing_expired(
+            e,
+            base + Duration::from_millis(100),
+            false
+        ));
+        assert!(!editing_expired(
+            e,
+            base + ACTIVATION_GRACE - Duration::from_millis(1),
+            false
+        ));
         assert!(!editing_expired(e, base + Duration::from_secs(30), true));
     }
 
@@ -267,16 +335,26 @@ mod tests {
         let base = Instant::now();
         let e = editing_at(base);
         assert!(editing_expired(e, base + EDIT_IDLE, true));
-        let typed = Editing { last_key: base + Duration::from_secs(50), ..e };
+        let typed = Editing {
+            last_key: base + Duration::from_secs(50),
+            ..e
+        };
         assert!(!editing_expired(typed, base + EDIT_IDLE, true));
-        assert!(editing_expired(typed, base + Duration::from_secs(50) + EDIT_IDLE, true));
+        assert!(editing_expired(
+            typed,
+            base + Duration::from_secs(50) + EDIT_IDLE,
+            true
+        ));
     }
 
     #[test]
     fn keys_edit_the_draft() {
         assert_eq!(edit("18", "0", Some("0"), false), Edit::Text("180".into()));
         assert_eq!(edit("18", "backspace", None, false), Edit::Text("1".into()));
-        assert_eq!(edit("", "backspace", None, false), Edit::Text(String::new()));
+        assert_eq!(
+            edit("", "backspace", None, false),
+            Edit::Text(String::new())
+        );
         assert_eq!(edit("18", "enter", Some("\n"), false), Edit::Send);
         assert_eq!(edit("18", "escape", None, false), Edit::Cancel);
         assert_eq!(edit("18", "v", Some("v"), true), Edit::Ignore);
@@ -291,7 +369,10 @@ mod tests {
             app_id: 1,
             company: "PT Teknologi Nusantara Sejahtera Abadi Makmur".into(),
             role: "株式会社データ分析シニアエンジニア兼プロダクトマネージャー候補".into(),
-            question: Question { key: "salary".into(), prompt: "Expected monthly salary?".into() },
+            question: Question {
+                key: "salary".into(),
+                prompt: "Expected monthly salary?".into(),
+            },
         };
         let (question, context) = banner_title(&item);
         assert_eq!(question, "Expected monthly salary?");
@@ -301,7 +382,11 @@ mod tests {
         assert_eq!(role.chars().count(), ROLE_CHARS);
         assert!(role.starts_with("株式会社"));
 
-        let short = NeedsYouItem { company: "Northwind Labs".into(), role: "Data Analyst".into(), ..item };
+        let short = NeedsYouItem {
+            company: "Northwind Labs".into(),
+            role: "Data Analyst".into(),
+            ..item
+        };
         assert_eq!(banner_title(&short).1, "Northwind Labs · Data Analyst");
     }
 }

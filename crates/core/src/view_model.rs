@@ -33,14 +33,20 @@ pub struct Chip {
 
 pub fn chip_for(status: &Status) -> Chip {
     match status {
-        Status::NeedsYou { .. } => Chip { label: "Needs you", tone: Tone::Accent },
+        Status::NeedsYou { .. } => Chip {
+            label: "Needs you",
+            tone: Tone::Accent,
+        },
         Status::InStage(stage) => {
             let tone = match stage {
                 Stage::Interview => Tone::Good,
                 Stage::Rejected => Tone::Bad,
                 _ => Tone::Neutral,
             };
-            Chip { label: stage.label(), tone }
+            Chip {
+                label: stage.label(),
+                tone,
+            }
         }
     }
 }
@@ -72,7 +78,10 @@ impl PipelineVm {
                 chip: chip_for(&a.status),
             })
             .collect();
-        PipelineVm { summary: DaySummary::compute(apps, now, tz_offset_secs, goal), rows }
+        PipelineVm {
+            summary: DaySummary::compute(apps, now, tz_offset_secs, goal),
+            rows,
+        }
     }
 }
 
@@ -130,8 +139,18 @@ mod tests {
     }
 
     fn needs(id: i64, updated_at: i64) -> Application {
-        let question = Question { key: format!("k{id}"), prompt: "?".into() };
-        app(id, Status::NeedsYou { resume_at: Stage::Ready, question }, updated_at)
+        let question = Question {
+            key: format!("k{id}"),
+            prompt: "?".into(),
+        };
+        app(
+            id,
+            Status::NeedsYou {
+                resume_at: Stage::Ready,
+                question,
+            },
+            updated_at,
+        )
     }
 
     #[test]
@@ -147,8 +166,14 @@ mod tests {
 
     #[test]
     fn chip_labels_and_tones() {
-        let q = Question { key: "k".into(), prompt: "p".into() };
-        let needs = Status::NeedsYou { resume_at: Stage::Ready, question: q };
+        let q = Question {
+            key: "k".into(),
+            prompt: "p".into(),
+        };
+        let needs = Status::NeedsYou {
+            resume_at: Stage::Ready,
+            question: q,
+        };
         let c = chip_for(&needs);
         assert_eq!((c.label, c.tone), ("Needs you", Tone::Accent));
         let c = chip_for(&Status::InStage(Stage::Interview));
@@ -185,7 +210,11 @@ mod tests {
         let mut long = app(5, Status::InStage(Stage::Matched), 0);
         long.role = "R".repeat(40);
         long.company = "C".repeat(40);
-        let apps = [app(3, Status::InStage(Stage::Found), 0), long, app(1, Status::InStage(Stage::Ready), 0)];
+        let apps = [
+            app(3, Status::InStage(Stage::Found), 0),
+            long,
+            app(1, Status::InStage(Stage::Ready), 0),
+        ];
         let vm = PipelineVm::build(&apps, 0, 0, 17);
         let ids: Vec<i64> = vm.rows.iter().map(|r| r.id).collect();
         assert_eq!(ids, [3, 5, 1]);

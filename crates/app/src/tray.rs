@@ -9,7 +9,8 @@ use tray_icon::{Icon, Rect, TrayIcon, TrayIconBuilder};
 const ICON_PX: u32 = 36;
 
 fn icon(state: IconState, frame: u32) -> Icon {
-    Icon::from_rgba(render_icon(state, ICON_PX, frame), ICON_PX, ICON_PX).expect("icon buffer is size*size*4")
+    Icon::from_rgba(render_icon(state, ICON_PX, frame), ICON_PX, ICON_PX)
+        .expect("icon buffer is size*size*4")
 }
 
 /// Must be called on the main thread.
@@ -29,7 +30,11 @@ pub fn build_tray(state: IconState) -> TrayIcon {
 
 pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
     let icon = Some(icon(state, frame));
-    let result = if state == IconState::Idle { tray.set_icon_templated(icon) } else { tray.set_icon(icon) };
+    let result = if state == IconState::Idle {
+        tray.set_icon_templated(icon)
+    } else {
+        tray.set_icon(icon)
+    };
     if let Err(e) = result {
         eprintln!("tray: set_icon failed: {e}");
     }
@@ -38,7 +43,10 @@ pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
 /// Tray event rects are physical pixels; zones are points. A non-positive scale is treated as 1.0.
 pub fn icon_zone(rect: &Rect, scale: f32) -> Zone {
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let (x0, y0) = (rect.position.x as f32 / scale, rect.position.y as f32 / scale);
+    let (x0, y0) = (
+        rect.position.x as f32 / scale,
+        rect.position.y as f32 / scale,
+    );
     Zone {
         x0,
         y0,
@@ -59,7 +67,9 @@ fn scale_from(pixel_width: f64, point_width: f64) -> f32 {
 /// Main-display backing scale. `pixels_wide()` reports points on macOS, so read the mode's real pixel width.
 pub fn display_scale() -> f32 {
     let display = core_graphics::display::CGDisplay::main();
-    let pixels = display.display_mode().map_or(0.0, |m| m.pixel_width() as f64);
+    let pixels = display
+        .display_mode()
+        .map_or(0.0, |m| m.pixel_width() as f64);
     scale_from(pixels, display.bounds().size.width)
 }
 
@@ -90,7 +100,10 @@ mod tests {
     fn icon_zone_survives_bad_scale() {
         for scale in [0.0, -2.0, f32::NAN] {
             let z = icon_zone(&rect(), scale);
-            assert!([z.x0, z.y0, z.x1, z.y1].iter().all(|v| v.is_finite()), "scale {scale}");
+            assert!(
+                [z.x0, z.y0, z.x1, z.y1].iter().all(|v| v.is_finite()),
+                "scale {scale}"
+            );
         }
     }
 
