@@ -179,7 +179,7 @@ impl PopoverView {
             started: now,
             last_key: now,
         }));
-        println!("field focused");
+        dev_log!("field focused");
         cx.notify();
     }
 
@@ -196,11 +196,12 @@ impl PopoverView {
         };
         match submit_answer(&self.store, &item, &self.draft, now_secs()) {
             Ok(()) => {
-                println!("answer saved for {}", item.app_id);
+                dev_log!("answer saved for {}", item.app_id);
                 self.done(window);
             }
             Err(AnswerError::Empty) => self.error = Some(AnswerError::Empty.to_string().into()),
             Err(e) => {
+                self.refresh_if_stale(&e);
                 eprintln!("needs you: cannot save answer for {}: {e}", item.app_id);
                 self.error = Some(format!("Could not save: {e}").into());
             }
@@ -214,15 +215,23 @@ impl PopoverView {
         };
         match skip(&self.store, &item, now_secs()) {
             Ok(()) => {
-                println!("skipped {}", item.app_id);
+                dev_log!("skipped {}", item.app_id);
                 self.done(window);
             }
             Err(e) => {
+                self.refresh_if_stale(&e);
                 eprintln!("needs you: cannot skip {}: {e}", item.app_id);
                 self.error = Some(format!("Could not skip: {e}").into());
             }
         }
         cx.notify();
+    }
+
+    /// A question that is no longer open means this banner is stale: reload now, not in 5 s.
+    fn refresh_if_stale(&self, e: &AnswerError) {
+        if matches!(e, AnswerError::NotWaiting) {
+            self.signals.refresh.set(true);
+        }
     }
 
     /// Clears the field and asks the shell to reload the store, tray icon and this view.

@@ -1,6 +1,7 @@
 //! The hover popover: a borderless pop-up window under the tray icon.
 
 mod banner;
+mod jobs;
 pub mod needs_you;
 mod pipeline;
 pub mod snapshot;
@@ -119,7 +120,7 @@ pub fn open(
                 // Losing key status (a click in another app) ends editing.
                 let activation =
                     cx.observe_window_activation(window, |this: &mut PopoverView, window, cx| {
-                        println!("panel key: {}", window.is_window_active());
+                        dev_log!("panel key: {}", window.is_window_active());
                         if !window.is_window_active() && this.signals.editing.get().is_some() {
                             this.stop_editing(window);
                             cx.notify();
@@ -158,7 +159,10 @@ impl PopoverView {
     fn toggle_running(&mut self, cx: &mut Context<Self>) {
         let next = !self.snap.running;
         match self.store.set_running(next) {
-            Ok(()) => self.snap.running = next,
+            Ok(()) => {
+                self.snap.running = next;
+                self.signals.refresh.set(true); // repaint the tray icon now
+            }
             Err(e) => eprintln!("popover: cannot save running flag: {e}"),
         }
         cx.notify();

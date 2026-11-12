@@ -23,8 +23,9 @@ A file that is not a valid database (or fails `PRAGMA quick_check`) is renamed t
 ## Dev environment variables
 
 - `NINGYO_DB=<file>`: use this database (and put the lock next to it) instead of the real one.
-  Always set it when experimenting.
-- `NINGYO_SEED=1`: fill an empty database with sample applications.
+  Always set it when experimenting. Set but empty is an error.
+- `NINGYO_SEED=1`: fill an empty database with sample applications. Only works together with a
+  non-empty `NINGYO_DB`; it is ignored (with a log line) for the real database.
 - `NINGYO_ICON_STATE=idle|working|needs|good`: force the tray icon state.
 - `NINGYO_AUTO_OPEN=1`: open the popover at start-up under a fixed icon position and keep it open
   (for Macs where the notch hides the icon).
@@ -41,4 +42,14 @@ dev instance started with `NINGYO_DB`, and never aim them at other apps.
 - `glide.py`, `approach_icon.py`: move the pointer toward the icon (these post HID events and
   move the real pointer).
 
-Stop a dev instance with `pkill -f ningyo-app`.
+Stop a dev instance with `pkill -x ningyo-app`.
+
+## Known limitations
+
+- Main display only: the popover and hover zones assume the main display; a second display or
+  mixed display scales are not handled yet.
+- macOS can hide the menu bar icon behind the notch when the bar is crowded; there is no fallback yet.
+- Answers such as salary are stored unencrypted in the local SQLite file (0600 inside a 0700 directory).
+- There is no Quit item yet. GPUI uses the Regular activation policy, so a Dock icon probably
+  appears and is the way to quit (read from source, not verified on screen).
+- `NINGYO_ICON_STATE`, `NINGYO_AUTO_OPEN` and `NINGYO_SEED` are for development.
