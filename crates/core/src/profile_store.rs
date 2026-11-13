@@ -144,6 +144,30 @@ impl Store {
         self.fact(id)
     }
 
+    /// Corrects a role's parts. Marks it user-owned and rebuilds `text` as "title, org, dates"
+    /// (no trailing ", dates" when dates is empty). Any other fact is `NotFound`.
+    pub fn update_role(
+        &self,
+        id: FactId,
+        org: &str,
+        title: &str,
+        dates: &str,
+    ) -> Result<Fact, StoreError> {
+        if !matches!(self.fact(id)?.kind, FactKind::Role { .. }) {
+            return Err(StoreError::NotFound(id));
+        }
+        let text = if dates.is_empty() {
+            format!("{title}, {org}")
+        } else {
+            format!("{title}, {org}, {dates}")
+        };
+        self.conn.execute(
+            "UPDATE facts SET org = ?1, title = ?2, dates = ?3, text = ?4, user_owned = 1 WHERE id = ?5",
+            params![org, title, dates, text, id],
+        )?;
+        self.fact(id)
+    }
+
     /// Remembers the fact's `match_key` so a re-import does not bring it back; a role takes its
     /// bullets with it.
     pub fn delete_fact(&self, id: FactId) -> Result<(), StoreError> {
@@ -241,6 +265,41 @@ mod tests {
         assert_eq!(e.text, "SQL and dbt");
         s.set_differs(f.id, true).unwrap();
         assert!(s.facts().unwrap()[0].differs);
+    }
+
+    #[test]
+    fn update_role_rebuilds_text_and_marks_user_owned() {
+        let s = Store::open_in_memory().unwrap();
+        let role = s.insert_fact(&nf(role_kind(), "r"), false).unwrap();
+        let e = s
+            .update_role(role.id, "Kopi Co", "Analyst", "2022")
+            .unwrap();
+        assert!(e.user_owned);
+        assert_eq!(e.text, "Analyst, Kopi Co, 2022");
+        assert_eq!(
+            e.kind,
+            FactKind::Role {
+                org: "Kopi Co".into(),
+                title: "Analyst".into(),
+                dates: "2022".into()
+            }
+        );
+        let e = s.update_role(role.id, "Kopi Co", "Analyst", "").unwrap();
+        assert_eq!(e.text, "Analyst, Kopi Co");
+    }
+
+    #[test]
+    fn update_role_on_non_role_is_not_found() {
+        let s = Store::open_in_memory().unwrap();
+        let skill = s.insert_fact(&nf(FactKind::Skill, "SQL"), false).unwrap();
+        assert_eq!(
+            s.update_role(skill.id, "o", "t", "d"),
+            Err(StoreError::NotFound(skill.id))
+        );
+        assert_eq!(
+            s.update_role(99, "o", "t", "d"),
+            Err(StoreError::NotFound(99))
+        );
     }
 
     #[test]

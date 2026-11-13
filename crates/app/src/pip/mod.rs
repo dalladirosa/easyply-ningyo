@@ -6,6 +6,7 @@ pub mod jobs;
 mod profile_model;
 mod profile_page;
 mod profile_review;
+mod profile_state;
 mod profile_view;
 
 use crate::popover::{font_name, theme, Signals};

@@ -26,9 +26,9 @@ pub struct RowVm {
 }
 
 impl RowVm {
-    /// A role's text is built from its parts, so editing the text would change nothing visible.
+    /// Answers are shown, not edited here.
     pub fn editable(&self) -> bool {
-        self.id.is_some() && self.kind != RowKind::Role
+        self.id.is_some()
     }
 }
 
@@ -166,6 +166,19 @@ pub fn review_lists(r: &ImportReview, facts: &[Fact]) -> Vec<ReviewList> {
 /// The count lines of an import review, such as "3 added" and "1 conflict"; empty when nothing changes.
 pub fn review_summary(r: &ImportReview) -> Vec<String> {
     review_lists(r, &[]).into_iter().map(|l| l.label).collect()
+}
+
+/// The question shown before a delete; a role also says how many bullets go with it.
+pub fn delete_prompt(facts: &[Fact], id: FactId) -> String {
+    let bullets = facts
+        .iter()
+        .filter(|f| matches!(f.kind, FactKind::Bullet { role } if role == id))
+        .count();
+    match bullets {
+        0 => "Delete this?".into(),
+        1 => "Delete this? This also removes its 1 bullet.".into(),
+        n => format!("Delete this? This also removes its {n} bullets."),
+    }
 }
 
 /// The first import asks before anything leaves the machine.

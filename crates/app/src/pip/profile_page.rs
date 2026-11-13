@@ -3,49 +3,18 @@
 use super::connection::make_provider;
 use super::jobs;
 use super::profile_model::{
-    import_needs_consent_first, profile_sections, read_pdf, review_lists, ReviewList, SectionVm,
+    delete_prompt, import_needs_consent_first, profile_sections, read_pdf, review_lists, SectionVm,
 };
+use super::profile_state::{Field, Panel, Task};
 use crate::popover::{key_source, KeySource, Signals};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use gpui::{Context, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Window};
 use ningyo_agent::import::{extract_facts, ImportInput, MAX_TEXT_CHARS};
-use ningyo_core::profile::{Fact, FactId, NewFact, Source};
-use ningyo_core::reimport::{apply_import, review_import, ImportReview};
+use ningyo_core::profile::{Fact, FactId, FactKind, NewFact, Source};
+use ningyo_core::reimport::{apply_import, review_import};
 use ningyo_core::{Settings, Store};
 use std::path::PathBuf;
 use std::rc::Rc;
-
-const FACT_MAX_CHARS: usize = 500;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Task {
-    Cv,
-    LinkedInPdf,
-    LinkedInText,
-}
-
-impl Task {
-    fn source(self) -> Source {
-        if self == Task::Cv {
-            Source::Cv
-        } else {
-            Source::LinkedIn
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Field {
-    Paste,
-    Edit,
-}
-
-pub(super) enum Panel {
-    Idle,
-    Consent(Task),
-    Review(Box<ImportReview>, Vec<ReviewList>),
-    Edit(FactId, TextEdit),
-}
 
 pub struct ProfilePage {
     pub(super) store: Rc<Store>,
@@ -54,6 +23,10 @@ pub struct ProfilePage {
     pub(super) facts: Vec<Fact>,
     pub(super) sections: Vec<SectionVm>,
     pub(super) panel: Panel,
+    /// The fact whose Delete is waiting for a second click.
+    pub(super) confirm: Option<FactId>,
+    /// What the review on screen came from; only a pasted import empties the paste box.
+    import_task: Task,
     pub(super) paste_open: bool,
     pub(super) paste: TextEdit,
     pub(super) paste_focus: FocusHandle,
@@ -88,6 +61,8 @@ impl ProfilePage {
             facts: Vec::new(),
             sections: Vec::new(),
             panel: Panel::Idle,
+            confirm: None,
+            import_task: Task::Cv,
             paste_open: false,
             paste: TextEdit::new(true, MAX_TEXT_CHARS),
             paste_focus: cx.focus_handle(),
@@ -122,12 +97,20 @@ impl ProfilePage {
         self.connected == Some(true) && !self.picking && !self.importing
     }
 
+    /// Edit and Delete wait while an import runs, so its result cannot land on top of them.
+    pub(super) fn can_change(&self) -> bool {
+        !self.importing
+    }
+
     pub(super) fn paste_ready(&self) -> bool {
         !self.paste.text.trim().is_empty()
     }
 
     pub(super) fn start(&mut self, task: Task, cx: &mut Context<Self>) {
-        if !self.can_import() || (task == Task::LinkedInText && !self.paste_ready()) {
+        if !matches!(self.panel, Panel::Idle)
+            || !self.can_import()
+            || (task == Task::LinkedInText && !self.paste_ready())
+        {
             return;
         }
         match Settings::load(&self.store) {
@@ -159,10 +142,12 @@ impl ProfilePage {
     fn go(&mut self, task: Task, cx: &mut Context<Self>) {
         if task == Task::LinkedInText {
             let text = self.paste.text.clone();
+            self.import_task = task;
             return self.extract(Chosen::Text(text), task.source(), cx);
         }
         self.picking = true;
         self.status = None;
+        self.import_task = task;
         let asked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -194,7 +179,13 @@ impl ProfilePage {
     /// Reads, calls the model and extracts on the background executor. Messages never hold the
     /// path or the contents.
     fn extract(&mut self, chosen: Chosen, source: Source, cx: &mut Context<Self>) {
-        let settings = Settings::load(&self.store).unwrap_or_default();
+        let settings = match Settings::load(&self.store) {
+            Ok(s) => s,
+            Err(e) => {
+                self.say(false, format!("Could not read settings: {e}"));
+                return cx.notify();
+            }
+        };
         self.importing = true;
         self.say(true, "Reading\u{2026}");
         jobs::run(
@@ -220,6 +211,7 @@ impl ProfilePage {
             let tombs = self.store.tombstones().map_err(|e| e.to_string())?;
             Ok(review_import(&self.facts, &tombs, &incoming, source))
         });
+        let mut shown = None;
         match reviewed {
             Ok(r) => {
                 let lists = review_lists(&r, &self.facts);
@@ -227,70 +219,110 @@ impl ProfilePage {
                     self.say(true, "Nothing new in this import.");
                 } else {
                     self.status = None;
-                    self.panel = Panel::Review(Box::new(r), lists);
+                    shown = Some((Box::new(r), lists));
                 }
+            }
+            Err(e) => self.say(false, e),
+        }
+        self.panel = std::mem::replace(&mut self.panel, Panel::Idle).after_import(shown);
+        cx.notify();
+    }
+
+    pub(super) fn save_review(&mut self, cx: &mut Context<Self>) {
+        let Panel::Review(review, _) = &self.panel else {
+            return;
+        };
+        let saved = apply_import(&self.store, review);
+        match &saved {
+            Ok(()) => {
+                if self.import_task == Task::LinkedInText {
+                    self.paste = TextEdit::new(true, MAX_TEXT_CHARS);
+                    self.paste_open = false;
+                }
+                self.reload();
+                self.say(true, "Profile updated.");
+            }
+            Err(e) => self.say(false, format!("Could not save the import: {e}")),
+        }
+        self.panel = std::mem::replace(&mut self.panel, Panel::Idle).after_apply(saved.is_ok());
+        cx.notify();
+    }
+
+    pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.panel = Panel::Idle;
+        self.status = None;
+        cx.notify();
+    }
+
+    pub(super) fn open_edit(&mut self, id: FactId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_change() {
+            return;
+        }
+        let Some(fact) = self.facts.iter().find(|f| f.id == id) else {
+            return;
+        };
+        self.panel = Panel::edit(fact);
+        self.confirm = None;
+        self.status = None;
+        window.focus(&self.edit_focus);
+        cx.notify();
+    }
+
+    pub(super) fn save_edit(&mut self, cx: &mut Context<Self>) {
+        let Panel::Edit { id, fields, .. } = &self.panel else {
+            return;
+        };
+        let t: Vec<String> = fields.iter().map(|e| e.text.trim().to_owned()).collect();
+        let is_role = matches!(
+            self.facts.iter().find(|f| f.id == *id).map(|f| &f.kind),
+            Some(FactKind::Role { .. })
+        );
+        let saved = match (is_role, t.as_slice()) {
+            (true, [title, org, _]) if title.is_empty() || org.is_empty() => {
+                Err("A role needs a title and an organisation.".to_string())
+            }
+            (true, [title, org, dates]) => self
+                .store
+                .update_role(*id, org, title, dates)
+                .map_err(|e| format!("Could not save: {e}")),
+            (false, [text]) if text.is_empty() => {
+                Err("A fact cannot be empty. Delete it instead.".to_string())
+            }
+            (false, [text]) => self
+                .store
+                .update_fact_text(*id, text)
+                .map_err(|e| format!("Could not save: {e}")),
+            _ => return,
+        };
+        match saved {
+            Ok(_) => {
+                self.panel = Panel::Idle;
+                self.status = None;
+                self.reload();
             }
             Err(e) => self.say(false, e),
         }
         cx.notify();
     }
 
-    pub(super) fn save_review(&mut self, cx: &mut Context<Self>) {
-        let Panel::Review(review, _) = std::mem::replace(&mut self.panel, Panel::Idle) else {
-            return;
-        };
-        match apply_import(&self.store, &review) {
-            Ok(()) => {
-                self.paste = TextEdit::new(true, MAX_TEXT_CHARS);
-                self.paste_open = false;
-                self.reload();
-                self.say(true, "Profile updated.");
-            }
-            Err(e) => self.say(false, format!("Could not save the import: {e}")),
+    pub(super) fn ask_delete(&mut self, id: FactId, cx: &mut Context<Self>) {
+        if self.can_change() {
+            self.confirm = Some(id);
+            cx.notify();
         }
-        cx.notify();
     }
 
-    pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
-        self.panel = Panel::Idle;
-        cx.notify();
-    }
-
-    pub(super) fn open_edit(&mut self, id: FactId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(fact) = self.facts.iter().find(|f| f.id == id) else {
-            return;
-        };
-        let edit = TextEdit::new(false, FACT_MAX_CHARS).paste(&fact.text);
-        self.panel = Panel::Edit(id, edit);
-        self.status = None;
-        window.focus(&self.edit_focus);
-        cx.notify();
-    }
-
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
-        let Panel::Edit(id, edit) = &self.panel else {
-            return;
-        };
-        let text = edit.text.trim().to_owned();
-        if text.is_empty() {
-            self.say(false, "A fact cannot be empty. Delete it instead.");
-            return cx.notify();
-        }
-        match self.store.update_fact_text(*id, &text) {
-            Ok(_) => {
-                self.panel = Panel::Idle;
-                self.status = None;
-                self.reload();
-            }
-            Err(e) => self.say(false, format!("Could not save: {e}")),
-        }
-        cx.notify();
+    pub(super) fn delete_prompt(&self, id: FactId) -> String {
+        delete_prompt(&self.facts, id)
     }
 
     pub(super) fn delete(&mut self, id: FactId, cx: &mut Context<Self>) {
-        match self.store.delete_fact(id) {
-            Ok(()) => self.reload(),
-            Err(e) => self.say(false, format!("Could not delete: {e}")),
+        self.confirm = None;
+        if self.can_change() {
+            match self.store.delete_fact(id) {
+                Ok(()) => self.reload(),
+                Err(e) => self.say(false, format!("Could not delete: {e}")),
+            }
         }
         cx.notify();
     }
@@ -305,10 +337,21 @@ impl ProfilePage {
         let k = &e.keystroke;
         let shortcut = k.modifiers.platform || k.modifiers.control;
         let edit = match (field, &self.panel) {
-            (Field::Edit, Panel::Edit(_, edit)) => edit,
-            (Field::Paste, _) => &self.paste,
+            (Field::Edit, Panel::Edit { fields, active, .. }) => match fields.get(*active) {
+                Some(edit) => edit,
+                None => return,
+            },
+            // No typing behind an overlay: Enter there must not start an import.
+            (Field::Paste, Panel::Idle) => &self.paste,
             _ => return,
         };
+        if matches!(field, Field::Edit) && k.key == "tab" {
+            if let Panel::Edit { fields, active, .. } = &mut self.panel {
+                *active = (*active + 1) % fields.len();
+            }
+            cx.stop_propagation();
+            return cx.notify();
+        }
         let next = match apply_key(edit, &k.key, k.key_char.as_deref(), shortcut) {
             KeyOutcome::Changed(next) => next,
             KeyOutcome::Paste => match cx.read_from_clipboard().and_then(|c| c.text()) {
@@ -332,16 +375,16 @@ impl ProfilePage {
             KeyOutcome::Ignore => return,
         };
         match (field, &mut self.panel) {
-            (Field::Edit, Panel::Edit(_, slot)) => *slot = next,
+            (Field::Edit, Panel::Edit { fields, active, .. }) => {
+                if let Some(slot) = fields.get_mut(*active) {
+                    *slot = next;
+                }
+            }
             (Field::Edit, _) => return,
             (Field::Paste, _) => self.paste = next,
         }
         cx.stop_propagation();
         cx.notify();
-    }
-
-    pub(super) fn save_edit_clicked(&mut self, cx: &mut Context<Self>) {
-        self.save_edit(cx);
     }
 }
 

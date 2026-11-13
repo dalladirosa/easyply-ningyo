@@ -1,7 +1,8 @@
 //! Drawing of the Profile page.
 
 use super::profile_model::{RowKind, RowVm};
-use super::profile_page::{Field, Panel, ProfilePage, Task};
+use super::profile_page::ProfilePage;
+use super::profile_state::{Field, Panel, Task};
 use super::PipPage;
 use crate::popover::theme;
 use crate::text_field;
@@ -82,20 +83,40 @@ impl ProfilePage {
         if row.differs {
             d = d.child(chip("differs", theme::ACCENT));
         }
+        let on = self.can_change();
+        if let (Some(id), Some(_)) = (row.id, self.confirm.filter(|c| Some(*c) == row.id)) {
+            return d
+                .child(
+                    div()
+                        .text_color(rgb(theme::BAD))
+                        .text_size(px(12.))
+                        .child(self.delete_prompt(id)),
+                )
+                .child(
+                    button(("del-yes", n), "Delete", true, on)
+                        .py(px(2.))
+                        .on_click(cx.listener(move |this, _, _, cx| this.delete(id, cx))),
+                )
+                .child(
+                    button(("del-no", n), "Cancel", false, true)
+                        .py(px(2.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                );
+        }
         if let (Some(id), true) = (row.id, row.editable()) {
-            d = d.child(
-                button(("edit", n), "Edit", false, true)
-                    .py(px(2.))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.open_edit(id, window, cx)),
-                    ),
-            );
+            d =
+                d.child(button(("edit", n), "Edit", false, on).py(px(2.)).on_click(
+                    cx.listener(move |this, _, window, cx| this.open_edit(id, window, cx)),
+                ));
         }
         if let Some(id) = row.id {
             d = d.child(
-                button(("del", n), "Delete", false, true)
+                button(("del", n), "Delete", false, on)
                     .py(px(2.))
-                    .on_click(cx.listener(move |this, _, _, cx| this.delete(id, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.ask_delete(id, cx))),
             );
         }
         d
@@ -256,7 +277,7 @@ impl ProfilePage {
             Panel::Idle => return None,
             Panel::Consent(task) => self.consent_card(*task, cx),
             Panel::Review(_, lists) => self.review_card(lists, cx),
-            Panel::Edit(_, edit) => self.edit_card(edit, window, cx),
+            Panel::Edit { fields, active, .. } => self.edit_card(fields, *active, window, cx),
         };
         Some(
             div()

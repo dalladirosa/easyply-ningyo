@@ -80,7 +80,7 @@ fn bullets_sit_under_their_role() {
             (RowKind::Bullet, "second role bullet"),
         ]
     );
-    assert!(!s.rows[0].editable() && s.rows[1].editable());
+    assert!(s.rows[0].editable() && s.rows[1].editable());
 }
 
 #[test]
@@ -175,4 +175,24 @@ fn read_pdf_refuses_wrong_type_and_big_files_without_reading() {
     let missing = read_pdf(&dir.join("none.pdf")).unwrap_err();
     assert!(!missing.contains("none.pdf"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn role_delete_prompt_counts_bullets() {
+    let facts = vec![
+        role(1, "A"),
+        fact(2, FactKind::Bullet { role: 1 }, "x"),
+        fact(3, FactKind::Bullet { role: 1 }, "y"),
+        fact(4, FactKind::Bullet { role: 9 }, "z"),
+        fact(5, FactKind::Skill, "SQL"),
+    ];
+    assert_eq!(
+        delete_prompt(&facts, 1),
+        "Delete this? This also removes its 2 bullets."
+    );
+    assert_eq!(delete_prompt(&facts, 5), "Delete this?");
+    assert_eq!(
+        delete_prompt(&facts[..2], 1),
+        "Delete this? This also removes its 1 bullet."
+    );
 }
