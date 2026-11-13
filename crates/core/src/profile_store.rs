@@ -125,14 +125,23 @@ impl Store {
         self.fact(self.conn.last_insert_rowid())
     }
 
+    /// Marks the fact user-owned. A non-role fact's old `match_key` is tombstoned, so re-importing
+    /// the original text does not add it again (a role matches by org and needs no tombstone).
     pub fn update_fact_text(&self, id: FactId, text: &str) -> Result<Fact, StoreError> {
-        match self.conn.execute(
+        let old = self.fact(id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        if !matches!(old.kind, FactKind::Role { .. }) {
+            tx.execute(
+                "INSERT OR IGNORE INTO tombstones (key) VALUES (?1)",
+                [match_key(&old.kind, &old.text)],
+            )?;
+        }
+        tx.execute(
             "UPDATE facts SET text = ?1, user_owned = 1 WHERE id = ?2",
             params![text, id],
-        )? {
-            0 => Err(StoreError::NotFound(id)),
-            _ => self.fact(id),
-        }
+        )?;
+        tx.commit()?;
+        self.fact(id)
     }
 
     /// Remembers the fact's `match_key` so a re-import does not bring it back; a role takes its

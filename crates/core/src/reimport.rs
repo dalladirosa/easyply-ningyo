@@ -79,14 +79,15 @@ impl<'a> Builder<'a> {
         self.by_key.get(key).map_or(&[], Vec::as_slice)
     }
 
-    fn role(&mut self, f: &NewFact, key: &str) -> RoleOutcome {
+    /// `n` counts this role among the incoming roles at the same org: it pairs with the nth
+    /// stored role there from the same source, else the nth from another source.
+    fn role(&mut self, f: &NewFact, key: &str, n: usize) -> RoleOutcome {
         let hit = {
-            let cands = self.stored(key);
-            cands
+            let (same, other): (Vec<&Fact>, Vec<&Fact>) = self
+                .stored(key)
                 .iter()
-                .find(|c| c.source == self.source)
-                .or(cands.first())
-                .copied()
+                .partition(|c| c.source == self.source);
+            same.get(n).or(other.get(n)).copied()
         };
         let Some(e) = hit else {
             self.out.added.push(f.clone());
@@ -159,7 +160,7 @@ pub fn review_import(
 
     // Roles first: their outcome decides where each bullet attaches.
     let mut outcomes: HashMap<usize, RoleOutcome> = HashMap::new();
-    let mut by_role_key: HashMap<String, RoleOutcome> = HashMap::new();
+    let mut per_org: HashMap<String, usize> = HashMap::new();
     for (i, f) in incoming.iter().enumerate() {
         if !matches!(f.kind, FactKind::Role { .. }) {
             continue;
@@ -167,12 +168,10 @@ pub fn review_import(
         let key = match_key(&f.kind, &f.text);
         let outcome = if is_blank(f) || b.dead.contains(key.as_str()) {
             RoleOutcome::Dropped
-        } else if let Some(o) = by_role_key.get(&key) {
-            *o
         } else {
-            let o = b.role(f, &key);
-            by_role_key.insert(key, o);
-            o
+            let n = per_org.entry(key.clone()).or_insert(0);
+            *n += 1;
+            b.role(f, &key, *n - 1)
         };
         outcomes.insert(i, outcome);
     }

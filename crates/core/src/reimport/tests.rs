@@ -10,12 +10,34 @@ fn nf(kind: FactKind, text: &str, source: Source) -> NewFact {
 }
 
 fn role(title: &str, source: Source) -> NewFact {
+    role_at(title, "2021 to 2024", source)
+}
+
+fn role_at(title: &str, dates: &str, source: Source) -> NewFact {
     let kind = FactKind::Role {
         org: "Kopi Studio".into(),
         title: title.into(),
-        dates: "2021 to 2024".into(),
+        dates: dates.into(),
     };
-    nf(kind, &format!("{title}, Kopi Studio, 2021 to 2024"), source)
+    nf(kind, &format!("{title}, Kopi Studio, {dates}"), source)
+}
+
+fn promotion_import() -> Vec<NewFact> {
+    let bullet = |i, text: &str| {
+        nf(
+            FactKind::Bullet {
+                role: pending_role(i),
+            },
+            text,
+            Source::Cv,
+        )
+    };
+    vec![
+        role_at("Analyst", "2019 to 2021", Source::Cv),
+        role_at("Senior Analyst", "2021 to 2024", Source::Cv),
+        bullet(0, "Cleaned the sales data"),
+        bullet(1, "Led the pricing review"),
+    ]
 }
 
 fn cv_import() -> Vec<NewFact> {
@@ -280,4 +302,68 @@ fn bullet_with_dangling_pending_role_fails_apply() {
     let r = review(&s, &incoming, Source::Cv);
     assert!(matches!(apply_import(&s, &r), Err(StoreError::NotFound(_))));
     assert!(s.facts().unwrap().is_empty());
+}
+
+#[test]
+fn edited_skill_does_not_reimport_original() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &cv_import(), Source::Cv);
+    let id = find(&s, "SQL").id;
+    s.update_fact_text(id, "SQL (advanced)").unwrap();
+    let r = import(&s, &cv_import(), Source::Cv);
+    assert!(r.added.is_empty() && r.gone.is_empty());
+    assert_eq!(find(&s, "SQL (advanced)").id, id);
+    assert!(s.facts().unwrap().iter().all(|f| f.text != "SQL"));
+}
+
+#[test]
+fn deleted_edited_fact_stays_deleted() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &cv_import(), Source::Cv);
+    let id = find(&s, "SQL").id;
+    s.update_fact_text(id, "SQL (advanced)").unwrap();
+    s.delete_fact(id).unwrap();
+    let r = review(&s, &cv_import(), Source::Cv);
+    assert!(r.added.is_empty());
+}
+
+#[test]
+fn edited_role_still_kept_user() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &cv_import(), Source::Cv);
+    let id = find(&s, "Analyst, Kopi Studio, 2021 to 2024").id;
+    s.update_fact_text(id, "Analyst (data), Kopi Studio")
+        .unwrap();
+    assert!(s.tombstones().unwrap().is_empty());
+    let r = review(&s, &cv_import(), Source::Cv);
+    assert_eq!(r.kept_user, vec![id]);
+    assert!(r.added.is_empty());
+}
+
+#[test]
+fn two_roles_same_org_both_kept() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &promotion_import(), Source::Cv);
+    let first = find(&s, "Analyst, Kopi Studio, 2019 to 2021").id;
+    let second = find(&s, "Senior Analyst, Kopi Studio, 2021 to 2024").id;
+    assert_eq!(
+        find(&s, "Cleaned the sales data").kind,
+        FactKind::Bullet { role: first }
+    );
+    assert_eq!(
+        find(&s, "Led the pricing review").kind,
+        FactKind::Bullet { role: second }
+    );
+}
+
+#[test]
+fn reimport_two_same_org_roles_unchanged() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &promotion_import(), Source::Cv);
+    let before = s.facts().unwrap();
+    let r = import(&s, &promotion_import(), Source::Cv);
+    assert!(r.added.is_empty() && r.updated.is_empty() && r.gone.is_empty());
+    assert!(r.conflicts.is_empty() && r.kept_user.is_empty());
+    assert_eq!(r.unchanged, 4);
+    assert_eq!(s.facts().unwrap(), before);
 }
