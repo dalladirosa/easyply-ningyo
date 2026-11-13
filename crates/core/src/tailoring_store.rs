@@ -1,7 +1,7 @@
 //! Tailoring records (one per job post) and gap answers. Separate from `applications`.
 
 use crate::profile::{Fact, FactKind, NewFact, Source};
-use crate::tailored::{RemovedLine, Requirement, TailoredCv};
+use crate::tailored::{check_cv, RemovedLine, RemovedReason, Requirement, TailoredCv};
 use crate::{Store, StoreError};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{de::DeserializeOwned, Serialize};
@@ -121,6 +121,18 @@ impl Store {
             _ => Ok(()),
         }
     }
+}
+
+/// A saved CV checked again against the profile as it is now: the lines it still backs, and the
+/// saved removed lines plus any newly failing ones (as `Outdated`). `None` when there is no CV.
+pub fn recheck(t: &Tailoring, facts: &[Fact]) -> Option<(TailoredCv, Vec<RemovedLine>)> {
+    let cv = t.cv.as_ref()?;
+    let (kept, now) = check_cv(cv, facts, &t.requirements);
+    let outdated = now.into_iter().map(|r| RemovedLine {
+        reason: RemovedReason::Outdated,
+        ..r
+    });
+    Some((kept, t.removed.iter().cloned().chain(outdated).collect()))
 }
 
 /// `Yes` saves the detail (the user's own words) as a `Told` fact that `answers` the requirement

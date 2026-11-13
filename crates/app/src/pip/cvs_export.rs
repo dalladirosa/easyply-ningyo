@@ -6,6 +6,7 @@ use super::jobs;
 use gpui::Context;
 use ningyo_agent::pdf_out::{render_cv, PdfError};
 use ningyo_core::profile::{Fact, FactKind};
+use ningyo_core::tailoring_store::recheck;
 use std::path::{Path, PathBuf};
 
 pub(super) const UNSUPPORTED_CHARS: &str = "This CV has characters the PDF font cannot show (for example emoji). Edit those facts and export again.";
@@ -18,10 +19,18 @@ impl CvsPage {
     /// Asks where to save, then renders and writes on the background executor. Messages never
     /// hold the path or the CV text.
     pub(super) fn export(&mut self, cx: &mut Context<Self>) {
-        let Some(t) = self.current.as_ref().filter(|_| self.can_export()) else {
+        if !self.can_export() {
+            return;
+        }
+        // The profile as it is now: lines it no longer backs stay out of the PDF.
+        self.reload();
+        let Some(t) = self.current.as_ref() else {
             return;
         };
-        let Some(cv) = t.cv.clone() else { return };
+        let Some((cv, _)) = recheck(t, &self.facts) else {
+            return;
+        };
+        let name = export_file_name(&t.role, &t.company);
         let contact: Vec<Fact> = self
             .facts
             .iter()
@@ -30,8 +39,7 @@ impl CvsPage {
             .collect();
         self.exporting = true;
         self.status = None;
-        let asked =
-            cx.prompt_for_new_path(&export_dir(), Some(&export_file_name(&t.role, &t.company)));
+        let asked = cx.prompt_for_new_path(&export_dir(), Some(&name));
         cx.spawn(async move |this, cx| {
             // A cancelled, failed or dropped panel all mean "no file".
             let path = match asked.await {

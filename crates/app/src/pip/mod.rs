@@ -88,9 +88,8 @@ pub fn open_or_focus(
     if let Some(OpenWindow(handle)) = cx.try_global::<OpenWindow>() {
         let handle = *handle;
         let shown = handle.update(cx, |w, window, cx| {
-            w.page = next_page(Some(w.page), page);
+            w.show(next_page(Some(w.page), page), cx);
             window.activate_window();
-            cx.notify();
         });
         // Err: the window was closed since; open a new one below.
         if shown.is_ok() {
@@ -139,6 +138,19 @@ pub fn open_or_focus(
     Ok(opened)
 }
 
+impl PipWindow {
+    /// Switches to `page` and has it re-read what other pages may have changed.
+    fn show(&mut self, page: PipPage, cx: &mut Context<Self>) {
+        self.page = page;
+        match page {
+            PipPage::Profile => self.profile.update(cx, |p, cx| p.shown(cx)),
+            PipPage::Cvs => self.cvs.update(cx, |p, cx| p.shown(cx)),
+            PipPage::Connection => {}
+        }
+        cx.notify();
+    }
+}
+
 impl Render for PipWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = PipPage::ALL.into_iter().map(|page| {
@@ -152,10 +164,7 @@ impl Render for PipWindow {
                 .when(on, |d| d.bg(rgb(theme::CHIP)).text_color(rgb(0xffffff)))
                 .when(!on, |d| d.text_color(rgb(theme::MUTED)))
                 .child(page.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.page = page;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.show(page, cx)))
         });
         let body = match self.page {
             PipPage::Profile => self.profile.clone().into_any_element(),

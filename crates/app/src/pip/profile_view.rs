@@ -62,6 +62,17 @@ fn chip(text: &'static str, colour: u32) -> Div {
 }
 
 impl ProfilePage {
+    /// The page came into view: facts may have changed on the CVs page, the key on Connection.
+    pub fn shown(&mut self, cx: &mut Context<Self>) {
+        self.reload();
+        cx.notify();
+    }
+
+    /// `None` while the Keychain check runs; the Connection page updates it on save and remove.
+    pub(super) fn connected(&self) -> Option<bool> {
+        self.signals.key_known.get()
+    }
+
     fn fact_row(&self, n: usize, row: &RowVm, cx: &mut Context<Self>) -> Stateful<Div> {
         let (indent, colour, weight) = match row.kind {
             RowKind::Role => (0., theme::TEXT, FontWeight::SEMIBOLD),
@@ -124,7 +135,7 @@ impl ProfilePage {
 
     fn import_bar(&self, cx: &mut Context<Self>) -> Div {
         let on = self.can_import();
-        let connect = (self.connected == Some(false)).then(|| {
+        let connect = (self.connected() == Some(false)).then(|| {
             div()
                 .id("connect-first")
                 .text_size(px(12.))

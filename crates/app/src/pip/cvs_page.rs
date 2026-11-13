@@ -51,8 +51,6 @@ pub struct CvsPage {
     pub(super) removed_open: bool,
     /// A save panel is open; they can outlive the window and stack, so allow one.
     pub(super) exporting: bool,
-    /// `None` while the Keychain check runs.
-    pub(super) connected: Option<bool>,
     pub(super) status: Option<(bool, SharedString)>,
 }
 
@@ -65,12 +63,10 @@ impl CvsPage {
         cx: &mut Context<Self>,
     ) -> Self {
         jobs::run(cx, key_source, |this, source, cx| {
-            this.connected = Some(source != KeySource::None);
-            this.signals.key_known.set(this.connected);
+            this.signals.key_known.set(Some(source != KeySource::None));
             cx.notify();
         });
         let mut page = CvsPage {
-            connected: signals.key_known.get(),
             store,
             signals,
             font,
@@ -121,11 +117,24 @@ impl CvsPage {
             .and_then(|f| Ok((f, self.store.tailorings()?)));
         match loaded {
             Ok((facts, list)) => {
+                let open = self.current.as_ref().map(|t| t.id);
+                self.current = list.iter().find(|t| Some(t.id) == open).cloned();
                 self.facts = facts;
                 self.list = list;
             }
             Err(e) => self.say(false, format!("Could not read your tailorings: {e}")),
         }
+    }
+
+    /// The page came into view: the profile, key or records may have changed elsewhere.
+    pub fn shown(&mut self, cx: &mut Context<Self>) {
+        self.reload();
+        cx.notify();
+    }
+
+    /// `None` while the Keychain check runs; the Connection page updates it on save and remove.
+    pub(super) fn connected(&self) -> Option<bool> {
+        self.signals.key_known.get()
     }
 
     pub(super) fn select(&mut self, id: i64) {
@@ -147,7 +156,7 @@ impl CvsPage {
     }
 
     pub(super) fn can_tailor(&self) -> bool {
-        (self.connected == Some(true) || cvs_fake::enabled())
+        (self.connected() == Some(true) || cvs_fake::enabled())
             && !self.busy()
             && !self.paste.text.trim().is_empty()
     }
@@ -168,7 +177,15 @@ impl CvsPage {
                 return cx.notify();
             }
         };
-        let facts = self.facts.clone();
+        // Read now: the profile may have changed on another page since this one loaded it.
+        let facts = match self.store.facts() {
+            Ok(f) => f,
+            Err(e) => {
+                self.say(false, format!("Could not read your profile: {e}"));
+                return cx.notify();
+            }
+        };
+        self.facts = facts.clone();
         self.state = std::mem::replace(&mut self.state, CvsState::Idle).start();
         self.status = None;
         jobs::run(
@@ -197,7 +214,12 @@ impl CvsPage {
         cx: &mut Context<Self>,
     ) {
         let saved = result.and_then(|r| self.save_result(&target, r));
-        self.state = std::mem::replace(&mut self.state, CvsState::Idle).finish(saved.clone());
+        let rerun = match target {
+            Target::Rerun(id) => Some(id),
+            Target::New { .. } => None,
+        };
+        self.state =
+            std::mem::replace(&mut self.state, CvsState::Idle).finish(saved.clone(), rerun);
         match saved {
             Ok(id) => {
                 if matches!(target, Target::New { .. }) {
@@ -206,10 +228,11 @@ impl CvsPage {
                 self.reload();
                 self.select(id);
             }
-            // The answer is already a fact; the gap stays open with its text for another try.
-            Err(_) if matches!(target, Target::Rerun(_)) => {
-                self.say(false, "Your answer is saved; tailoring again failed.")
-            }
+            // The answer is already a fact, so its gap is closed; "Tailor again" retries the run.
+            Err(_) if rerun.is_some() => self.say(
+                false,
+                "Your answer is saved; tailoring again failed. Use Tailor again to retry.",
+            ),
             Err(e) => self.say(false, e),
         }
         cx.notify();
@@ -287,6 +310,21 @@ impl CvsPage {
                 self.say(false, format!("Could not save: {e}"));
                 cx.notify();
             }
+        }
+    }
+
+    /// Re-runs the tailoring of record `id` after a failed re-run, without asking again.
+    pub(super) fn tailor_again(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        if let Some(post) = self
+            .list
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.post.clone())
+        {
+            self.run_tailor(Target::Rerun(id), post, cx);
         }
     }
 

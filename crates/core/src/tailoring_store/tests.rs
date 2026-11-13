@@ -199,3 +199,47 @@ fn same_detail_for_two_requirements_is_two_answers() {
     assert_ne!(a.id, k.id);
     assert!(open_gaps(&reqs(), &s.facts().unwrap(), &[]).is_empty());
 }
+
+#[test]
+fn saved_cv_recheck_drops_deleted_fact_lines() {
+    let s = Store::open_in_memory().unwrap();
+    let skill = |text: &str| crate::profile::NewFact {
+        kind: FactKind::Skill,
+        text: text.into(),
+        source: Source::Cv,
+    };
+    let sql = s.insert_fact(&skill("SQL"), false).unwrap();
+    let dbt = s.insert_fact(&skill("dbt"), false).unwrap();
+    let line = |text: &str, id| CvLine {
+        text: text.into(),
+        fact_ids: vec![id],
+    };
+    let earlier = RemovedLine {
+        text: "Go".into(),
+        reason: RemovedReason::NoFacts,
+    };
+    let t = Tailoring {
+        cv: Some(TailoredCv {
+            summary: vec![],
+            sections: vec![CvSection {
+                heading: "Skills".into(),
+                lines: vec![line("SQL", sql.id), line("dbt", dbt.id)],
+            }],
+        }),
+        removed: vec![earlier.clone()],
+        ..new_tailoring(&s, 1)
+    };
+    let (same, removed) = recheck(&t, &s.facts().unwrap()).unwrap();
+    assert_eq!(Some(same), t.cv);
+    assert_eq!(removed, vec![earlier.clone()]);
+
+    s.delete_fact(sql.id).unwrap();
+    let (kept, removed) = recheck(&t, &s.facts().unwrap()).unwrap();
+    assert_eq!(kept.sections[0].lines, vec![line("dbt", dbt.id)]);
+    let gone = RemovedLine {
+        text: "SQL".into(),
+        reason: RemovedReason::Outdated,
+    };
+    assert_eq!(removed, vec![earlier, gone]);
+    assert_eq!(recheck(&new_tailoring(&s, 2), &[]), None);
+}

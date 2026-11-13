@@ -31,8 +31,6 @@ pub struct ProfilePage {
     pub(super) paste: TextEdit,
     pub(super) paste_focus: FocusHandle,
     pub(super) edit_focus: FocusHandle,
-    /// `None` while the Keychain check runs.
-    pub(super) connected: Option<bool>,
     /// A file panel is open; they can outlive the window and stack, so allow one.
     pub(super) picking: bool,
     pub(super) importing: bool,
@@ -49,12 +47,10 @@ impl ProfilePage {
         cx: &mut Context<Self>,
     ) -> Self {
         jobs::run(cx, key_source, |this, source, cx| {
-            this.connected = Some(source != KeySource::None);
-            this.signals.key_known.set(this.connected);
+            this.signals.key_known.set(Some(source != KeySource::None));
             cx.notify();
         });
         let mut page = ProfilePage {
-            connected: signals.key_known.get(),
             store,
             signals,
             font,
@@ -79,7 +75,7 @@ impl ProfilePage {
         self.status = Some((good, text.into()));
     }
 
-    fn reload(&mut self) {
+    pub(super) fn reload(&mut self) {
         let loaded = self.store.facts().and_then(|f| {
             let a = self.store.answers()?;
             Ok((f, a))
@@ -94,7 +90,7 @@ impl ProfilePage {
     }
 
     pub(super) fn can_import(&self) -> bool {
-        self.connected == Some(true) && !self.picking && !self.importing
+        self.connected() == Some(true) && !self.picking && !self.importing
     }
 
     /// Edit and Delete wait while an import runs, so its result cannot land on top of them.

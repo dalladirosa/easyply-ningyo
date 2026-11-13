@@ -8,7 +8,11 @@ use ningyo_core::tailored::{RemovedLine, RemovedReason, Requirement};
 pub(super) enum CvsState {
     Idle,
     Running,
-    Failed(String),
+    /// `rerun` is the record whose re-run failed, so it can offer "Tailor again".
+    Failed {
+        error: String,
+        rerun: Option<i64>,
+    },
     /// The tailoring with this id was saved.
     Done(i64),
 }
@@ -22,12 +26,21 @@ impl CvsState {
         CvsState::Running
     }
 
-    /// Only a running job finishes; a stray result changes nothing.
-    pub(super) fn finish(self, result: Result<i64, String>) -> CvsState {
+    /// Only a running job finishes; a stray result changes nothing. `rerun` names the record a
+    /// re-run was for.
+    pub(super) fn finish(self, result: Result<i64, String>, rerun: Option<i64>) -> CvsState {
         match (self, result) {
             (CvsState::Running, Ok(id)) => CvsState::Done(id),
-            (CvsState::Running, Err(e)) => CvsState::Failed(e),
+            (CvsState::Running, Err(error)) => CvsState::Failed { error, rerun },
             (other, _) => other,
+        }
+    }
+
+    /// The record that should offer "Tailor again": its last re-run failed.
+    pub(super) fn retry(&self) -> Option<i64> {
+        match self {
+            CvsState::Failed { rerun, .. } => *rerun,
+            _ => None,
         }
     }
 }
@@ -209,12 +222,30 @@ mod tests {
     fn busy_state_ends_on_error() {
         let running = CvsState::Idle.start();
         assert!(running.is_running());
-        let failed = running.finish(Err("boom".into()));
-        assert_eq!(failed, CvsState::Failed("boom".into()));
+        let failed = running.finish(Err("boom".into()), None);
+        assert_eq!(
+            failed,
+            CvsState::Failed {
+                error: "boom".into(),
+                rerun: None
+            }
+        );
         assert!(!failed.is_running());
-        assert_eq!(CvsState::Idle.start().finish(Ok(7)), CvsState::Done(7));
+        assert_eq!(failed.retry(), None);
+        assert_eq!(
+            CvsState::Idle.start().finish(Ok(7), None),
+            CvsState::Done(7)
+        );
         // A late result with nothing running is ignored.
-        assert_eq!(CvsState::Idle.finish(Ok(1)), CvsState::Idle);
+        assert_eq!(CvsState::Idle.finish(Ok(1), None), CvsState::Idle);
+    }
+
+    #[test]
+    fn rerun_failure_offers_tailor_again() {
+        let failed = CvsState::Idle.start().finish(Err("boom".into()), Some(5));
+        assert_eq!(failed.retry(), Some(5));
+        assert_eq!(failed.clone().start().retry(), None);
+        assert_eq!(CvsState::Idle.start().finish(Ok(5), Some(5)).retry(), None);
     }
 
     #[test]

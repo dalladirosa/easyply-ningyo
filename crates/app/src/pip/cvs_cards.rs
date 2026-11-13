@@ -10,11 +10,11 @@ use crate::popover::theme;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, Stateful, Window};
 use ningyo_core::tailored::open_gaps;
-use ningyo_core::tailoring_store::GapAnswer;
+use ningyo_core::tailoring_store::{recheck, GapAnswer};
 
 impl CvsPage {
     pub(super) fn new_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let connect = (self.connected == Some(false) && !super::cvs_fake::enabled()).then(|| {
+        let connect = (self.connected() == Some(false) && !super::cvs_fake::enabled()).then(|| {
             div()
                 .id("connect-first")
                 .text_size(px(12.))
@@ -217,10 +217,18 @@ impl CvsPage {
         t: &ningyo_core::tailoring_store::Tailoring,
         cx: &mut Context<Self>,
     ) -> Div {
-        let Some(cv) = &t.cv else {
-            return card().child(div().text_color(rgb(theme::MUTED)).child("No CV yet."));
+        let again = (self.state.retry() == Some(t.id)).then(|| {
+            let id = t.id;
+            button("tailor-again", "Tailor again", true, !self.busy())
+                .on_click(cx.listener(move |this, _, _, cx| this.tailor_again(id, cx)))
+        });
+        // Checked again against the profile as it is now, so the footer line stays true.
+        let Some((cv, removed)) = recheck(t, &self.facts) else {
+            return card()
+                .child(div().text_color(rgb(theme::MUTED)).child("No CV yet."))
+                .children(again);
         };
-        let lines = removed_summary(&t.removed);
+        let lines = removed_summary(&removed);
         let removed = (!lines.is_empty()).then(|| {
             let open = self.removed_open;
             let mut d = div().flex().flex_col().gap(px(3.)).child(
@@ -256,7 +264,8 @@ impl CvsPage {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(document(&preview(cv, &self.facts)))
+            .children(again)
+            .child(document(&preview(&cv, &self.facts)))
             .children(removed)
             .child(
                 div()
