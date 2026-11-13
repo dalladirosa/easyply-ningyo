@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// One structured-output completion: text (and optionally a PDF) in, JSON out.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ChatRequest {
     pub system: String,
     pub user: String,
@@ -13,6 +13,19 @@ pub struct ChatRequest {
     pub schema_name: &'static str,
     pub schema: serde_json::Value,
     pub timeout: Duration,
+}
+
+/// Prints sizes only: the request holds CV text.
+impl std::fmt::Debug for ChatRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatRequest")
+            .field("schema_name", &self.schema_name)
+            .field("system_len", &self.system.len())
+            .field("user_len", &self.user.len())
+            .field("pdf_len", &self.pdf.as_ref().map(Vec::len))
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 pub trait Provider: Send + Sync {
@@ -108,6 +121,17 @@ mod tests {
             schema: serde_json::json!({"type": "object"}),
             timeout: Duration::from_secs(1),
         }
+    }
+
+    #[test]
+    fn chat_request_debug_hides_text() {
+        let mut req = request("secret-user-text");
+        req.system = "secret-system-text".into();
+        req.pdf = Some(vec![1, 2, 3]);
+        let shown = format!("{req:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+        assert!(shown.contains("pdf_len: Some(3)"), "{shown}");
+        assert!(shown.contains("user_len: 16"), "{shown}");
     }
 
     #[test]
