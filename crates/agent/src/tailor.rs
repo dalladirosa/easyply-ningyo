@@ -3,7 +3,8 @@
 use crate::provider::{Provider, ProviderError};
 use ningyo_core::profile::{Fact, FactId, FactKind};
 use ningyo_core::tailored::{
-    check_cv, remove_lines, CvLine, CvSection, RemovedLine, Requirement, TailoredCv,
+    check_cv, check_placement, remove_lines, CvLine, CvSection, RemovedLine, Requirement,
+    TailoredCv,
 };
 use serde_json::Value;
 
@@ -82,13 +83,19 @@ pub fn tailor(
         .complete(&prompt::verify_request(&checked, &facts))
         .map_err(TailorError::Provider)?;
     let flagged = flagged_texts(&raw, &checked)?;
-    let (cv, verifier_removed) = remove_lines(&checked, &flagged);
+    let (verified, verifier_removed) = remove_lines(&checked, &flagged);
+    // A role line the verifier removed must not leave its bullets under the role above.
+    let (cv, misplaced) = check_placement(&draft.cv, &verified, &facts);
     Ok(TailorResult {
         company: draft.company,
         role: draft.role,
         requirements: draft.requirements,
         cv,
-        removed: check_removed.into_iter().chain(verifier_removed).collect(),
+        removed: check_removed
+            .into_iter()
+            .chain(verifier_removed)
+            .chain(misplaced)
+            .collect(),
     })
 }
 

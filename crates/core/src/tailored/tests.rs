@@ -279,3 +279,88 @@ fn open_gaps_skips_answered_and_skipped() {
 }
 
 mod bypass;
+
+/// Role 1 at Kopi Studio with bullet 3; role 2 at Acme with bullet 4.
+fn two_jobs() -> Vec<Fact> {
+    let acme = FactKind::Role {
+        org: "Acme".into(),
+        title: "Data Analyst".into(),
+        dates: "2019 to 2021".into(),
+    };
+    vec![
+        role(1),
+        fact(2, acme, "Data Analyst, Acme"),
+        fact(
+            3,
+            FactKind::Bullet { role: 1 },
+            "Built weekly sales dashboards",
+        ),
+        fact(4, FactKind::Bullet { role: 2 }, "Cleaned the billing data"),
+    ]
+}
+
+#[test]
+fn bullet_under_wrong_role_is_removed() {
+    let input = cv(vec![
+        line("Data Analyst, Acme", &[2]),
+        line("Built weekly sales dashboards", &[3]),
+        line("Cleaned the billing data", &[4]),
+    ]);
+    let (out, removed) = check_cv(&input, &two_jobs(), &[]);
+    assert_eq!(
+        kept(&out),
+        vec!["Data Analyst, Acme", "Cleaned the billing data"]
+    );
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].text, "Built weekly sales dashboards");
+    assert_eq!(reasons(&removed), vec![RemovedReason::Misplaced]);
+}
+
+#[test]
+fn bullet_after_its_role_is_kept() {
+    let input = cv(vec![
+        line("Data Analyst, Kopi Studio", &[1]),
+        line("Built weekly sales dashboards", &[3]),
+        line("Data Analyst, Acme", &[2]),
+        line("Cleaned the billing data", &[4]),
+    ]);
+    let (out, removed) = check_cv(&input, &two_jobs(), &[]);
+    assert_eq!(kept(&out).len(), 4);
+    assert!(removed.is_empty());
+}
+
+#[test]
+fn bullets_without_any_role_lines_are_kept() {
+    let input = cv(vec![
+        line("Built weekly sales dashboards", &[3]),
+        line("Cleaned the billing data", &[4]),
+    ]);
+    let (out, removed) = check_cv(&input, &two_jobs(), &[]);
+    assert_eq!(kept(&out).len(), 2);
+    assert!(removed.is_empty());
+}
+
+#[test]
+fn removed_role_line_takes_its_bullets() {
+    let input = cv(vec![
+        line("Data Analyst, Acme", &[2]),
+        line("Cleaned the billing data", &[4]),
+        line("Data Analyst, Kopi Studio, 2015", &[1]),
+        line("Built weekly sales dashboards", &[3]),
+    ]);
+    let (out, removed) = check_cv(&input, &two_jobs(), &[]);
+    assert_eq!(
+        kept(&out),
+        vec!["Data Analyst, Acme", "Cleaned the billing data"]
+    );
+    assert_eq!(
+        reasons(&removed),
+        vec![
+            RemovedReason::Number("2015".into()),
+            RemovedReason::Misplaced
+        ]
+    );
+    // Every role line failing does not make its bullets exempt.
+    let (out, _) = check_cv(&cv(input.sections[0].lines[2..].to_vec()), &two_jobs(), &[]);
+    assert!(out.sections.is_empty());
+}

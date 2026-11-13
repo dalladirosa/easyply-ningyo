@@ -82,6 +82,8 @@ fn reason_words(reason: &RemovedReason) -> String {
         RemovedReason::Number(n) => format!("number {n} not in your profile"),
         RemovedReason::Name(n) => format!("{n} is not in your profile"),
         RemovedReason::Verifier => "the checker could not back it up".into(),
+        RemovedReason::Misplaced => "listed under the wrong job".into(),
+        RemovedReason::Outdated => "no longer in your profile".into(),
     }
 }
 
@@ -188,6 +190,8 @@ mod tests {
             r("Led a team.", RemovedReason::NoFacts),
             r("Drove a bus.", RemovedReason::NotTrueFact(4)),
             r("Did x.", RemovedReason::Verifier),
+            r("Ran y.", RemovedReason::Misplaced),
+            r("Used z.", RemovedReason::Outdated),
         ]);
         assert_eq!(
             out[0],
@@ -197,6 +201,8 @@ mod tests {
         assert!(out[2].ends_with("it names no profile fact"));
         assert!(out[3].ends_with("you said this is not true"));
         assert!(out[4].ends_with("the checker could not back it up"));
+        assert!(out[5].ends_with("listed under the wrong job"));
+        assert!(out[6].ends_with("no longer in your profile"));
     }
 
     #[test]

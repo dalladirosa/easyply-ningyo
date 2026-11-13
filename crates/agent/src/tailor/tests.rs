@@ -346,3 +346,16 @@ fn errors_have_user_messages() {
     assert_eq!(e.user_message(), ProviderError::Timeout.user_message());
     assert!(!TailorError::NoFacts.user_message().is_empty());
 }
+
+#[test]
+fn verifier_removing_a_role_line_takes_its_bullets() {
+    let with_role = answer(json!([{"heading": "Experience", "lines": [
+        line("Data Analyst, Kopi Studio, 2021 to 2024", &[3]),
+        line("Built Looker dashboards for the sales team", &[4]),
+    ]}]));
+    let (_, r) = run(vec![Ok(with_role), Ok(r#"{"unsupported":[1]}"#.into())]);
+    let r = r.unwrap();
+    assert!(r.cv.sections.is_empty());
+    let why: Vec<_> = r.removed.iter().map(|l| l.reason.clone()).collect();
+    assert_eq!(why, [RemovedReason::Verifier, RemovedReason::Misplaced]);
+}

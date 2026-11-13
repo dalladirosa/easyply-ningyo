@@ -5,7 +5,10 @@ use crate::profile::{normalise, Fact, FactId, FactKind};
 use serde::{Deserialize, Serialize};
 use words::{content_words, same_ask, token_form, tokens, LEAD_WORDS, NUMBER_WORDS};
 
+mod placement;
 mod words;
+
+pub use placement::check_placement;
 
 /// Shorter requirement words are too common to count as names.
 const MIN_REQUIREMENT_WORD: usize = 3;
@@ -39,6 +42,10 @@ pub enum RemovedReason {
     /// The normalised token, e.g. `kubernetes`.
     Name(String),
     Verifier,
+    /// A bullet not under a line of its own role.
+    Misplaced,
+    /// A saved line its facts no longer back (see `tailoring_store::recheck`).
+    Outdated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,14 +267,17 @@ fn filter_cv(
     (TailoredCv { summary, sections }, removed)
 }
 
-/// Removes every line that claims something its cited facts do not support.
+/// Removes every line that claims something its cited facts do not support, then every bullet
+/// not under its own role (`check_placement`).
 /// Words of the job's `requirements` count as names when they appear in a line.
 pub fn check_cv(
     cv: &TailoredCv,
     facts: &[Fact],
     requirements: &[Requirement],
 ) -> (TailoredCv, Vec<RemovedLine>) {
-    filter_cv(cv, |l| verdict(l, facts, requirements))
+    let (checked, removed) = filter_cv(cv, |l| verdict(l, facts, requirements));
+    let (placed, misplaced) = check_placement(cv, &checked, facts);
+    (placed, removed.into_iter().chain(misplaced).collect())
 }
 
 /// Removes the lines a verifier flagged (matched by normalised text).
