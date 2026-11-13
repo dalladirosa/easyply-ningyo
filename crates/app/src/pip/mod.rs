@@ -33,13 +33,9 @@ impl PipPage {
     }
 }
 
-/// The page to show when `asked` for it. Plain "Open Pip window" asks for Profile, which must
-/// not pull someone away from the page they are already on.
-pub fn next_page(current: Option<PipPage>, asked: PipPage) -> PipPage {
-    match (current, asked) {
-        (Some(open), PipPage::Profile) => open,
-        _ => asked,
-    }
+/// The page to show when `asked` for it: always the one asked for.
+pub fn next_page(_current: Option<PipPage>, asked: PipPage) -> PipPage {
+    asked
 }
 
 /// Dev only (debug builds): `NINGYO_OPEN_PIP=profile|cvs|connection` opens the window at start-up.
@@ -172,12 +168,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn next_page_switches_but_plain_open_keeps_the_current_page() {
+    fn next_page_always_shows_the_page_asked_for() {
         use PipPage::*;
         assert_eq!(next_page(None, Profile), Profile);
         assert_eq!(next_page(None, Connection), Connection);
         assert_eq!(next_page(Some(Cvs), Connection), Connection);
-        assert_eq!(next_page(Some(Cvs), Profile), Cvs);
+        assert_eq!(next_page(Some(Cvs), Profile), Profile);
         assert_eq!(next_page(Some(Connection), Cvs), Cvs);
     }
 }

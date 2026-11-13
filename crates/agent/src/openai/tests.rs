@@ -222,3 +222,12 @@ fn list_models_returns_ids() {
         .to_lowercase()
         .contains("authorization: bearer test-key"));
 }
+
+#[test]
+fn without_retry_makes_one_request_on_a_server_error() {
+    let server = serve(vec![status(500), ok("{}")]);
+    let c = client(&server.url).without_retry();
+    assert_eq!(c.complete(&request(None)), Err(ProviderError::Server(500)));
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(c.completion_sends(), 1);
+}

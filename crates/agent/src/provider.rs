@@ -31,6 +31,8 @@ impl std::fmt::Debug for ChatRequest {
 pub trait Provider: Send + Sync {
     /// Returns the assistant message content, expected to be JSON.
     fn complete(&self, req: &ChatRequest) -> Result<String, ProviderError>;
+    /// How many completion requests actually went out (retries and fallbacks included).
+    fn completion_sends(&self) -> u32;
 }
 
 /// Carries only kinds and status codes: never a body, URL or key.
@@ -97,6 +99,10 @@ impl FakeProvider {
 }
 
 impl Provider for FakeProvider {
+    fn completion_sends(&self) -> u32 {
+        u32::try_from(self.lock().requests.len()).unwrap_or(u32::MAX)
+    }
+
     /// Once the script runs out, every call answers `BadResponse`.
     fn complete(&self, req: &ChatRequest) -> Result<String, ProviderError> {
         let mut state = self.lock();

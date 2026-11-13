@@ -2,6 +2,7 @@
 
 use super::{ConnectionPage, Field, FIELD_COLS};
 use crate::popover::theme;
+use crate::popover::KeySource;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, Stateful, Window};
 
@@ -81,11 +82,8 @@ impl ConnectionPage {
 
     fn key_box(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let focused = self.key_focus.is_focused(window);
-        let (text, colour) = match self.key_saved {
-            Some(true) => ("Key saved", theme::GOOD),
-            Some(false) => ("No key", theme::MUTED),
-            None => ("Checking\u{2026}", theme::MUTED),
-        };
+        let (text, good) = super::key_label(self.key);
+        let colour = if good { theme::GOOD } else { theme::MUTED };
         let hint = if focused {
             "Press \u{2318}V to paste your key"
         } else {
@@ -127,7 +125,7 @@ impl Render for ConnectionPage {
                         .on_click(cx.listener(|this, _, _, cx| this.use_command_code_key(cx))),
                 )
         });
-        let remove = (self.key_saved == Some(true)).then(|| {
+        let remove = (self.key == Some(KeySource::Keychain)).then(|| {
             button("remove-key", "Remove key", false)
                 .on_click(cx.listener(|this, _, _, cx| this.remove_key(cx)))
         });

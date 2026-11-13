@@ -23,17 +23,31 @@ pub(super) fn connection(settings: &Settings, key_present: bool) -> Connection {
     }
 }
 
-/// Whether a key is available (Keychain or environment). Only a bool leaves; the key itself is
-/// dropped here. A Keychain error counts as no key and logs only its status code.
+/// Where the model key comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeySource {
+    Keychain,
+    Env,
+    None,
+}
+
+/// Which source holds a key (Keychain first, then the environment). Only the source leaves; the
+/// key itself is dropped here. A Keychain error counts as no key and logs only its status code.
+pub(crate) fn key_source() -> KeySource {
+    match keychain::load() {
+        Ok(Some(_)) => return KeySource::Keychain,
+        Ok(None) => {}
+        Err(e) => eprintln!("popover: {e}"),
+    }
+    if key_from_env().is_some() {
+        KeySource::Env
+    } else {
+        KeySource::None
+    }
+}
+
 pub(crate) fn key_present() -> bool {
-    let stored = match keychain::load() {
-        Ok(key) => key.is_some(),
-        Err(e) => {
-            eprintln!("popover: {e}");
-            false
-        }
-    };
-    stored || key_from_env().is_some()
+    key_source() != KeySource::None
 }
 
 pub(super) fn step_goal(goal: u32, delta: i32) -> u32 {

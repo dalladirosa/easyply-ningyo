@@ -18,8 +18,8 @@ use gpui::{
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use ningyo_core::{Settings, Store};
-pub(crate) use settings::key_present;
 use settings::{connection, Connection};
+pub(crate) use settings::{key_present, key_source, KeySource};
 use snapshot::Snapshot;
 use std::cell::Cell;
 use std::rc::Rc;

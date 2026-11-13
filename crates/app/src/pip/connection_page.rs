@@ -2,9 +2,9 @@
 
 use super::connection::{run_test, valid_base_url, TestReport};
 use super::jobs;
-use crate::popover::{key_present, Signals};
+use crate::popover::{key_source, KeySource, Signals};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
-use gpui::{Context, FocusHandle, KeyDownEvent, SharedString, Window};
+use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, SharedString, Window};
 use ningyo_agent::secret::{auth_json_path, keychain, read_auth_json, Secret};
 use ningyo_core::{Settings, Store};
 use std::rc::Rc;
@@ -28,7 +28,7 @@ pub struct ConnectionPage {
     model_focus: FocusHandle,
     key_focus: FocusHandle,
     /// `None` while the Keychain check runs in the background.
-    key_saved: Option<bool>,
+    key: Option<KeySource>,
     /// The Command Code login file exists (checked when the page opens and after each key change).
     auth_json: bool,
     busy: bool,
@@ -44,8 +44,8 @@ impl ConnectionPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = Settings::load(&store).unwrap_or_default();
-        jobs::run(cx, key_present, |this, present, cx| {
-            this.key_checked(present, cx)
+        jobs::run(cx, key_source, |this, source, cx| {
+            this.key_checked(source, cx)
         });
         let edit = TextEdit::new(false, FIELD_MAX_CHARS);
         ConnectionPage {
@@ -57,16 +57,16 @@ impl ConnectionPage {
             url_focus: cx.focus_handle(),
             model_focus: cx.focus_handle(),
             key_focus: cx.focus_handle(),
-            key_saved: None,
+            key: None,
             auth_json: auth_json_path().exists(),
             busy: false,
             status: None,
         }
     }
 
-    fn key_checked(&mut self, present: bool, cx: &mut Context<Self>) {
-        self.key_saved = Some(present);
-        self.signals.key_known.set(Some(present));
+    fn key_checked(&mut self, source: KeySource, cx: &mut Context<Self>) {
+        self.key = Some(source);
+        self.signals.key_known.set(Some(source != KeySource::None));
         self.auth_json = auth_json_path().exists();
         cx.notify();
     }
@@ -119,18 +119,26 @@ impl ConnectionPage {
         };
         self.busy = true;
         self.say(true, "Testing\u{2026}");
+        let tested = (
+            settings.provider_base_url.clone(),
+            settings.provider_model.clone(),
+        );
         jobs::run(
             cx,
             move || run_test(&settings),
-            |this, report, cx| this.tested(report, cx),
+            move |this, report, cx| this.tested(report, tested, cx),
         );
         cx.notify();
     }
 
-    fn tested(&mut self, report: TestReport, cx: &mut Context<Self>) {
+    /// `tested` is the address and model the run used; the PDF result only applies if they are still current.
+    fn tested(&mut self, report: TestReport, tested: (String, String), cx: &mut Context<Self>) {
         self.busy = false;
         if report.connected {
             let saved = Settings::load(&self.store).and_then(|s| {
+                if (&s.provider_base_url, &s.provider_model) != (&tested.0, &tested.1) {
+                    return Ok(());
+                }
                 Settings {
                     pdf_capable: report.pdf_capable,
                     ..s
@@ -149,6 +157,7 @@ impl ConnectionPage {
     fn key_job(
         &mut self,
         good: &'static str,
+        clear_clipboard: bool,
         work: impl FnOnce() -> Result<Option<&'static str>, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -158,13 +167,17 @@ impl ConnectionPage {
         self.busy = true;
         jobs::run(
             cx,
-            move || work().map(|note| (note, key_present())),
+            move || work().map(|note| (note, key_source())),
             move |this, done, cx| {
                 this.busy = false;
                 match done {
-                    Ok((note, present)) => {
+                    Ok((note, source)) => {
                         this.say(note.is_none(), note.unwrap_or(good));
-                        this.key_checked(present, cx);
+                        if note.is_none() && clear_clipboard {
+                            // The pasted key must not linger on the clipboard.
+                            cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                        }
+                        this.key_checked(source, cx);
                     }
                     Err(e) => this.say(false, e),
                 }
@@ -185,7 +198,8 @@ impl ConnectionPage {
             return cx.notify();
         };
         self.key_job(
-            "Key saved.",
+            "Key saved. Clipboard cleared.",
+            true,
             move || {
                 keychain::save(&secret)
                     .map(|()| None)
@@ -199,6 +213,7 @@ impl ConnectionPage {
     fn use_command_code_key(&mut self, cx: &mut Context<Self>) {
         self.key_job(
             "Key saved from Command Code.",
+            false,
             || match read_auth_json(&auth_json_path()) {
                 Ok(Some(secret)) => keychain::save(&secret)
                     .map(|()| None)
@@ -213,6 +228,7 @@ impl ConnectionPage {
     fn remove_key(&mut self, cx: &mut Context<Self>) {
         self.key_job(
             "Key removed.",
+            false,
             || keychain::delete().map(|()| None).map_err(|e| e.to_string()),
             cx,
         );
@@ -263,3 +279,29 @@ impl ConnectionPage {
 }
 
 mod view;
+
+/// The key box text and whether it is good news.
+fn key_label(key: Option<KeySource>) -> (&'static str, bool) {
+    match key {
+        Some(KeySource::Keychain) => ("Key saved", true),
+        Some(KeySource::Env) => ("Key from COMMAND_CODE_API_KEY", true),
+        Some(KeySource::None) => ("No key", false),
+        None => ("Checking\u{2026}", false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_label_names_the_source() {
+        assert_eq!(key_label(Some(KeySource::Keychain)), ("Key saved", true));
+        assert_eq!(
+            key_label(Some(KeySource::Env)).0,
+            "Key from COMMAND_CODE_API_KEY"
+        );
+        assert_eq!(key_label(Some(KeySource::None)), ("No key", false));
+        assert!(!key_label(None).1);
+    }
+}

@@ -6,8 +6,9 @@ use ningyo_agent::secret::{key_from_env, keychain, Secret, SecretError};
 use ningyo_core::Settings;
 use std::time::Duration;
 
-/// A tiny one-page PDF reading "Hello Pip", used to find out whether the model reads PDFs.
-const PROBE_PDF: &[u8] = include_bytes!("../../../agent/tests/fixtures/hello.pdf");
+/// A tiny one-page PDF whose only text is `PROBE_TOKEN`: the model can only say it by reading the PDF.
+const PROBE_PDF: &[u8] = include_bytes!("../../../agent/tests/fixtures/probe.pdf");
+const PROBE_TOKEN: &str = "PIPPROBE7Q";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +79,8 @@ pub struct TestReport {
     /// `None` when the PDF check did not run or could not tell (for example a network error).
     pub pdf_capable: Option<bool>,
     pub message: String,
+    /// Completion requests that actually went out.
+    pub completion_sends: u32,
 }
 
 fn probe(user: &str, pdf: Option<Vec<u8>>) -> ChatRequest {
@@ -106,11 +109,27 @@ fn failed(message: impl Into<String>) -> TestReport {
         connected: false,
         pdf_capable: None,
         message: message.into(),
+        completion_sends: 0,
     }
 }
 
 /// Checks that `model` is listed, answers a schema-only request, and (only then) reads a PDF.
 pub fn test_connection(p: &dyn Provider, models: Vec<String>, model: &str) -> TestReport {
+    let before = p.completion_sends();
+    let report = run_probes(p, models, model);
+    let sends = p.completion_sends().saturating_sub(before);
+    let message = match sends {
+        0 => report.message,
+        n => format!("{} ({n} calls)", report.message),
+    };
+    TestReport {
+        message,
+        completion_sends: sends,
+        ..report
+    }
+}
+
+fn run_probes(p: &dyn Provider, models: Vec<String>, model: &str) -> TestReport {
     if !models.iter().any(|m| m == model) {
         return failed(format!("The provider does not list the model \"{model}\"."));
     }
@@ -127,7 +146,10 @@ pub fn test_connection(p: &dyn Provider, models: Vec<String>, model: &str) -> Te
         Some(PROBE_PDF.to_vec()),
     );
     let (pdf_capable, tail) = match p.complete(&pdf) {
-        Ok(raw) if answer_text(&raw).is_some_and(|t| t.to_lowercase().contains("pip")) => {
+        Ok(raw)
+            if answer_text(&raw)
+                .is_some_and(|t| t.to_lowercase().contains(&PROBE_TOKEN.to_lowercase())) =>
+        {
             (Some(true), "it can read PDFs")
         }
         Ok(_) | Err(ProviderError::PdfUnsupported) => (
@@ -140,14 +162,16 @@ pub fn test_connection(p: &dyn Provider, models: Vec<String>, model: &str) -> Te
         connected: true,
         pdf_capable,
         message: format!("Connected: {tail}."),
+        completion_sends: 0,
     }
 }
 
 /// The whole Test connection run, for a background job: list the models, then the probes.
 /// Makes real calls; only the pure `test_connection` is unit-tested.
 pub fn run_test(settings: &Settings) -> TestReport {
+    // No retries: every send is counted and paid for.
     let provider = match make_provider(settings) {
-        Ok(p) => p,
+        Ok(p) => p.without_retry(),
         Err(e) => return failed(e.to_string()),
     };
     match provider.list_models() {
@@ -223,10 +247,11 @@ mod tests {
 
     #[test]
     fn test_connection_reports_pdf_support() {
-        let fake = FakeProvider::new(vec![ok("ok"), ok("Hello Pip")]);
+        let fake = FakeProvider::new(vec![ok("ok"), ok("PIPPROBE7Q")]);
         let r = test_connection(&fake, models(), "glm");
         assert_eq!((r.connected, r.pdf_capable), (true, Some(true)));
-        assert_eq!(r.message, "Connected: it can read PDFs.");
+        assert_eq!(r.message, "Connected: it can read PDFs. (2 calls)");
+        assert_eq!(r.completion_sends, 2);
         let reqs = fake.requests();
         assert!(reqs[0].pdf.is_none());
         assert!(reqs[1]
@@ -251,14 +276,53 @@ mod tests {
 
     #[test]
     fn failed_text_probe_skips_the_pdf_probe() {
-        let fake = FakeProvider::new(vec![Err(ProviderError::Unauthorized), ok("Hello Pip")]);
+        let fake = FakeProvider::new(vec![Err(ProviderError::Unauthorized), ok("PIPPROBE7Q")]);
         let r = test_connection(&fake, models(), "glm");
         assert_eq!((r.connected, r.pdf_capable), (false, None));
-        assert_eq!(r.message, ProviderError::Unauthorized.user_message());
+        assert_eq!(
+            r.message,
+            format!("{} (1 calls)", ProviderError::Unauthorized.user_message())
+        );
         assert_eq!(fake.requests().len(), 1);
         let fake = FakeProvider::new(vec![Ok("not json".into())]);
         assert!(!test_connection(&fake, models(), "glm").connected);
         assert_eq!(fake.requests().len(), 1);
+    }
+
+    #[test]
+    fn test_connection_counts_sends() {
+        let fake = FakeProvider::new(vec![Err(ProviderError::Network), ok("ok")]);
+        let r = test_connection(&fake, models(), "glm");
+        assert_eq!(r.completion_sends, 1);
+        assert!(r.message.ends_with("(1 calls)"), "{}", r.message);
+        let fake = FakeProvider::new(vec![]);
+        let r = test_connection(&fake, models(), "nope");
+        assert_eq!(
+            (r.completion_sends, r.message.contains("calls")),
+            (0, false)
+        );
+    }
+
+    #[test]
+    fn probe_token_appears_only_inside_the_pdf() {
+        let fake = FakeProvider::new(vec![ok("ok"), ok("PIPPROBE7Q")]);
+        test_connection(&fake, models(), "glm");
+        let token = PROBE_TOKEN.to_lowercase();
+        for req in fake.requests() {
+            let text = format!(
+                "{} {} {} {}",
+                req.system, req.user, req.schema_name, req.schema
+            );
+            assert!(!text.to_lowercase().contains(&token), "{text}");
+        }
+        assert!(PROBE_PDF
+            .windows(PROBE_TOKEN.len())
+            .any(|w| w == PROBE_TOKEN.as_bytes()));
+        let fake = FakeProvider::new(vec![ok("ok"), ok("Hello Pip")]);
+        assert_eq!(
+            test_connection(&fake, models(), "glm").pdf_capable,
+            Some(false)
+        );
     }
 
     #[test]

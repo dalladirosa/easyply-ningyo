@@ -1,7 +1,7 @@
 //! Client for OpenAI-compatible chat-completions APIs (Command Code's Provider API).
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -18,6 +18,9 @@ pub struct OpenAiCompatible {
     model: String,
     key: Secret,
     retry_delay: Duration,
+    retries: bool,
+    /// Completion POSTs made so far (retries and the json_object fallback included).
+    sends: AtomicU32,
     agent: ureq::Agent,
     /// Set once the server rejected `json_schema` and accepted `json_object`.
     json_object_mode: AtomicBool,
@@ -32,9 +35,19 @@ impl OpenAiCompatible {
             model,
             key,
             retry_delay: RETRY_DELAY,
+            retries: true,
+            sends: AtomicU32::new(0),
             agent: ureq::Agent::new(),
             json_object_mode: AtomicBool::new(false),
             had_text_success: AtomicBool::new(false),
+        }
+    }
+
+    /// Never resends after a transient error (used where every call is counted and paid for).
+    pub fn without_retry(self) -> OpenAiCompatible {
+        OpenAiCompatible {
+            retries: false,
+            ..self
         }
     }
 
@@ -77,7 +90,7 @@ impl OpenAiCompatible {
     ) -> Result<String, ProviderError> {
         let body = self.body(req, json_object).to_string();
         match self.send(&body, req.timeout) {
-            Err(e) if is_transient(e) => {
+            Err(e) if self.retries && is_transient(e) => {
                 std::thread::sleep(self.retry_delay);
                 self.send(&body, req.timeout)
             }
@@ -86,6 +99,7 @@ impl OpenAiCompatible {
     }
 
     fn send(&self, body: &str, timeout: Duration) -> Result<String, ProviderError> {
+        self.sends.fetch_add(1, Ordering::Relaxed);
         let response = self
             .agent
             .post(&format!("{}/chat/completions", self.base_url))
@@ -145,6 +159,10 @@ impl OpenAiCompatible {
 }
 
 impl Provider for OpenAiCompatible {
+    fn completion_sends(&self) -> u32 {
+        self.sends.load(Ordering::Relaxed)
+    }
+
     fn complete(&self, req: &ChatRequest) -> Result<String, ProviderError> {
         let has_pdf = req.pdf.is_some();
         let json_object = self.json_object_mode.load(Ordering::Relaxed);
