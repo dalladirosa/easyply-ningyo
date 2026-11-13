@@ -165,6 +165,21 @@ fn answers_round_trip_and_overwrite() {
 }
 
 #[test]
+fn answers_lists_all_sorted_by_key() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.answers().unwrap(), vec![]);
+    store.save_answer("tableau", "2 years").unwrap();
+    store.save_answer("salary", "18.000.000").unwrap();
+    assert_eq!(
+        store.answers().unwrap(),
+        vec![
+            ("salary".to_string(), "18.000.000".to_string()),
+            ("tableau".to_string(), "2 years".to_string())
+        ]
+    );
+}
+
+#[test]
 fn running_defaults_true_and_persists() {
     let dir = TempDir::new("running");
     let path = dir.0.join("store.db");

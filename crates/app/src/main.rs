@@ -80,6 +80,11 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
         if let Err(e) = seed::seed_if_empty(&store, now) {
             eprintln!("seed failed: {e}");
         }
+        if cfg!(debug_assertions) {
+            if let Err(e) = seed::seed_profile_if_empty(&store) {
+                eprintln!("profile seed failed: {e}");
+            }
+        }
     } else if seed_env.is_some() {
         eprintln!("ningyo: NINGYO_SEED ignored: sample data needs an explicit NINGYO_DB file");
     }

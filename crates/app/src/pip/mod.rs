@@ -3,6 +3,10 @@
 mod connection;
 mod connection_page;
 pub mod jobs;
+mod profile_model;
+mod profile_page;
+mod profile_review;
+mod profile_view;
 
 use crate::popover::{font_name, theme, Signals};
 use connection_page::ConnectionPage;
@@ -11,6 +15,7 @@ use gpui::{
     SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use ningyo_core::Store;
+use profile_page::ProfilePage;
 use std::rc::Rc;
 
 /// A page of the Pip window.
@@ -57,6 +62,7 @@ impl Global for OpenWindow {}
 pub struct PipWindow {
     page: PipPage,
     connection: Entity<ConnectionPage>,
+    profile: Entity<ProfilePage>,
     font: SharedString,
 }
 
@@ -99,10 +105,13 @@ pub fn open_or_focus(
                 ..Default::default()
             },
             move |_, cx| {
+                let profile =
+                    cx.new(|cx| ProfilePage::new(store.clone(), signals.clone(), font.clone(), cx));
                 let connection = cx.new(|cx| ConnectionPage::new(store, signals, font.clone(), cx));
                 cx.new(|_| PipWindow {
                     page,
                     connection,
+                    profile,
                     font,
                 })
             },
@@ -134,6 +143,7 @@ impl Render for PipWindow {
                 }))
         });
         let body = match self.page {
+            PipPage::Profile => self.profile.clone().into_any_element(),
             PipPage::Connection => self.connection.clone().into_any_element(),
             other => div()
                 .p(px(24.))
