@@ -4,18 +4,21 @@ mod banner;
 mod jobs;
 pub mod needs_you;
 mod pipeline;
+mod settings;
 pub mod snapshot;
 mod tabs;
 pub(crate) mod theme;
 
 use crate::hover::Zone;
+use crate::pip::PipPage;
 use crate::text_field::TextEdit;
 use gpui::{
     div, point, prelude::*, px, rgb, size, AnimationExt, App, Bounds, Context, FocusHandle,
     IntoElement, Render, SharedString, Subscription, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use ningyo_core::Store;
+use ningyo_core::{Settings, Store};
+use settings::{connection, key_present, Connection};
 use snapshot::Snapshot;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -57,6 +60,10 @@ pub struct Signals {
     pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
     pub refresh: Cell<bool>,
+    /// The user asked for this Pip window page; the shell opens it.
+    pub open_pip: Cell<Option<PipPage>>,
+    /// The hotkey setting changed: the shell registers or drops the hotkey.
+    pub hotkey_changed: Cell<bool>,
 }
 
 pub struct PopoverView {
@@ -67,6 +74,8 @@ pub struct PopoverView {
     /// Bumped on every tab change; keys the switch animations so each change restarts them.
     switches: usize,
     store: Rc<Store>,
+    settings: Settings,
+    connection: Connection,
     font: SharedString,
     signals: Rc<Signals>,
     draft: TextEdit,
@@ -133,12 +142,17 @@ pub fn open(
                 } else {
                     Tab::Overview
                 };
+                // Once per open: the Keychain is not asked on every frame.
+                let settings = Settings::load(&store).unwrap_or_default();
+                let connection = connection(&settings, key_present());
                 PopoverView {
                     snap,
                     tab: first_tab,
                     prev_tab: first_tab,
                     switches: 0,
                     store,
+                    settings,
+                    connection,
                     font,
                     signals,
                     draft: TextEdit::new(false, ANSWER_MAX_CHARS),
@@ -218,16 +232,10 @@ impl PopoverView {
 
 impl Render for PopoverView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match (self.tab, self.tab.section()) {
-            (_, Some(section)) => pipeline::view(&self.snap, section),
-            (Tab::NeedsYou, None) => self.needs_you_section(window, cx),
-            _ => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgb(theme::MUTED))
-                .child("Coming soon"),
+        let body = match self.tab.section() {
+            Some(section) => pipeline::view(&self.snap, section),
+            None if self.tab == Tab::NeedsYou => self.needs_you_section(window, cx),
+            None => self.settings_section(cx),
         };
         let body = body.with_animation(("tab-body", self.switches), switch_animation(), |el, t| {
             el.opacity(t).relative().top(px((1.0 - t) * 12.0))
@@ -257,10 +265,7 @@ mod tests {
     #[test]
     fn overview_and_jobs_are_the_first_tabs() {
         let labels: Vec<_> = Tab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(
-            labels,
-            ["Overview", "Jobs", "Needs you", "Rules", "CVs", "Profile"]
-        );
+        assert_eq!(labels, ["Overview", "Jobs", "Needs you", "Settings"]);
         assert_eq!(Tab::Overview.section(), Some(Section::Overview));
         assert_eq!(Tab::Jobs.section(), Some(Section::Jobs));
         assert_eq!(Tab::NeedsYou.section(), None);

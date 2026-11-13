@@ -3,7 +3,7 @@
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
-const ICONS: [(&str, &[u8]); 6] = [
+const ICONS: [(&str, &[u8]); 5] = [
     (
         "icons/overview.svg",
         include_bytes!("../assets/icons/overview.svg"),
@@ -17,10 +17,9 @@ const ICONS: [(&str, &[u8]); 6] = [
         "icons/rules.svg",
         include_bytes!("../assets/icons/rules.svg"),
     ),
-    ("icons/cvs.svg", include_bytes!("../assets/icons/cvs.svg")),
     (
-        "icons/profile.svg",
-        include_bytes!("../assets/icons/profile.svg"),
+        "icons/settings.svg",
+        include_bytes!("../assets/icons/settings.svg"),
     ),
 ];
 

@@ -2,6 +2,7 @@
 //! (with the tabs' widths) to the tab you switch to.
 
 use super::pipeline::Section;
+use super::settings::tab_attention;
 use super::{theme, PopoverView};
 use gpui::{
     div, ease_out_quint, font, prelude::*, px, rgb, svg, Animation, AnimationExt, AnyElement,
@@ -14,29 +15,18 @@ pub(super) enum Tab {
     Overview,
     Jobs,
     NeedsYou,
-    Rules,
-    Cvs,
-    Profile,
+    Settings,
 }
 
 impl Tab {
-    pub(super) const ALL: [Tab; 6] = [
-        Tab::Overview,
-        Tab::Jobs,
-        Tab::NeedsYou,
-        Tab::Rules,
-        Tab::Cvs,
-        Tab::Profile,
-    ];
+    pub(super) const ALL: [Tab; 4] = [Tab::Overview, Tab::Jobs, Tab::NeedsYou, Tab::Settings];
 
     pub(super) fn label(self) -> &'static str {
         match self {
             Tab::Overview => "Overview",
             Tab::Jobs => "Jobs",
             Tab::NeedsYou => "Needs you",
-            Tab::Rules => "Rules",
-            Tab::Cvs => "CVs",
-            Tab::Profile => "Profile",
+            Tab::Settings => "Settings",
         }
     }
 
@@ -46,9 +36,7 @@ impl Tab {
             Tab::Overview => "icons/overview.svg",
             Tab::Jobs => "icons/jobs.svg",
             Tab::NeedsYou => "icons/needs-you.svg",
-            Tab::Rules => "icons/rules.svg",
-            Tab::Cvs => "icons/cvs.svg",
-            Tab::Profile => "icons/profile.svg",
+            Tab::Settings => "icons/settings.svg",
         }
     }
 
@@ -80,21 +68,17 @@ const END_PAD: f32 = 12.0; // right padding of the open tab
 const DOT: f32 = 7.0;
 const ICON_ONLY: f32 = ICON_PAD * 2.0 + ICON;
 
-/// Width of every tab while `open` is the open one: it shows icon, name and (for Needs you with a
-/// question waiting) the attention dot; the others show only their icon.
-fn widths(open: Tab, label_w: &[f32; 6], attention: bool) -> [f32; 6] {
-    let mut out = [ICON_ONLY; 6];
-    let dot = if attention && open == Tab::NeedsYou {
-        LABEL_GAP + DOT
-    } else {
-        0.0
-    };
+/// Width of every tab while `open` is the open one: it shows icon, name and (when `attention`)
+/// the attention dot; the others show only their icon.
+fn widths(open: Tab, label_w: &[f32; Tab::ALL.len()], attention: bool) -> [f32; Tab::ALL.len()] {
+    let mut out = [ICON_ONLY; Tab::ALL.len()];
+    let dot = if attention { LABEL_GAP + DOT } else { 0.0 };
     out[open.index()] = ICON_PAD + ICON + LABEL_GAP + label_w[open.index()] + dot + END_PAD;
     out
 }
 
 /// Left edge of the tab at `index`, counting the gaps between tabs.
-fn left_of(widths: &[f32; 6], index: usize) -> f32 {
+fn left_of(widths: &[f32; Tab::ALL.len()], index: usize) -> f32 {
     widths[..index].iter().sum::<f32>() + TAB_GAP * index as f32
 }
 
@@ -120,10 +104,10 @@ impl Render for TabTip {
 
 impl PopoverView {
     /// Width of each tab's name in the open tab's font, so the highlight can be laid out exactly.
-    fn label_widths(&self, window: &Window) -> [f32; 6] {
+    fn label_widths(&self, window: &Window) -> [f32; Tab::ALL.len()] {
         let mut f = font(self.font.clone());
         f.weight = FontWeight::MEDIUM;
-        let mut out = [0.0; 6];
+        let mut out = [0.0; Tab::ALL.len()];
         for tab in Tab::ALL {
             let text: SharedString = tab.label().into();
             let run = TextRun {
@@ -142,10 +126,11 @@ impl PopoverView {
 
     pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_question = self.snap.needs.first.is_some();
+        let attention = |tab| tab_attention(tab, has_question, &self.connection);
         let switches = self.switches;
         let label_w = self.label_widths(window);
-        let from = widths(self.prev_tab, &label_w, has_question);
-        let to = widths(self.tab, &label_w, has_question);
+        let from = widths(self.prev_tab, &label_w, attention(self.prev_tab));
+        let to = widths(self.tab, &label_w, attention(self.tab));
         let (prev, open) = (self.prev_tab.index(), self.tab.index());
         let (from_left, to_left) = (left_of(&from, prev), left_of(&to, open));
         let (from_w, to_w) = (from[prev], to[open]);
@@ -169,7 +154,7 @@ impl PopoverView {
             let leaving = tab == self.prev_tab && !on;
             let colour = rgb(if on { 0xffffff } else { theme::MUTED });
             let label = tab.label();
-            let attention = tab == Tab::NeedsYou && has_question;
+            let attention = attention(tab);
             let (w0, w1) = (from[tab.index()], to[tab.index()]);
             let name: Option<AnyElement> = if on {
                 Some(
@@ -277,7 +262,7 @@ impl PopoverView {
 mod tests {
     use super::*;
 
-    const NAMES: [f32; 6] = [60.0, 30.0, 62.0, 34.0, 28.0, 40.0];
+    const NAMES: [f32; Tab::ALL.len()] = [60.0, 30.0, 62.0, 50.0];
 
     #[test]
     fn only_the_open_tab_is_wide() {
@@ -292,14 +277,12 @@ mod tests {
     }
 
     #[test]
-    fn the_attention_dot_widens_only_the_open_needs_you_tab() {
+    fn the_attention_dot_widens_the_open_tab() {
         let with = widths(Tab::NeedsYou, &NAMES, true)[Tab::NeedsYou.index()];
         let without = widths(Tab::NeedsYou, &NAMES, false)[Tab::NeedsYou.index()];
         assert_eq!(with - without, LABEL_GAP + DOT);
-        assert_eq!(
-            widths(Tab::Jobs, &NAMES, true)[Tab::Jobs.index()],
-            widths(Tab::Jobs, &NAMES, false)[Tab::Jobs.index()]
-        );
+        let others = widths(Tab::Jobs, &NAMES, true);
+        assert_eq!(others[Tab::NeedsYou.index()], ICON_ONLY);
     }
 
     #[test]

@@ -12,8 +12,10 @@ mod db_path;
 mod hotkey;
 mod hover;
 mod instance;
+mod pip;
 mod popover;
 mod seed;
+mod shell_settings;
 mod text_field;
 mod tray;
 mod tray_icon_art;
@@ -271,7 +273,7 @@ fn main() {
                 opened_icon: None,
                 peek: None,
             };
-            let hotkey = hotkey::Hotkey::register();
+            let mut hotkey = shell_settings::sync_hotkey(&shell.store, None);
             cx.spawn(async move |cx| {
                 let _lock = lock; // held for the process lifetime: this loop never returns
                 let auto = auto_open();
@@ -287,6 +289,12 @@ fn main() {
                     let now = Instant::now();
                     if shell.signals.refresh.take() {
                         shell.refresh(cx);
+                    }
+                    if let Some(page) = shell.signals.open_pip.take() {
+                        dev_log!("open pip: {:?}", page); // Task 13 opens the window
+                    }
+                    if shell.signals.hotkey_changed.take() {
+                        hotkey = shell_settings::sync_hotkey(&shell.store, hotkey.take());
                     }
                     if !auto && hotkey.as_ref().is_some_and(|h| h.pressed()) {
                         if shell.window.is_some() {

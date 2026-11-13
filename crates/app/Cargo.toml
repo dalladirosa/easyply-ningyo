@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 ningyo-core = { path = "../core" }
+ningyo-agent = { path = "../agent" }
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 tray-icon = "=0.26.1"
 global-hotkey = "=0.10.0"
