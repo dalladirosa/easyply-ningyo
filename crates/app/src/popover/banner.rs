@@ -10,6 +10,9 @@ use gpui::{
 };
 use std::time::Instant;
 
+/// Chars of the answer shown at once; fits the field beside Send and Skip.
+const ANSWER_COLS: usize = 52;
+
 impl PopoverView {
     /// The Needs you tab: the oldest open question with room to read it, the answer field, Send and Skip.
     pub(super) fn needs_you_section(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -124,6 +127,8 @@ impl PopoverView {
                 focused,
                 "Answer",
                 self.font.clone(),
+                ANSWER_COLS,
+                1,
             ))
             .on_click(cx.listener(|this, _, window, cx| this.start_editing(window, cx)))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {

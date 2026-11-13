@@ -3,8 +3,6 @@
 use crate::popover::theme;
 use gpui::{div, prelude::*, px, rgb, Div, SharedString};
 
-/// Rows drawn by a multi-line field; the window ends at the caret's row.
-const VISIBLE_ROWS: usize = 6;
 const ROW_HEIGHT: f32 = 18.;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +50,12 @@ impl TextEdit {
         let room = self.max_chars.saturating_sub(self.text.chars().count());
         let inserted: Vec<char> = s
             .chars()
-            .map(|c| if c == '\n' && !self.multiline { ' ' } else { c })
+            .filter_map(|c| match c {
+                '\n' if self.multiline => Some('\n'),
+                '\n' | '\t' => Some(' '),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
             .take(room)
             .collect();
         let mut chars: Vec<char> = self.text.chars().collect();
@@ -145,9 +148,62 @@ fn row(line: &str, caret_at: Option<usize>) -> Div {
     }
 }
 
-/// Draws the text with a caret at `cursor` when `focused`. Each `\n`-separated line is one
-/// row; a multi-line field shows at most `VISIBLE_ROWS` rows, the last ones up to the caret's row.
-pub fn view(edit: &TextEdit, focused: bool, placeholder: &str, font: SharedString) -> Div {
+/// Splits `text` into visual rows of at most `cols` chars and maps the char `cursor` to
+/// (row, col). Each `\n` line is cut after its last space within `cols`, else hard at `cols`.
+pub fn visual_rows(text: &str, cursor: usize, cols: usize) -> (Vec<String>, usize, usize) {
+    let cols = cols.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut caret = (0, 0);
+    let mut offset = 0;
+    for line in text.split('\n') {
+        let chars: Vec<char> = line.chars().collect();
+        let mut pos = 0;
+        loop {
+            let rest = chars.len() - pos;
+            let take = if rest <= cols {
+                rest
+            } else {
+                let window = &chars[pos..pos + cols];
+                window
+                    .iter()
+                    .rposition(|&c| c == ' ')
+                    .map_or(cols, |i| i + 1)
+            };
+            let start = offset + pos;
+            let last = pos + take == chars.len();
+            if cursor >= start && (cursor < start + take || (last && cursor == start + take)) {
+                caret = (rows.len(), cursor - start);
+            }
+            rows.push(chars[pos..pos + take].iter().collect());
+            pos += take;
+            if last {
+                break;
+            }
+        }
+        offset += chars.len() + 1;
+    }
+    (rows, caret.0, caret.1)
+}
+
+/// The `cols`-char slice of a single line that ends at the caret (or starts at 0 when the
+/// caret fits), with the caret's column inside it.
+pub fn single_line_window(text: &str, cursor: usize, cols: usize) -> (String, usize) {
+    let start = cursor.saturating_sub(cols);
+    let shown = text.chars().skip(start).take(cols).collect();
+    (shown, cursor - start)
+}
+
+/// Draws the text with a caret at `cursor` when `focused`. Multi-line fields soft-wrap at
+/// `cols` chars and show `max_rows` visual rows, the last ones up to the caret's row.
+/// Single-line fields show a `cols`-char window that follows the caret.
+pub fn view(
+    edit: &TextEdit,
+    focused: bool,
+    placeholder: &str,
+    font: SharedString,
+    cols: usize,
+    max_rows: usize,
+) -> Div {
     let base = div()
         .flex_1()
         .min_w_0()
@@ -164,16 +220,13 @@ pub fn view(edit: &TextEdit, focused: bool, placeholder: &str, font: SharedStrin
                 .child(placeholder.to_string()),
         );
     }
-    let before: Vec<char> = edit.text.chars().take(edit.cursor).collect();
-    let caret_row = before.iter().filter(|&&c| c == '\n').count();
-    let caret_col = before.len() - edit.line_start();
-    let lines: Vec<&str> = edit.text.split('\n').collect();
-    let first = if edit.multiline {
-        (caret_row + 1).saturating_sub(VISIBLE_ROWS)
-    } else {
-        0
-    };
-    let shown = lines.iter().enumerate().skip(first).take(VISIBLE_ROWS);
+    if !edit.multiline {
+        let (shown, col) = single_line_window(&edit.text, edit.cursor, cols);
+        return base.child(row(&shown, focused.then_some(col)));
+    }
+    let (rows, caret_row, caret_col) = visual_rows(&edit.text, edit.cursor, cols);
+    let first = (caret_row + 1).saturating_sub(max_rows);
+    let shown = rows.iter().enumerate().skip(first).take(max_rows);
     shown.fold(base, |d, (i, line)| {
         d.child(row(line, (focused && i == caret_row).then_some(caret_col)))
     })
@@ -281,5 +334,85 @@ mod tests {
         assert_eq!(apply_key(&e, "v", Some("v"), true), KeyOutcome::Paste);
         assert_eq!(apply_key(&e, "a", Some("a"), true), KeyOutcome::Ignore);
         assert_eq!(apply_key(&e, "tab", Some("\t"), false), KeyOutcome::Ignore);
+    }
+
+    #[test]
+    fn visual_rows_wraps_long_line_at_space() {
+        let (rows, r, c) = visual_rows("aaa bbb ccc", 11, 8);
+        assert_eq!(rows, ["aaa bbb ", "ccc"]);
+        assert_eq!((r, c), (1, 3));
+    }
+
+    #[test]
+    fn visual_rows_hard_breaks_long_word() {
+        let (rows, _, _) = visual_rows("abcdefghij", 0, 4);
+        assert_eq!(rows, ["abcd", "efgh", "ij"]);
+    }
+
+    #[test]
+    fn caret_maps_to_wrapped_row_and_col() {
+        // "aaa bbb " | "ccc": cursor 8 is the start of row 1, cursor 7 the end of row 0's text.
+        let (_, r, c) = visual_rows("aaa bbb ccc", 8, 8);
+        assert_eq!((r, c), (1, 0));
+        let (_, r, c) = visual_rows("aaa bbb ccc", 7, 8);
+        assert_eq!((r, c), (0, 7));
+        let (_, r, c) = visual_rows("ab\ncd efgh", 8, 4);
+        assert_eq!((r, c), (2, 2));
+    }
+
+    #[test]
+    fn caret_at_end_of_line_with_newline() {
+        let (rows, r, c) = visual_rows("ab\ncd", 2, 10);
+        assert_eq!(rows, ["ab", "cd"]);
+        assert_eq!((r, c), (0, 2));
+        let (rows, r, c) = visual_rows("ab\n", 3, 10);
+        assert_eq!(rows, ["ab", ""]);
+        assert_eq!((r, c), (1, 0));
+    }
+
+    #[test]
+    fn single_line_window_follows_caret() {
+        assert_eq!(single_line_window("abc", 3, 10), ("abc".into(), 3));
+        assert_eq!(single_line_window("abcdefghij", 10, 4), ("ghij".into(), 4));
+        assert_eq!(single_line_window("abcdefghij", 2, 4), ("abcd".into(), 2));
+    }
+
+    #[test]
+    fn visual_rows_multibyte_safe() {
+        let (rows, r, c) = visual_rows("Café au lait", 12, 5);
+        assert_eq!(rows, ["Café ", "au ", "lait"]);
+        assert_eq!((r, c), (2, 4));
+        let (rows, r, c) = visual_rows("データ分析です", 7, 3);
+        assert_eq!(rows, ["データ", "分析で", "す"]);
+        assert_eq!((r, c), (2, 1));
+    }
+
+    #[test]
+    fn paste_drops_control_chars() {
+        let e = at("ab", 1, true).paste("x\ty\u{7}z\u{1b}\n");
+        assert_eq!(e.text, "ax yz\nb");
+        assert_eq!(at("", 0, false).paste("a\tb\u{0}").text, "a b");
+    }
+
+    #[test]
+    fn paste_in_middle_of_non_ascii() {
+        let e = at("Café日本", 4, false).paste("éü");
+        assert_eq!((e.text.as_str(), e.cursor), ("Cafééü日本", 6));
+    }
+
+    #[test]
+    fn home_end_on_non_ascii() {
+        let e = at("日本\nCafé", 7, true);
+        assert_eq!(changed(apply_key(&e, "home", None, false)).cursor, 3);
+        assert_eq!(changed(apply_key(&e, "end", None, false)).cursor, 7);
+        let e = at("日本\nCafé", 1, true);
+        assert_eq!(changed(apply_key(&e, "end", None, false)).cursor, 2);
+    }
+
+    #[test]
+    fn max_chars_caps_enter_newline() {
+        let e = TextEdit::new(true, 2).with_text("ab");
+        let e = changed(apply_key(&e, "enter", Some("\n"), false));
+        assert_eq!(e.text, "ab");
     }
 }
