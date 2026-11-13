@@ -3686,6 +3686,7 @@ dependencies = [
  "gpui",
  "libc",
  "ningyo-core",
+ "rusqlite",
  "tray-icon",
 ]
 

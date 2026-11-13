@@ -143,12 +143,21 @@ pub struct Store {
 }
 
 impl Store {
-    /// The file is made owner-only (0600) once it exists.
+    /// The file is created owner-only (0600), never briefly world-readable.
     pub fn open(path: &Path) -> Result<Store, StoreError> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let restrict_err =
+            |e: std::io::Error| StoreError::Sql(format!("cannot restrict {}: {e}", path.display()));
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path)
+            .map_err(restrict_err)?;
         let store = Store::init(Connection::open(path)?)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| StoreError::Sql(format!("cannot restrict {}: {e}", path.display())))?;
+            .map_err(restrict_err)?;
         Ok(store)
     }
 
@@ -189,8 +198,18 @@ impl Store {
     pub fn list(&self) -> Result<Vec<Application>, StoreError> {
         let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY updated_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], read_application)?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, read_application(row))))?;
+        let mut apps = Vec::new();
+        for row in rows {
+            match row? {
+                (_, Ok(app)) => apps.push(app),
+                (id, Err(rusqlite::Error::FromSqlConversionFailure(..))) => {
+                    eprintln!("store: skipped application {id}: undecodable status");
+                }
+                (_, Err(e)) => return Err(e.into()),
+            }
+        }
+        Ok(apps)
     }
 
     pub fn set_status(
@@ -241,25 +260,36 @@ impl Store {
             .optional()?)
     }
 
-    pub fn set_running(&self, running: bool) -> Result<(), StoreError> {
+    pub fn setting(&self, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('running', ?1)
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [if running { "1" } else { "0" }],
+            [key, value],
         )?;
         Ok(())
     }
 
+    pub fn clear_setting(&self, key: &str) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    pub fn set_running(&self, running: bool) -> Result<(), StoreError> {
+        self.set_setting("running", if running { "1" } else { "0" })
+    }
+
     pub fn is_running(&self) -> Result<bool, StoreError> {
-        let value: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'running'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(value.as_deref() != Some("0"))
+        Ok(self.setting("running")?.as_deref() != Some("0"))
     }
 }
 
@@ -334,8 +364,8 @@ fn move_aside(path: &Path, now: i64) -> Result<PathBuf, StoreError> {
     Ok(sibling(path, "", &suffix))
 }
 
-/// Opens the store, creating missing parent directories (see `ensure_private_dir`). A file that is not a database or
-/// fails `PRAGMA quick_check` is renamed aside (bytes kept) and replaced with a fresh store.
+/// Opens the store, creating missing parent directories (see `ensure_private_dir`). A file that
+/// is not a database or fails `PRAGMA quick_check` is renamed aside and replaced by a fresh store.
 pub fn open_or_reset(
     path: &Path,
     now: i64,

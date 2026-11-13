@@ -1,6 +1,6 @@
 //! Everything the popover shows, read from the store in one go.
 
-use ningyo_core::{Application, NeedsYouVm, PipelineVm, Stage, Status, Store, DEFAULT_GOAL};
+use ningyo_core::{Application, NeedsYouVm, PipelineVm, Settings, Stage, Status, Store};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DAY_SECS: i64 = 86_400;
@@ -12,35 +12,53 @@ pub struct Snapshot {
     pub pipeline: PipelineVm,
     pub needs: NeedsYouVm,
     pub running: bool,
+    /// Set when the store could not be read; the popover says so instead of "paused".
+    pub error: Option<String>,
     pub now: i64,
     pub tz_offset_secs: i32,
 }
 
 impl Snapshot {
-    /// A store error is logged and shown as an empty pipeline, never swallowed silently.
+    /// A store error is logged and kept in `error`, never swallowed silently.
     pub fn load(store: &Store) -> Snapshot {
+        let mut error = None;
+        let mut note = |what: &str, e: ningyo_core::StoreError| {
+            eprintln!("popover: cannot read {what}: {e}");
+            error = Some(format!("Pip cannot read its data ({what})"));
+        };
         let apps = store.list().unwrap_or_else(|e| {
-            eprintln!("popover: cannot list applications: {e}");
+            note("applications", e);
             Vec::new()
         });
         let running = store.is_running().unwrap_or_else(|e| {
-            eprintln!("popover: cannot read running flag: {e}");
+            note("running flag", e);
             false
         });
-        Snapshot::from_parts(apps, running, now_secs(), local_offset_secs())
+        let goal = Settings::load(store)
+            .map(|s| s.daily_goal)
+            .unwrap_or_else(|e| {
+                note("settings", e);
+                Settings::default().daily_goal
+            });
+        Snapshot {
+            error,
+            ..Snapshot::from_parts(apps, running, goal, now_secs(), local_offset_secs())
+        }
     }
 
     pub fn from_parts(
         apps: Vec<Application>,
         running: bool,
+        goal: u32,
         now: i64,
         tz_offset_secs: i32,
     ) -> Snapshot {
         Snapshot {
-            pipeline: PipelineVm::build(&apps, now, tz_offset_secs, DEFAULT_GOAL),
+            pipeline: PipelineVm::build(&apps, now, tz_offset_secs, goal),
             needs: NeedsYouVm::build(&apps),
             apps,
             running,
+            error: None,
             now,
             tz_offset_secs,
         }
@@ -130,6 +148,20 @@ mod tests {
         assert!(snap.live().is_none());
         assert_eq!(snap.pipeline.summary.ring_fraction(), 0.0);
         assert!(snap.running);
+    }
+
+    #[test]
+    fn store_error_is_reported_not_paused() {
+        let path = std::env::temp_dir().join(format!("ningyo-snap-{}.db", std::process::id()));
+        let store = Store::open(&path).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("DROP TABLE applications", [])
+            .unwrap();
+        let snap = Snapshot::load(&store);
+        let _ = std::fs::remove_file(&path);
+        assert!(snap.error.is_some());
+        assert!(snap.apps.is_empty());
     }
 
     #[test]

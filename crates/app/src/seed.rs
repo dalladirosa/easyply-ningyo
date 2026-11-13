@@ -46,6 +46,7 @@ pub fn seed_if_empty(store: &Store, now: i64) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::popover::snapshot::Snapshot;
+    use ningyo_core::DEFAULT_GOAL;
 
     #[test]
     fn seeds_an_empty_store_once_and_covers_every_state() {
@@ -54,7 +55,7 @@ mod tests {
         seed_if_empty(&store, now).unwrap();
         seed_if_empty(&store, now).unwrap(); // second call is a no-op
 
-        let snap = Snapshot::from_parts(store.list().unwrap(), true, now, 0);
+        let snap = Snapshot::from_parts(store.list().unwrap(), true, DEFAULT_GOAL, now, 0);
         assert_eq!(snap.pipeline.rows.len(), 8);
         assert_eq!(
             snap.needs.first.as_ref().map(|q| q.question.key.as_str()),

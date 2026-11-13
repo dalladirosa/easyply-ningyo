@@ -204,10 +204,10 @@ impl PopoverView {
             .bg(rgb(theme::RUN_PILL))
             .text_size(px(12.))
             .text_color(rgb(0xd4d4d8))
-            .child(if on {
-                "Pip is running"
-            } else {
-                "Pip is paused"
+            .child(match (&self.snap.error, on) {
+                (Some(_), _) => "Pip cannot read its data",
+                (None, true) => "Pip is running",
+                (None, false) => "Pip is paused",
             })
             .child(track)
     }
