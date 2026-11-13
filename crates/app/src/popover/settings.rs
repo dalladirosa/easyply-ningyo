@@ -52,13 +52,15 @@ pub(super) fn tab_attention(tab: Tab, has_question: bool, connection: &Connectio
 
 const ROW_H: f32 = 34.0;
 
-fn row(label: &str) -> Div {
+/// A settings row. With a label, the label takes the free space; without one, the caller adds
+/// its own single `flex_1` child.
+fn row(label: Option<&str>) -> Div {
     div()
         .flex()
         .items_center()
         .h(px(ROW_H))
         .gap(px(8.))
-        .child(div().flex_1().child(label.to_string()))
+        .children(label.map(|l| div().flex_1().child(l.to_string())))
 }
 
 fn small_button(id: &'static str, label: &str, primary: bool) -> Stateful<Div> {
@@ -164,15 +166,15 @@ impl PopoverView {
         let card = super::pipeline::card()
             .py(px(4.))
             .text_size(px(13.))
-            .child(row("Hotkey \u{2303}\u{2325}P").child(switch))
+            .child(row(Some("Hotkey \u{2303}\u{2325}P")).child(switch))
             .child(
-                row("Daily goal")
+                row(Some("Daily goal"))
                     .border_t_1()
                     .border_color(rgb(theme::DIVIDER))
                     .child(stepper),
             )
             .child(
-                row("")
+                row(None)
                     .border_t_1()
                     .border_color(rgb(theme::DIVIDER))
                     .child(div().flex_1().text_color(rgb(theme::MUTED)).child(line))
