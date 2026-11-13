@@ -78,7 +78,8 @@ fn gap_yes_saves_told_fact_and_is_not_asked_again() {
     let detail = GapAnswer::Yes("  Scheduled nightly DAGs ".into());
     let saved = answer_gap(&s, t.id, "Airflow", &detail).unwrap().unwrap();
     assert_eq!(saved.kind, FactKind::Told);
-    assert_eq!(saved.text, "Airflow: Scheduled nightly DAGs");
+    assert_eq!(saved.text, "Scheduled nightly DAGs");
+    assert_eq!(saved.answers.as_deref(), Some("Airflow"));
     assert_eq!(saved.source, Source::User);
     let open = open_gaps(&reqs(), &s.facts().unwrap(), &[]);
     assert_eq!(open.len(), 1);
@@ -132,4 +133,69 @@ fn gap_skip_is_per_tailoring() {
         answer_gap(&s, 999, "Airflow", &GapAnswer::Skip),
         Err(StoreError::NotFound(999))
     );
+}
+
+fn req(text: &str) -> Requirement {
+    Requirement {
+        text: text.into(),
+        covered_by: vec![],
+    }
+}
+
+#[test]
+fn yes_answer_requirement_text_is_not_citable() {
+    let s = Store::open_in_memory().unwrap();
+    let reqs = [req("5+ years of Kubernetes at Google")];
+    let t = s.insert_tailoring("G", "SRE", "post", &reqs, 1).unwrap();
+    let told = answer_gap(
+        &s,
+        t.id,
+        &reqs[0].text,
+        &GapAnswer::Yes("used it a bit".into()),
+    )
+    .unwrap()
+    .unwrap();
+    let cv = TailoredCv {
+        summary: vec![CvLine {
+            text: "5+ years of Kubernetes at Google".into(),
+            fact_ids: vec![told.id],
+        }],
+        sections: vec![],
+    };
+    let (kept, removed) = crate::tailored::check_cv(&cv, &s.facts().unwrap(), &reqs);
+    assert!(kept.summary.is_empty());
+    assert_eq!(removed.len(), 1);
+}
+
+#[test]
+fn yes_answer_still_closes_the_gap() {
+    let s = Store::open_in_memory().unwrap();
+    let t = new_tailoring(&s, 100);
+    answer_gap(
+        &s,
+        t.id,
+        "Kubernetes",
+        &GapAnswer::Yes("2 years at Acme".into()),
+    )
+    .unwrap();
+    let facts = s.facts().unwrap();
+    let open = open_gaps(&reqs(), &facts, &[]);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].text, "Airflow");
+    // Another post words it differently.
+    let reworded = [req("Hands-on Kubernetes experience")];
+    assert!(open_gaps(&reworded, &facts, &[]).is_empty());
+}
+
+#[test]
+fn same_detail_for_two_requirements_is_two_answers() {
+    let s = Store::open_in_memory().unwrap();
+    let t = new_tailoring(&s, 100);
+    let detail = GapAnswer::Yes("2 years at Acme".into());
+    let a = answer_gap(&s, t.id, "Airflow", &detail).unwrap().unwrap();
+    let k = answer_gap(&s, t.id, "Kubernetes", &detail)
+        .unwrap()
+        .unwrap();
+    assert_ne!(a.id, k.id);
+    assert!(open_gaps(&reqs(), &s.facts().unwrap(), &[]).is_empty());
 }

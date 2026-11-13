@@ -82,8 +82,11 @@ pub fn open_gaps(reqs: &[Requirement], facts: &[Fact], skipped: &[String]) -> Ve
 fn answered(r: &Requirement, facts: &[Fact], skipped: &[String]) -> bool {
     let req = normalise(&r.text);
     skipped.iter().any(|s| normalise(s) == req)
-        || facts.iter().any(|f| {
-            matches!(f.kind, FactKind::Told | FactKind::NotTrue) && same_ask(&f.text, &r.text)
+        || facts.iter().any(|f| match f.kind {
+            // Older answers have no `answers`; their text began with the requirement.
+            FactKind::Told => same_ask(f.answers.as_deref().unwrap_or(&f.text), &r.text),
+            FactKind::NotTrue => same_ask(&f.text, &r.text),
+            _ => false,
         })
 }
 

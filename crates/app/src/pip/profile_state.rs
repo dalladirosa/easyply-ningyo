@@ -102,6 +102,7 @@ mod tests {
             source: Source::Cv,
             user_owned: false,
             differs: false,
+            answers: None,
         };
         Panel::edit(&f)
     }
@@ -134,6 +135,7 @@ mod tests {
             source: Source::Cv,
             user_owned: false,
             differs: false,
+            answers: None,
         };
         let Panel::Edit { fields, .. } = Panel::edit(&f) else {
             panic!("not an edit panel");

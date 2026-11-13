@@ -16,6 +16,7 @@ fn fact(id: i64, kind: FactKind, text: &str) -> Fact {
         source: Source::Cv,
         user_owned: false,
         differs: false,
+        answers: None,
     }
 }
 

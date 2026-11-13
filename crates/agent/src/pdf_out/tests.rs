@@ -10,6 +10,7 @@ fn contact(id: i64, text: &str) -> Fact {
         source: Source::Cv,
         user_owned: false,
         differs: false,
+        answers: None,
     }
 }
 

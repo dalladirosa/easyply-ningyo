@@ -135,6 +135,7 @@ mod tests {
             source: Source::Cv,
             user_owned: false,
             differs: false,
+            answers: None,
         }
     }
 

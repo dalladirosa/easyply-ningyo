@@ -73,6 +73,9 @@ pub struct Fact {
     pub source: Source,
     pub user_owned: bool,
     pub differs: bool,
+    /// For a `Told` gap answer: the requirement it answers. Only used to not ask again; never
+    /// part of the citable text.
+    pub answers: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

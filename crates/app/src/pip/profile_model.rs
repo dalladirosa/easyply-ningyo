@@ -66,6 +66,10 @@ fn row(f: &Fact) -> RowVm {
         ),
         FactKind::Bullet { .. } => (RowKind::Bullet, f.text.clone()),
         FactKind::NotTrue => (RowKind::Plain, format!("Not true: {}", f.text)),
+        FactKind::Told => match &f.answers {
+            Some(req) => (RowKind::Plain, format!("{} (answers: {req})", f.text)),
+            None => (RowKind::Plain, f.text.clone()),
+        },
         _ => (RowKind::Plain, f.text.clone()),
     };
     RowVm {

@@ -285,6 +285,22 @@ fn fixtures_insert_cleanly() {
 }
 
 #[test]
+fn old_store_gets_the_answers_column() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, org TEXT,
+         title TEXT, dates TEXT, parent INTEGER, text TEXT NOT NULL, source TEXT NOT NULL,
+         user_owned INTEGER NOT NULL DEFAULT 0, differs INTEGER NOT NULL DEFAULT 0);
+         INSERT INTO facts (kind, text, source) VALUES ('told', 'Airflow: DAGs', 'user');",
+    )
+    .unwrap();
+    let store = Store::init(conn).unwrap();
+    assert_eq!(store.facts().unwrap()[0].answers, None);
+    let told = store.insert_told("DAGs", "Airflow").unwrap();
+    assert_eq!(told.answers.as_deref(), Some("Airflow"));
+}
+
+#[test]
 fn not_found_names_no_table() {
     assert_eq!(StoreError::NotFound(5).to_string(), "record 5 not found");
 }

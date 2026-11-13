@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS facts (
     text TEXT NOT NULL,
     source TEXT NOT NULL,
     user_owned INTEGER NOT NULL DEFAULT 0,
-    differs INTEGER NOT NULL DEFAULT 0
+    differs INTEGER NOT NULL DEFAULT 0,
+    answers TEXT
 );
 CREATE TABLE IF NOT EXISTS tombstones (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS tailorings (
@@ -96,6 +97,17 @@ fn read_application(row: &Row) -> rusqlite::Result<Application> {
     })
 }
 
+/// Stores made before `facts.answers` existed get the column.
+fn add_answers_column(conn: &Connection) -> Result<(), StoreError> {
+    let has = conn
+        .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = 'answers'")?
+        .exists([])?;
+    if !has {
+        conn.execute_batch("ALTER TABLE facts ADD COLUMN answers TEXT")?;
+    }
+    Ok(())
+}
+
 pub struct Store {
     pub(crate) conn: Connection,
 }
@@ -125,6 +137,7 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Store, StoreError> {
         conn.execute_batch(SCHEMA)?;
+        add_answers_column(&conn)?;
         Ok(Store { conn })
     }
 

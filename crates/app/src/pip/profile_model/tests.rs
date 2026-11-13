@@ -10,6 +10,7 @@ fn fact(id: FactId, kind: FactKind, text: &str) -> Fact {
         source: Source::Cv,
         user_owned: false,
         differs: false,
+        answers: None,
     }
 }
 
@@ -195,4 +196,16 @@ fn role_delete_prompt_counts_bullets() {
         delete_prompt(&facts[..2], 1),
         "Delete this? This also removes its 1 bullet."
     );
+}
+
+#[test]
+fn told_answer_shows_the_requirement_it_answers() {
+    let answer = Fact {
+        answers: Some("Airflow".into()),
+        ..fact(1, FactKind::Told, "Scheduled nightly DAGs")
+    };
+    let old = fact(2, FactKind::Told, "Used Tableau");
+    let s = &profile_sections(&[answer, old], &[])[0];
+    assert_eq!(s.rows[0].text, "Scheduled nightly DAGs (answers: Airflow)");
+    assert_eq!(s.rows[1].text, "Used Tableau");
 }

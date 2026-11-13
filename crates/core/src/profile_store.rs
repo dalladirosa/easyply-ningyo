@@ -2,7 +2,8 @@ use crate::profile::{match_key, Fact, FactId, FactKind, NewFact, Source};
 use crate::{Store, StoreError};
 use rusqlite::{params, OptionalExtension, Row};
 
-const COLUMNS: &str = "id, kind, org, title, dates, parent, text, source, user_owned, differs";
+const COLUMNS: &str =
+    "id, kind, org, title, dates, parent, text, source, user_owned, differs, answers";
 
 fn kind_label(kind: &FactKind) -> &'static str {
     match kind {
@@ -64,6 +65,7 @@ fn read_fact(row: &Row) -> rusqlite::Result<Fact> {
         source,
         user_owned: row.get::<_, i64>(8)? != 0,
         differs: row.get::<_, i64>(9)? != 0,
+        answers: row.get(10)?,
     })
 }
 
@@ -121,6 +123,16 @@ impl Store {
                 source_label(f.source),
                 user_owned
             ],
+        )?;
+        self.fact(self.conn.last_insert_rowid())
+    }
+
+    /// A user-owned `Told` fact whose citable text is `detail` only; `requirement` is kept apart.
+    pub fn insert_told(&self, detail: &str, requirement: &str) -> Result<Fact, StoreError> {
+        self.conn.execute(
+            "INSERT INTO facts (kind, text, source, user_owned, answers)
+             VALUES ('told', ?1, 'user', 1, ?2)",
+            params![detail, requirement],
         )?;
         self.fact(self.conn.last_insert_rowid())
     }
