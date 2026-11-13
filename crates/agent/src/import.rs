@@ -132,6 +132,13 @@ fn text(v: &Value, key: &str) -> Result<String, ImportError> {
         .ok_or(ImportError::BadOutput)
 }
 
+fn role_text(title: &str, org: &str, dates: &str) -> String {
+    match dates {
+        "" => format!("{title}, {org}"),
+        d => format!("{title}, {org}, {d}"),
+    }
+}
+
 fn parse_facts(raw: &str, source: Source) -> Result<Vec<NewFact>, ImportError> {
     let v: Value = serde_json::from_str(raw).map_err(|_| ImportError::BadOutput)?;
     let fact = |kind: FactKind, text: String| NewFact { kind, text, source };
@@ -157,9 +164,9 @@ fn parse_facts(raw: &str, source: Source) -> Result<Vec<NewFact>, ImportError> {
             FactKind::Role {
                 org: org.clone(),
                 title: title.clone(),
-                dates,
+                dates: dates.clone(),
             },
-            format!("{title} at {org}"),
+            role_text(&title, &org, &dates),
         ));
         for b in bullets {
             out.push(fact(
@@ -298,6 +305,33 @@ mod tests {
             facts[1].kind,
             FactKind::Bullet {
                 role: pending_role(0)
+            }
+        );
+    }
+
+    #[test]
+    fn role_text_is_title_org_dates() {
+        let p = ok(r#"{"contact":[],"summary":[],"roles":[
+            {"org":"Kopi Studio","title":"Data Analyst","dates":" 2021 to 2024 ","bullets":[]},
+            {"org":"Kopi Studio","title":"Data Analyst","dates":"  ","bullets":[]}],
+            "skills":[],"education":[]}"#);
+        let facts = extract_facts(&p, &ImportInput::Text("cv".into()), Source::Cv, false).unwrap();
+        assert_eq!(facts[0].text, "Data Analyst, Kopi Studio, 2021 to 2024");
+        assert_eq!(facts[1].text, "Data Analyst, Kopi Studio");
+    }
+
+    #[test]
+    fn dropped_role_keeps_bullet_offset() {
+        let p = ok(r#"{"contact":["a@b.sg"],"summary":[],"roles":[
+            {"org":"","title":"Lead","dates":"","bullets":["orphan"]},
+            {"org":"Acme","title":"Dev","dates":"","bullets":["kept"]}],
+            "skills":[],"education":[]}"#);
+        let facts = extract_facts(&p, &ImportInput::Text("cv".into()), Source::Cv, false).unwrap();
+        assert_eq!(facts.len(), 3);
+        assert_eq!(
+            facts[2].kind,
+            FactKind::Bullet {
+                role: pending_role(1)
             }
         );
     }
