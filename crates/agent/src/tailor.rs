@@ -57,12 +57,12 @@ pub fn tailor(
     post: &str,
     facts: &[Fact],
 ) -> Result<TailorResult, TailorError> {
+    if post.chars().count() > MAX_POST_CHARS {
+        return Err(TailorError::TooLarge);
+    }
     let post = prompt::strip_delimiters(post);
     if post.trim().is_empty() {
         return Err(TailorError::EmptyPost);
-    }
-    if post.chars().count() > MAX_POST_CHARS {
-        return Err(TailorError::TooLarge);
     }
     // Contact facts are not needed to tailor and never become CV lines.
     let facts: Vec<Fact> = facts
@@ -81,7 +81,8 @@ pub fn tailor(
     let raw = provider
         .complete(&prompt::verify_request(&checked, &facts))
         .map_err(TailorError::Provider)?;
-    let (cv, verifier_removed) = remove_lines(&checked, &parse_unsupported(&raw)?);
+    let flagged = flagged_texts(&raw, &checked)?;
+    let (cv, verifier_removed) = remove_lines(&checked, &flagged);
     Ok(TailorResult {
         company: draft.company,
         role: draft.role,
@@ -91,8 +92,15 @@ pub fn tailor(
     })
 }
 
+/// One line of text: newlines and runs of whitespace become single spaces, so model text cannot
+/// fake prompt structure or break the PDF.
 fn clean(s: &str) -> String {
-    s.trim().chars().take(MAX_STRING_CHARS).collect()
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_STRING_CHARS)
+        .collect()
 }
 
 fn text(v: &Value, key: &str) -> Result<String, TailorError> {
@@ -183,11 +191,18 @@ fn parse_draft(raw: &str, facts: &[Fact]) -> Result<Draft, TailorError> {
     })
 }
 
-fn parse_unsupported(raw: &str) -> Result<Vec<String>, TailorError> {
+/// The exact text of each line the verifier flagged by index; an unknown index is bad output.
+fn flagged_texts(raw: &str, cv: &TailoredCv) -> Result<Vec<String>, TailorError> {
     let v: Value = serde_json::from_str(raw).map_err(|_| TailorError::BadOutput)?;
+    let lines: Vec<&CvLine> = prompt::cv_lines(cv).collect();
     array(&v, "unsupported")?
         .iter()
-        .map(|s| s.as_str().map(str::to_string).ok_or(TailorError::BadOutput))
+        .map(|i| {
+            i.as_u64()
+                .and_then(|i| lines.get(usize::try_from(i).ok()?))
+                .map(|l| l.text.clone())
+                .ok_or(TailorError::BadOutput)
+        })
         .collect()
 }
 

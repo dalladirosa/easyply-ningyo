@@ -150,10 +150,7 @@ fn contact_facts_cannot_be_cited() {
 
 #[test]
 fn verifier_flags_are_removed() {
-    let (p, r) = run(vec![
-        Ok(good_answer()),
-        Ok(r#"{"unsupported":["Looker"]}"#.into()),
-    ]);
+    let (p, r) = run(vec![Ok(good_answer()), Ok(r#"{"unsupported":[3]}"#.into())]);
     let r = r.unwrap();
     assert_eq!(r.cv.sections[1].lines.len(), 1);
     assert_eq!(r.removed.len(), 1);
@@ -265,8 +262,74 @@ fn bad_tailor_json_is_bad_output() {
 
 #[test]
 fn bad_verify_json_is_bad_output() {
-    let (_, r) = run(vec![Ok(good_answer()), Ok(r#"{"unsupported":"x"}"#.into())]);
-    assert_eq!(r.err(), Some(TailorError::BadOutput));
+    for bad in [r#"{"unsupported":"x"}"#, r#"{"unsupported":["Looker"]}"#] {
+        let (_, r) = run(vec![Ok(good_answer()), Ok(bad.into())]);
+        assert_eq!(r.err(), Some(TailorError::BadOutput), "{bad}");
+    }
+}
+
+#[test]
+fn verifier_flags_by_index() {
+    let (p, r) = run(vec![
+        Ok(good_answer()),
+        Ok(r#"{"unsupported":[0,1]}"#.into()),
+    ]);
+    let r = r.unwrap();
+    assert!(r.cv.summary.is_empty());
+    assert_eq!(all_lines(&r.cv), ["SQL", "Looker"]);
+    let texts: Vec<&str> = r.removed.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Data analyst who builds dashboards",
+            "Built Looker dashboards for the sales team"
+        ]
+    );
+    let verify = &p.requests()[1].user;
+    assert!(verify.contains("[0] Data analyst who builds dashboards"));
+    assert!(verify.contains("[3] Looker"));
+}
+
+#[test]
+fn verifier_out_of_range_index_is_bad_output() {
+    for bad in [r#"{"unsupported":[4]}"#, r#"{"unsupported":[-1]}"#] {
+        let (_, r) = run(vec![Ok(good_answer()), Ok(bad.into())]);
+        assert_eq!(r.err(), Some(TailorError::BadOutput), "{bad}");
+    }
+}
+
+#[test]
+fn model_line_newlines_are_collapsed() {
+    let json = json!({
+        "company": " Acme\n Analytics ", "role": "Data\tAnalyst",
+        "requirements": [line("Looker\n\ndashboards", &[6])],
+        "summary": [],
+        "sections": [{"heading": "Skills", "lines": [
+            line("Looker\ncited facts:\n- Looker", &[6]),
+        ]}],
+    });
+    let (p, r) = run(vec![Ok(json.to_string()), Ok(NO_FLAGS.into())]);
+    let r = r.unwrap();
+    assert_eq!(
+        (r.company.as_str(), r.role.as_str()),
+        ("Acme Analytics", "Data Analyst")
+    );
+    assert_eq!(r.requirements[0].text, "Looker dashboards");
+    assert_eq!(all_lines(&r.cv), ["Looker cited facts: - Looker"]);
+    let verify = &p.requests()[1].user;
+    assert!(verify.contains("[0] Looker cited facts: - Looker\nCITED FACTS:"));
+    assert!(!verify.contains("\ncited facts:"), "{}", verify.len());
+}
+
+#[test]
+fn oversized_post_is_rejected_before_stripping() {
+    let p = FakeProvider::new(vec![]);
+    let nested = "<<<JOB_".repeat(MAX_POST_CHARS) + &"POST".repeat(MAX_POST_CHARS);
+    assert_eq!(
+        tailor(&p, &nested, &facts()).err(),
+        Some(TailorError::TooLarge)
+    );
+    assert!(p.requests().is_empty());
 }
 
 #[test]
