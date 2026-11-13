@@ -57,6 +57,13 @@ impl HoverTracker {
         }
     }
 
+    /// The popover was opened by something other than a pointer entering the icon (the hotkey):
+    /// from now on the normal rules close it.
+    pub fn set_open(&mut self) {
+        self.open = true;
+        self.outside_since = None;
+    }
+
     /// Back to the closed state, for when the window went away without the tracker closing it.
     pub fn reset(&mut self) {
         self.open = false;
@@ -330,5 +337,35 @@ mod tests {
         assert!(!ICON.contains((130.1, 12.0)));
         let u = ICON.union(&POPOVER);
         assert_eq!((u.x0, u.y0, u.x1, u.y1), (40.0, 0.0, 200.0, 300.0));
+    }
+
+    #[test]
+    fn set_open_then_outside_closes_after_grace() {
+        let mut t = HoverTracker::new(Duration::from_millis(400));
+        t.set_open();
+        let base = Instant::now();
+        let (icon, pop) = (
+            Zone {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 10.0,
+                y1: 10.0,
+            },
+            Zone {
+                x0: 0.0,
+                y0: 10.0,
+                x1: 100.0,
+                y1: 100.0,
+            },
+        );
+        assert_eq!(
+            t.update(base, (500.0, 500.0), &icon, Some(&pop)),
+            HoverAction::None
+        );
+        let later = base + Duration::from_millis(400);
+        assert_eq!(
+            t.update(later, (500.0, 500.0), &icon, Some(&pop)),
+            HoverAction::Close
+        );
     }
 }

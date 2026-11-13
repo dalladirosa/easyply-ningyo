@@ -35,6 +35,8 @@ Why a native Mac app: they want to see everything directly on their Mac, not in 
 
 **Surface.** A menu bar item on the right side of the macOS menu bar, among the other status icons. The icon itself is the minimal notification. Hover opens the detail (a popover). Detail only on hover.
 
+**Hotkey fallback (added after plan 1).** The menu bar icon can be hidden behind the notch on a crowded bar, so Control+Option+P also opens the popover (toggle). A hotkey-opened popover stays for 6 seconds unless the pointer enters it, then the normal hover rules close it. Registered through the `global-hotkey` crate; not yet configurable.
+
 **Icon states.** Idle (plain outline), working (spinning orange ring), needs you (filled orange, pulsing, red count badge), good news (green, for example an interview invite). A submit confirmation flashes briefly and fades.
 
 **Popover (as built after plan 1).** 600 × 252 points, black window with the system's own rounded corners and rim, one warm orange accent, DM Sans (bundled, SIL OFL 1.1), a mascot. The header is a row of **icon tabs**: Overview, Jobs, Needs you, Rules, CVs, Profile. Only the open tab shows its name (the others show an icon, and a name tooltip that is not yet verified with a real mouse). A "Pip is running" switch pauses the agent. Switching tabs is animated: the content fades and slides in, and the grey highlight slides to the new tab while the tabs change width.

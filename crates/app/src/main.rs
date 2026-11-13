@@ -9,6 +9,7 @@ macro_rules! dev_log {
 
 mod assets;
 mod db_path;
+mod hotkey;
 mod hover;
 mod instance;
 mod popover;
@@ -18,6 +19,7 @@ mod tray_icon_art;
 
 use db_path::{db_path, seed_allowed, DbSource};
 use gpui::{App, Application, AsyncApp, WindowHandle};
+use hotkey::{peek_over, Peek};
 use hover::{needs_pointer, HoverAction, HoverTracker, Zone};
 use ningyo_core::{icon_state, open_or_reset, IconState, Store};
 use popover::snapshot::{now_secs, Snapshot};
@@ -131,6 +133,10 @@ struct Shell {
     window: Option<WindowHandle<PopoverView>>,
     tracker: HoverTracker,
     signals: Rc<Signals>,
+    /// The icon rectangle the open popover was placed under (the real icon or the hotkey fallback).
+    opened_icon: Option<Zone>,
+    /// Set while a hotkey-opened popover has not yet been entered by the pointer.
+    peek: Option<Peek>,
 }
 
 impl Shell {
@@ -149,6 +155,8 @@ impl Shell {
             }));
             if updated.is_err() {
                 self.window = None;
+                self.opened_icon = None;
+                self.peek = None;
                 self.tracker.reset();
                 self.signals.editing.set(None);
             }
@@ -162,6 +170,7 @@ impl Shell {
         match cx.update(|cx| popover::open(cx, icon, store, snap, signals)) {
             Ok(Ok(handle)) => {
                 self.window = Some(handle);
+                self.opened_icon = Some(*icon);
                 dev_log!("open");
             }
             Ok(Err(e)) => {
@@ -177,6 +186,8 @@ impl Shell {
 
     fn close(&mut self, cx: &AsyncApp) {
         self.tracker.reset();
+        self.opened_icon = None;
+        self.peek = None;
         self.signals.editing.set(None);
         if let Some(handle) = self.window.take() {
             let closed = flatten_update(
@@ -207,6 +218,28 @@ impl Shell {
         }
     }
 
+    /// A hotkey-opened popover ignores the pointer until the pointer has been inside it or the peek
+    /// runs out; then the normal hover rules take over. True while still peeking.
+    fn peeking(&mut self, now: Instant) -> bool {
+        let (Some(peek), Some(at)) = (self.peek, self.opened_icon) else {
+            return false;
+        };
+        let zone = at.union(&popover::zone_for(&at, screen_width()));
+        let inside = pointer().is_some_and(|p| zone.contains(p));
+        let peek = Peek {
+            entered: peek.entered || inside,
+            ..peek
+        };
+        if peek_over(peek, now) {
+            self.peek = None;
+            self.tracker.set_open();
+            false
+        } else {
+            self.peek = Some(peek);
+            true
+        }
+    }
+
     fn animate(&mut self) {
         if matches!(self.state, IconState::Working | IconState::NeedsYou(_)) {
             self.frame = self.frame.wrapping_add(1);
@@ -234,7 +267,10 @@ fn main() {
                 window: None,
                 tracker: HoverTracker::new(HOVER_GRACE),
                 signals: Rc::new(Signals::default()),
+                opened_icon: None,
+                peek: None,
             };
+            let hotkey = hotkey::Hotkey::register();
             cx.spawn(async move |cx| {
                 let _lock = lock; // held for the process lifetime: this loop never returns
                 let auto = auto_open();
@@ -251,13 +287,31 @@ fn main() {
                     if shell.signals.refresh.take() {
                         shell.refresh(cx);
                     }
+                    if !auto && hotkey.as_ref().is_some_and(|h| h.pressed()) {
+                        if shell.window.is_some() {
+                            shell.close(cx);
+                        } else {
+                            let at = icon.unwrap_or_else(|| hotkey::fallback_icon(screen_width()));
+                            shell.open(cx, &at);
+                            shell.peek = shell.window.map(|_| Peek {
+                                opened: now,
+                                entered: false,
+                            });
+                        }
+                    }
                     // While the answer field has focus the tracker is not consulted at all, so it cannot
                     // close the popover or fall out of step with it.
                     shell.expire_editing(cx, now);
-                    let tracking = !auto && shell.signals.editing.get().is_none();
+                    let tracking =
+                        !auto && shell.signals.editing.get().is_none() && !shell.peeking(now);
+                    // The open popover is judged against the icon it was placed under.
+                    let target = shell
+                        .opened_icon
+                        .filter(|_| shell.window.is_some())
+                        .or(icon);
                     // Only an Enter event may open it; once open, polling decides when to close.
                     let poll = tracking && needs_pointer(shell.window.is_some(), entered);
-                    let pointer_at = icon
+                    let pointer_at = target
                         .as_ref()
                         .filter(|_| poll)
                         .and_then(|i| Some((i, pointer()?)));

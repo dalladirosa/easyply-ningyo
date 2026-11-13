@@ -48,7 +48,7 @@ Stop a dev instance with `pkill -x ningyo-app`.
 
 - Main display only: the popover and hover zones assume the main display; a second display or
   mixed display scales are not handled yet.
-- macOS can hide the menu bar icon behind the notch when the bar is crowded; there is no fallback yet.
+- macOS can hide the menu bar icon behind the notch when the bar is crowded. Fallback: press Control+Option+P to open the popover at the right end of the menu bar. It stays for 6 seconds unless you move into it (then the normal hover rules apply); press the keys again to close it. If another app already owns that combination, the app logs a line and runs without the hotkey.
 - Answers such as salary are stored unencrypted in the local SQLite file (0600 inside a 0700 directory).
 - There is no Quit item yet. GPUI uses the Regular activation policy, so a Dock icon probably
   appears and is the way to quit (read from source, not verified on screen).
