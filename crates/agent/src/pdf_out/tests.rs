@@ -141,3 +141,43 @@ fn bullet_is_not_stranded_before_a_long_url() {
     let text = text_of(&render_cv(&cv, &header()).expect("render"));
     assert!(text.lines().all(|l| l.trim() != "\u{2022}"), "{text}");
 }
+
+fn summary_only(text: &str) -> TailoredCv {
+    TailoredCv {
+        summary: vec![line(text)],
+        sections: vec![],
+    }
+}
+
+#[test]
+fn emoji_is_rejected() {
+    let r = render_cv(&summary_only("Led the team \u{1F680}"), &header());
+    assert_eq!(r, Err(PdfError::UnsupportedCharacters));
+}
+
+#[test]
+fn cjk_is_rejected() {
+    let r = render_cv(
+        &summary_only("Worked at \u{682A}\u{5F0F}\u{4F1A}\u{793E}"),
+        &header(),
+    );
+    assert_eq!(r, Err(PdfError::UnsupportedCharacters));
+    let name = vec![contact(1, "\u{5C71}\u{7530}")];
+    assert_eq!(
+        render_cv(&sample(), &name),
+        Err(PdfError::UnsupportedCharacters)
+    );
+}
+
+#[test]
+fn only_experience_lines_get_bullets() {
+    let text = text_of(&render_cv(&sample(), &header()).expect("render"));
+    assert_eq!(text.matches('\u{2022}').count(), 2, "{text}");
+}
+
+#[test]
+fn name_only_contact_draws_no_blank_line() {
+    let only_name = vec![contact(1, "Sari Wulandari")];
+    let bytes = render_cv(&sample(), &only_name).expect("render");
+    assert!(text_of(&bytes).contains("Sari Wulandari"));
+}

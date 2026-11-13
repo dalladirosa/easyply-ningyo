@@ -20,11 +20,14 @@ const CONTACT_PT: f32 = 9.5;
 const HEADING_PT: f32 = 11.0;
 const BODY_PT: f32 = 10.0;
 const SECTION_GAP_PT: f32 = 8.0;
+const EXPERIENCE: &str = "Experience";
 const BULLET: &str = "\u{2022} ";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PdfError {
     Font,
+    /// Some text has characters the CV font has no glyph for.
+    UnsupportedCharacters,
     Write,
 }
 
@@ -88,13 +91,18 @@ pub fn render_cv(cv: &TailoredCv, contact: &[Fact]) -> Result<Vec<u8>, PdfError>
         y_pt: top_pt(),
     };
 
+    if !drawable(cv, contact, (&regular_m, &bold_m)) {
+        return Err(PdfError::UnsupportedCharacters);
+    }
     if let Some((name, rest)) = contact.split_first() {
         for l in bold_m.wrap(&name.text, NAME_PT, width_pt()) {
             out.line(&l, NAME_PT, fonts.bold);
         }
-        let others: Vec<&str> = rest.iter().map(|f| f.text.as_str()).collect();
-        for l in regular_m.wrap(&others.join(" | "), CONTACT_PT, width_pt()) {
-            out.line(&l, CONTACT_PT, fonts.regular);
+        if !rest.is_empty() {
+            let others: Vec<&str> = rest.iter().map(|f| f.text.as_str()).collect();
+            for l in regular_m.wrap(&others.join(" | "), CONTACT_PT, width_pt()) {
+                out.line(&l, CONTACT_PT, fonts.regular);
+            }
         }
     }
     if !cv.summary.is_empty() {
@@ -116,10 +124,22 @@ pub fn render_cv(cv: &TailoredCv, contact: &[Fact]) -> Result<Vec<u8>, PdfError>
             (&regular_m, &bold_m),
             &s.heading,
             &lines,
-            true,
+            s.heading == EXPERIENCE,
         );
     }
     out.doc.save_to_bytes().map_err(|_| PdfError::Write)
+}
+
+/// Every character is checked against the face that will draw it (names and headings: Bold).
+fn drawable(cv: &TailoredCv, contact: &[Fact], (regular, bold): (&Measure, &Measure)) -> bool {
+    let name_ok = contact.first().is_none_or(|n| bold.covers(&n.text));
+    let rest_ok = contact.iter().skip(1).all(|f| regular.covers(&f.text));
+    let summary_ok = cv.summary.iter().all(|l| regular.covers(&l.text)) && bold.covers("Summary");
+    let sections_ok = cv
+        .sections
+        .iter()
+        .all(|s| bold.covers(&s.heading) && s.lines.iter().all(|l| regular.covers(&l.text)));
+    name_ok && rest_ok && summary_ok && sections_ok && regular.covers(BULLET)
 }
 
 fn section(

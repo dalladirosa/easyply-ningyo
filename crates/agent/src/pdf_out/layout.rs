@@ -11,7 +11,14 @@ impl<'a> Measure<'a> {
         Face::parse(bytes, 0).ok().map(|face| Self { face })
     }
 
-    /// Width in points of `text` at `size` pt. A missing glyph counts as the font's .notdef.
+    /// True when every non-space character has a glyph; the PDF writer silently drops the rest.
+    pub fn covers(&self, text: &str) -> bool {
+        text.chars()
+            .all(|c| c.is_whitespace() || self.face.glyph_index(c).is_some())
+    }
+
+    /// Width in points of `text` at `size` pt. Callers check `covers` first; a char without a
+    /// glyph here would only be measured as glyph 0, never drawn.
     fn width(&self, text: &str, size: f32) -> f32 {
         let units = f32::from(self.face.units_per_em());
         text.chars().map(|c| self.advance(c)).sum::<f32>() / units * size
