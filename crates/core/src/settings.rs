@@ -6,8 +6,8 @@ use std::ops::RangeInclusive;
 
 pub const GOAL_RANGE: RangeInclusive<u32> = 1..=100;
 pub const DEFAULT_BASE_URL: &str = "https://api.commandcode.ai/provider/v1";
-// Placeholder: Task 13 confirms the exact id from the provider's model list.
-pub const DEFAULT_MODEL: &str = "glm-5.3-flash";
+// Command Code id for GLM 5.3 Flash; it reads PDFs only as extracted text (no file input).
+pub const DEFAULT_MODEL: &str = "z-ai/glm-5.3-flash";
 
 const HOTKEY: &str = "hotkey_enabled";
 const GOAL: &str = "daily_goal";
