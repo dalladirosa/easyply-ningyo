@@ -7,6 +7,9 @@ use words::{content_words, same_ask, token_form, tokens, LEAD_WORDS, NUMBER_WORD
 
 mod words;
 
+/// Shorter requirement words are too common to count as names.
+const MIN_REQUIREMENT_WORD: usize = 3;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CvLine {
     pub text: String,
@@ -108,7 +111,10 @@ fn number_tokens(word: &str) -> Vec<&str> {
         return vec![word];
     }
     word.split(|c: char| !c.is_alphanumeric())
-        .filter(|p| NUMBER_WORDS.contains(&p.to_lowercase().as_str()))
+        .filter(|p| {
+            let p = p.to_lowercase();
+            NUMBER_WORDS.contains(&p.as_str()) || p.ends_with("fold")
+        })
         .collect()
 }
 
@@ -210,7 +216,7 @@ fn verdict(line: &CvLine, facts: &[Fact], requirements: &[Requirement]) -> Optio
             requirements
                 .iter()
                 .flat_map(|r| content_words(&r.text))
-                .filter(|w| line_words.contains(w)),
+                .filter(|w| w.chars().count() >= MIN_REQUIREMENT_WORD && line_words.contains(w)),
         )
         .find(|w| !supported(w));
     name.map(|w| RemovedReason::Name(token_form(&w)))

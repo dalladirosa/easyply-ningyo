@@ -160,3 +160,76 @@ fn requirement_word_not_in_cited_facts_is_removed() {
     );
     assert_eq!(got, vec![name("terraform"), vec![]]);
 }
+
+#[test]
+fn function_words_in_requirements_do_not_remove_lines() {
+    let facts = [fact(
+        1,
+        FactKind::Told,
+        "Built Looker dashboards used by the sales team",
+    )];
+    let reqs: Vec<Requirement> = [
+        "Ability to build dashboards",
+        "You will work with stakeholders to turn data into insights",
+    ]
+    .iter()
+    .map(|t| Requirement {
+        text: t.to_string(),
+        covered_by: vec![],
+    })
+    .collect();
+    let got = reasons_each(
+        &facts,
+        &reqs,
+        &[("Built Looker dashboards to track sales pipeline", &[1])],
+    );
+    assert_eq!(got, vec![vec![]]);
+}
+
+#[test]
+fn summary_adjective_first_word_is_ok() {
+    let facts = [fact(1, FactKind::Summary, "Data analyst working in SQL")];
+    let got = reasons_each(
+        &facts,
+        &[],
+        &[
+            ("Senior data analyst working in SQL", &[1]),
+            ("Results-driven data analyst working in SQL", &[1]),
+            ("Seasoned data analyst working in SQL", &[1]),
+        ],
+    );
+    assert_eq!(got, vec![vec![], vec![], name("seasoned")]);
+}
+
+#[test]
+fn plural_number_words_are_removed() {
+    let facts = [fact(
+        1,
+        FactKind::Told,
+        "Built a dashboard used by the sales team",
+    )];
+    let got = reasons_each(
+        &facts,
+        &[],
+        &[
+            ("Built a dashboard used by millions of users", &[1]),
+            ("Built a dashboard used by the sales team, halved", &[1]),
+            ("Built a dashboard used by the sales team tenfold", &[1]),
+        ],
+    );
+    assert_eq!(
+        got,
+        vec![number("millions"), number("halved"), number("tenfold")]
+    );
+}
+
+#[test]
+fn one_of_the_is_ok() {
+    let facts = [fact(1, FactKind::Told, "Built the main sales dashboard")];
+    let got = reasons_each(
+        &facts,
+        &[],
+        &[("Built one of the main sales dashboards", &[1])],
+    );
+    assert_eq!(got, vec![vec![]]);
+}
