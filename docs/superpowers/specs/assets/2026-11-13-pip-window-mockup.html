@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pip window: mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #1c1c1f; color: #e8e8ea; font: 15px/1.4 'DM Sans', system-ui, sans-serif; padding: 28px 24px 70px; }
+  h1 { margin: 0 0 6px; font-size: 22px; } .sub { color: #9a9aa3; margin: 0 0 26px; max-width: 820px; }
+  .opt { margin-bottom: 44px; } .opt h2 { margin: 0 0 3px; font-size: 16px; font-weight: 700; } .why { color: #9a9aa3; font-size: 13px; max-width: 820px; margin-bottom: 12px; }
+
+  /* the window */
+  .win { width: 980px; max-width: 100%; background: #050506; border-radius: 14px; box-shadow: 0 0 0 1px #2a2a2f, 0 24px 60px rgba(0,0,0,.5); overflow: hidden; color: #f4f4f5; font-size: 13.5px; }
+  .tb { height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #0b0b0d; border-bottom: 1px solid #17171c; }
+  .tb i { width: 12px; height: 12px; border-radius: 50%; display: block; } .tb .r { background: #ff5f57 } .tb .y { background: #febc2e } .tb .g { background: #28c840 }
+  .tb span { margin: 0 auto; color: #9a9aa3; font-size: 12.5px; transform: translateX(-30px); }
+  .body { display: flex; min-height: 520px; }
+  .nav { width: 168px; padding: 14px 10px; border-right: 1px solid #17171c; display: flex; flex-direction: column; gap: 4px; }
+  .nav div { padding: 8px 12px; border-radius: 10px; color: #9a9aa3; display: flex; align-items: center; gap: 9px; }
+  .nav div.on { background: #26262b; color: #fff; font-weight: 500; }
+  .nav .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff9a3c; margin-left: auto; }
+  .main { flex: 1; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .row { display: flex; gap: 12px; } .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  h3 { margin: 0; font-size: 15px; font-weight: 600; } .mut { color: #9a9aa3; } .org { color: #ff9a3c; } .grn { color: #34d399; }
+  .card { background: #101014; border-radius: 16px; padding: 14px 16px; }
+  .btn { padding: 7px 14px; border-radius: 999px; font-weight: 600; font-size: 12.5px; display: inline-block; } .p { background: #ff9a3c; color: #1a0f05; } .g { background: #26262b; color: #e4e4e7; font-weight: 500; }
+  .tag { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: #22222a; color: #a1a1aa; margin-left: 6px; white-space: nowrap; }
+  .tag.a { background: #3a2410; color: #ff9a3c; } .tag.l { background: #14223a; color: #6aa6ff; }
+  .ok { display: inline-flex; align-items: center; gap: 6px; color: #34d399; font-size: 12.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { background: #1b1b21; border-radius: 999px; padding: 4px 11px; font-size: 12.5px; }
+  .bul { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; line-height: 1.35; } .bul::before { content: '•'; color: #6b6b73; }
+  .role b { font-weight: 600; } .role .m { color: #9a9aa3; font-size: 12.5px; }
+  textarea, .area { background: #000; border-radius: 12px; box-shadow: inset 0 0 0 1px #34343a; padding: 10px 12px; color: #8a8a92; min-height: 120px; font: inherit; width: 100%; }
+  .fld { background: #000; border-radius: 10px; padding: 8px 12px; box-shadow: inset 0 0 0 1px #34343a; color: #cfcfd4; }
+  .lab { font-size: 11.5px; color: #9a9aa3; margin-bottom: 4px; letter-spacing: .4px; }
+  /* tailoring */
+  .req { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #17171c; } .req:first-of-type { border-top: 0 }
+  .doc { background: #f7f4ee; color: #2a2118; border-radius: 12px; padding: 18px 20px; font-size: 12.5px; line-height: 1.5; }
+  .doc h5 { margin: 0; font-size: 17px; font-weight: 700; } .doc .s { color: #7a6f60; font-size: 11.5px; margin-bottom: 8px; }
+  .doc h6 { margin: 10px 0 3px; font-size: 10px; letter-spacing: 1px; color: #a0602a; }
+  .doc mark { background: #ffd9a8; padding: 0 3px; border-radius: 3px; }
+  .proof { display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; background: #14301f; color: #34d399; padding: 4px 10px; border-radius: 999px; margin-top: 10px; }
+  .warn { background: #2a1f0f; border: 1px solid rgba(255,154,60,.4); border-radius: 12px; padding: 9px 12px; }
+  .dim { opacity: .55; }
+</style>
+</head>
+<body>
+<h1>The Pip window: mockups</h1>
+<p class="sub">A normal app window, opened from the Profile or CVs tab of the popover. It has its own side menu, so the popover stays small. Content is made up. Three screens: Profile, CVs (tailoring), and Connection.</p>
+
+<!-- 1. PROFILE -->
+<div class="opt">
+  <h2>1 · Profile</h2>
+  <div class="why">Import your CV and LinkedIn once. Every fact shows where it came from, and you can correct anything. Answers you gave to Pip's questions are kept here too.</div>
+  <div class="win">
+    <div class="tb"><i class="r"></i><i class="y"></i><i class="g"></i><span>Pip · Profile</span></div>
+    <div class="body">
+      <div class="nav"><div class="on">Profile</div><div>CVs <span class="dot"></span></div><div>Connection</div></div>
+      <div class="main">
+        <div class="row">
+          <div class="card" style="flex:1"><div class="lab">CV</div><div style="display:flex;align-items:center;gap:10px"><b>my-cv.pdf</b><span class="ok">✓ imported 12 Nov</span><span style="flex:1"></span><span class="btn g">Replace</span></div></div>
+          <div class="card" style="flex:1"><div class="lab">LINKEDIN</div><div style="display:flex;align-items:center;gap:10px"><span class="mut">Not imported yet</span><span style="flex:1"></span><span class="btn p">Import PDF</span><span class="btn g">Paste text</span></div></div>
+        </div>
+        <div class="row" style="flex:1">
+          <div class="col" style="flex:1.6">
+            <div class="card"><h3>Summary</h3><div style="margin-top:6px">Analyst with 4 years turning messy product data into decisions. Strong in SQL, dashboards and A/B testing.<span class="tag">CV</span></div></div>
+            <div class="card"><h3>Experience</h3>
+              <div class="role" style="margin-top:8px"><b>Data Analyst</b> · Kopi Studio <span class="m">· 2022 – now</span></div>
+              <div class="bul">Built SQL dashboards used weekly by 3 product teams.<span class="tag">CV</span></div>
+              <div class="bul">Ran 12 A/B tests on checkout, lifting conversion by 6%.<span class="tag">CV</span></div>
+              <div class="bul">Mentored two junior analysts.<span class="tag l">LinkedIn</span></div>
+              <div class="role" style="margin-top:8px"><b>Junior Analyst</b> · Bluebird Retail <span class="m">· 2020 – 2022</span></div>
+              <div class="bul">Automated the weekly sales report in Python.<span class="tag">CV</span></div>
+            </div>
+          </div>
+          <div class="col" style="flex:1">
+            <div class="card"><h3>Skills</h3><div class="chips" style="margin-top:8px"><span class="chip">SQL</span><span class="chip">Python</span><span class="chip">Dashboards</span><span class="chip">A/B testing</span><span class="chip">Stakeholders</span></div></div>
+            <div class="card"><h3>Education</h3><div style="margin-top:6px">BSc Statistics · 2016 – 2020</div></div>
+            <div class="card" style="border:1px solid rgba(255,154,60,.35)"><h3>Things you told Pip</h3>
+              <div class="bul" style="margin-top:4px">Expected salary: Rp 15–20 jt<span class="tag a">Your answer</span></div>
+              <div class="bul">Used Tableau for 2 years<span class="tag a">Your answer</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 2. CVS -->
+<div class="opt">
+  <h2>2 · CVs: tailor for a job</h2>
+  <div class="why">Paste a job post. Pip lists what the job asks for and which items your profile covers. Anything missing is a gap you answer, never something Pip invents. The preview highlights what changed, and the PDF is text you can select, so job sites can read it.</div>
+  <div class="win">
+    <div class="tb"><i class="r"></i><i class="y"></i><i class="g"></i><span>Pip · CVs</span></div>
+    <div class="body">
+      <div class="nav"><div>Profile</div><div class="on">CVs <span class="dot"></span></div><div>Connection</div></div>
+      <div class="main">
+        <div class="row" style="flex:1">
+          <div class="col" style="width:290px;flex:none">
+            <div class="card"><div class="lab">JOB POST</div><div class="area" style="min-height:96px;color:#cfcfd4">Product Analyst, Kopi Studio. You will own SQL dashboards, run A/B tests and work with stakeholders. Looker experience is a plus…</div><div style="margin-top:10px;display:flex;gap:8px"><span class="btn p">Tailor my CV</span><span class="btn g">Clear</span></div></div>
+            <div class="card"><h3>The job asks for</h3>
+              <div class="req" style="margin-top:4px"><span class="grn">✓</span> SQL</div>
+              <div class="req"><span class="grn">✓</span> Dashboards</div>
+              <div class="req"><span class="grn">✓</span> A/B testing</div>
+              <div class="req"><span class="grn">✓</span> Stakeholders</div>
+              <div class="req"><span class="org">?</span> Looker <span style="flex:1"></span><span class="btn g" style="padding:3px 10px">Answer</span></div>
+            </div>
+            <div class="warn"><b class="org">1 gap.</b> <span class="mut">Pip left "Looker" out. Tell Pip if you have it and it goes in.</span></div>
+          </div>
+          <div class="col" style="flex:1">
+            <div style="display:flex;align-items:center;gap:10px"><h3>Preview</h3><span class="mut">for Product Analyst · Kopi Studio</span><span style="flex:1"></span><span class="btn g">Show changes</span><span class="btn p">Export PDF</span></div>
+            <div class="doc">
+              <h5>Your name</h5><div class="s">Data analyst · Jakarta · you@example.com</div>
+              <h6>SUMMARY</h6>Analyst with 4 years turning messy product data into decisions. <mark>Strong in SQL dashboards, A/B testing and working with stakeholders.</mark>
+              <h6>EXPERIENCE</h6>
+              <b>Data Analyst</b>, Kopi Studio, 2022 – now<br>
+              • <mark>Built SQL dashboards</mark> used weekly by 3 product teams.<br>
+              • <mark>Ran 12 A/B tests</mark> on checkout, lifting conversion by 6%.<br>
+              • Mentored two junior analysts.
+              <h6>SKILLS</h6><mark>SQL, Dashboards, A/B testing</mark>, Python, Stakeholders
+              <div class="proof">✓ Every line comes from your profile</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 3. CONNECTION -->
+<div class="opt">
+  <h2>3 · Connection</h2>
+  <div class="why">Where the model comes from. Your key lives in the macOS Keychain. The provider and model are settings, so you can switch later.</div>
+  <div class="win" style="width:760px">
+    <div class="tb"><i class="r"></i><i class="y"></i><i class="g"></i><span>Pip · Connection</span></div>
+    <div class="body" style="min-height:330px">
+      <div class="nav"><div>Profile</div><div>CVs</div><div class="on">Connection</div></div>
+      <div class="main">
+        <div class="card"><h3>Command Code</h3><div class="mut" style="margin-top:2px">Uses your subscription through its Provider API.</div>
+          <div class="warn" style="margin-top:12px;display:flex;align-items:center;gap:10px"><span>Found a Command Code login on this Mac (<span class="mut">~/.commandcode/auth.json</span>).</span><span style="flex:1"></span><span class="btn p">Use it</span><span class="btn g">No, paste a key</span></div>
+        </div>
+        <div class="row">
+          <div style="flex:1"><div class="lab">MODEL</div><div class="fld">glm-4.6v  ▾</div></div>
+          <div style="flex:1"><div class="lab">API ADDRESS</div><div class="fld dim">api.commandcode.ai/provider/v1</div></div>
+        </div>
+        <div><div class="lab">KEY</div><div class="fld">user_••••••••••••••••••</div></div>
+        <div style="display:flex;align-items:center;gap:10px"><span class="btn g">Test connection</span><span class="ok">✓ Connected · can read PDFs</span></div>
+        <div class="mut" style="font-size:12px">Your CV is sent to this provider to be read and tailored. Pip never logs its contents.</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
