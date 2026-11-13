@@ -73,6 +73,10 @@ impl ProfilePage {
                 },
             )
         });
+        let status = self
+            .status
+            .clone()
+            .map(|(_, t)| div().text_color(rgb(theme::BAD)).child(t));
         panel()
             .child(title("Import review"))
             .child(
@@ -86,6 +90,7 @@ impl ProfilePage {
                     .gap(px(10.))
                     .children(groups),
             )
+            .children(status)
             .child(
                 div()
                     .flex()

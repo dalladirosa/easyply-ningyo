@@ -156,6 +156,12 @@ impl Store {
         if !matches!(self.fact(id)?.kind, FactKind::Role { .. }) {
             return Err(StoreError::NotFound(id));
         }
+        let (org, title, dates) = (org.trim(), title.trim(), dates.trim());
+        if org.is_empty() || title.is_empty() {
+            return Err(StoreError::Sql(
+                "role needs an organisation and a title".into(),
+            ));
+        }
         let text = if dates.is_empty() {
             format!("{title}, {org}")
         } else {
@@ -286,6 +292,19 @@ mod tests {
         );
         let e = s.update_role(role.id, "Kopi Co", "Analyst", "").unwrap();
         assert_eq!(e.text, "Analyst, Kopi Co");
+    }
+
+    #[test]
+    fn update_role_rejects_blank_org_or_title() {
+        let s = Store::open_in_memory().unwrap();
+        let role = s.insert_fact(&nf(role_kind(), "r"), false).unwrap();
+        for (org, title) in [("", "t"), ("o", "  "), (" ", "")] {
+            assert!(matches!(
+                s.update_role(role.id, org, title, "d"),
+                Err(StoreError::Sql(_))
+            ));
+        }
+        assert_eq!(s.facts().unwrap()[0].kind, role_kind());
     }
 
     #[test]
