@@ -17,7 +17,7 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StoreError::Corrupt => f.write_str("store file is corrupt"),
-            StoreError::NotFound(id) => write!(f, "application {id} not found"),
+            StoreError::NotFound(id) => write!(f, "record {id} not found"),
             StoreError::Sql(msg) => write!(f, "store error: {msg}"),
         }
     }
@@ -364,5 +364,7 @@ pub fn open_or_reset(
     }
 }
 
+#[cfg(test)]
+mod file_tests;
 #[cfg(test)]
 mod tests;
