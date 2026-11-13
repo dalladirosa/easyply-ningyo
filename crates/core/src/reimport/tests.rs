@@ -341,6 +341,37 @@ fn edited_role_still_kept_user() {
 }
 
 #[test]
+fn edited_role_keeps_pairing_by_org() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &cv_import(), Source::Cv);
+    let id = find(&s, "Analyst, Kopi Studio, 2021 to 2024").id;
+    s.update_role(id, "Kopi Studio", "Analyst (data)", "2021 to 2024")
+        .unwrap();
+    let r = review(&s, &cv_import(), Source::Cv);
+    assert_eq!(r.kept_user, vec![id]);
+    assert!(r.added.is_empty() && r.gone.is_empty());
+}
+
+#[test]
+fn edited_then_deleted_role_stays_deleted() {
+    let s = Store::open_in_memory().unwrap();
+    import(&s, &cv_import(), Source::Cv);
+    let id = find(&s, "Analyst, Kopi Studio, 2021 to 2024").id;
+    s.update_role(id, "Kopi Studio", "Analyst (data)", "2021 to 2024")
+        .unwrap();
+    s.delete_fact(id).unwrap();
+    let r = review(&s, &cv_import(), Source::Cv);
+    assert!(r
+        .added
+        .iter()
+        .all(|f| !matches!(f.kind, FactKind::Role { .. })));
+    assert!(r
+        .added
+        .iter()
+        .all(|f| f.text != "Built weekly sales dashboards"));
+}
+
+#[test]
 fn two_roles_same_org_both_kept() {
     let s = Store::open_in_memory().unwrap();
     import(&s, &promotion_import(), Source::Cv);

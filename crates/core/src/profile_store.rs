@@ -167,7 +167,8 @@ impl Store {
         title: &str,
         dates: &str,
     ) -> Result<Fact, StoreError> {
-        if !matches!(self.fact(id)?.kind, FactKind::Role { .. }) {
+        let old = self.fact(id)?;
+        if !matches!(old.kind, FactKind::Role { .. }) {
             return Err(StoreError::NotFound(id));
         }
         let (org, title, dates) = (org.trim(), title.trim(), dates.trim());
@@ -181,10 +182,17 @@ impl Store {
         } else {
             format!("{title}, {org}, {dates}")
         };
-        self.conn.execute(
+        // The pre-edit key is remembered too, so deleting the edited role keeps the CV's role away.
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO tombstones (key) VALUES (?1)",
+            [tombstone_key(&old.kind, &old.text)],
+        )?;
+        tx.execute(
             "UPDATE facts SET org = ?1, title = ?2, dates = ?3, text = ?4, user_owned = 1 WHERE id = ?5",
             params![org, title, dates, text, id],
         )?;
+        tx.commit()?;
         self.fact(id)
     }
 

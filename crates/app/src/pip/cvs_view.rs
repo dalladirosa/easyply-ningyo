@@ -47,7 +47,12 @@ impl CvsPage {
             Field::Paste => ("paste", "Paste the job post here", PASTE_COLS, PASTE_ROWS),
             Field::Company => ("company", "Company", NAME_COLS, 1),
             Field::Role => ("role", "Role", NAME_COLS, 1),
-            Field::Gap => ("gap-detail", "One line about it", GAP_COLS, 1),
+            Field::Gap => (
+                "gap-detail",
+                "Name it and say how you used it, e.g. Airflow: scheduled nightly jobs",
+                GAP_COLS,
+                1,
+            ),
         };
         let handle = self.focus_of(field).clone();
         let focused = handle.is_focused(window);

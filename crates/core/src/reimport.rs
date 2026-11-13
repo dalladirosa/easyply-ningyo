@@ -167,7 +167,10 @@ pub fn review_import(
             continue;
         }
         let key = match_key(&f.kind, &f.text);
-        let outcome = if is_blank(f) || b.dead.contains(tombstone_key(&f.kind, &f.text).as_str()) {
+        // A user-edited role at this org keeps pairing even though its pre-edit key is tombstoned.
+        let forgotten = b.dead.contains(tombstone_key(&f.kind, &f.text).as_str())
+            && !b.stored(&key).iter().any(|e| e.user_owned);
+        let outcome = if is_blank(f) || forgotten {
             RoleOutcome::Dropped
         } else {
             let n = per_org.entry(key.clone()).or_insert(0);
