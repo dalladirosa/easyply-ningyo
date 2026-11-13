@@ -85,6 +85,28 @@ fn reason_words(reason: &RemovedReason) -> String {
     }
 }
 
+/// What committing the company and role fields should do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NameSave {
+    Unchanged,
+    /// A blank name is never saved; the old one stays.
+    Blank,
+    Save,
+}
+
+/// Names are saved only when a commit (Enter, leaving the field, picking another record) finds
+/// them changed and not blank after trimming.
+pub(super) fn name_save(saved: (&str, &str), typed: (&str, &str)) -> NameSave {
+    let (company, role) = (typed.0.trim(), typed.1.trim());
+    if company.is_empty() || role.is_empty() {
+        NameSave::Blank
+    } else if (company, role) == saved {
+        NameSave::Unchanged
+    } else {
+        NameSave::Save
+    }
+}
+
 /// `YYYY-MM-DD` (UTC) of a Unix time in seconds.
 pub(super) fn day_label(secs: i64) -> String {
     // Days since 1970-01-01 to a civil date (Hinnant's algorithm).
@@ -186,6 +208,19 @@ mod tests {
         assert_eq!(CvsState::Idle.start().finish(Ok(7)), CvsState::Done(7));
         // A late result with nothing running is ignored.
         assert_eq!(CvsState::Idle.finish(Ok(1)), CvsState::Idle);
+    }
+
+    #[test]
+    fn names_save_only_on_commit_and_not_blank() {
+        let saved = ("Kopi", "Analyst");
+        assert_eq!(name_save(saved, ("Kopi", "Analyst")), NameSave::Unchanged);
+        assert_eq!(
+            name_save(saved, (" Kopi ", "Analyst ")),
+            NameSave::Unchanged
+        );
+        assert_eq!(name_save(saved, ("Kopi Studio", "Analyst")), NameSave::Save);
+        assert_eq!(name_save(saved, ("  ", "Analyst")), NameSave::Blank);
+        assert_eq!(name_save(saved, ("Kopi", "")), NameSave::Blank);
     }
 
     #[test]

@@ -86,6 +86,17 @@ fn gap_yes_saves_told_fact_and_is_not_asked_again() {
 }
 
 #[test]
+fn gap_yes_twice_does_not_duplicate() {
+    let s = Store::open_in_memory().unwrap();
+    let t = new_tailoring(&s, 100);
+    let detail = GapAnswer::Yes("Scheduled nightly DAGs".into());
+    let first = answer_gap(&s, t.id, "Airflow", &detail).unwrap().unwrap();
+    let second = answer_gap(&s, t.id, "Airflow", &detail).unwrap().unwrap();
+    assert_eq!(first.id, second.id);
+    assert_eq!(s.facts().unwrap().len(), 1);
+}
+
+#[test]
 fn gap_no_saves_not_true() {
     let s = Store::open_in_memory().unwrap();
     let t = new_tailoring(&s, 100);

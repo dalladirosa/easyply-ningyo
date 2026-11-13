@@ -95,8 +95,10 @@ impl CvsPage {
                                     .child(day_label(t.created_at)),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select(id);
-                                cx.notify();
+                                if !this.busy() {
+                                    this.select(id);
+                                    cx.notify();
+                                }
                             })),
                     );
                 if confirming {

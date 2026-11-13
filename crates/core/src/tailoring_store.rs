@@ -123,7 +123,8 @@ impl Store {
     }
 }
 
-/// `Yes` saves "<requirement>: <detail>" as a `Told` fact (a blank detail saves nothing); `No` saves the
+/// `Yes` saves "<requirement>: <detail>" as a `Told` fact (a blank detail saves nothing; an identical
+/// existing one is returned, not added again); `No` saves the
 /// requirement as a `NotTrue` fact; `Skip` records it as skipped on this tailoring only.
 pub fn answer_gap(
     store: &Store,
@@ -141,10 +142,18 @@ pub fn answer_gap(
     };
     match answer {
         GapAnswer::Yes(detail) if detail.trim().is_empty() => Ok(None),
-        GapAnswer::Yes(detail) => told(
-            FactKind::Told,
-            &format!("{}: {}", requirement.trim(), detail.trim()),
-        ),
+        GapAnswer::Yes(detail) => {
+            let text = format!("{}: {}", requirement.trim(), detail.trim());
+            // The same answer twice (for example after a failed re-run) is one fact.
+            let existing = store
+                .facts()?
+                .into_iter()
+                .find(|f| f.kind == FactKind::Told && f.text == text);
+            match existing {
+                Some(f) => Ok(Some(f)),
+                None => told(FactKind::Told, &text),
+            }
+        }
         GapAnswer::No => told(FactKind::NotTrue, requirement),
         GapAnswer::Skip => {
             let t = store.tailoring(tailoring)?;

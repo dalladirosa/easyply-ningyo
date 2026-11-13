@@ -1,6 +1,7 @@
 //! Typing into the CVs page's fields.
 
 use super::cvs_page::{CvsPage, Field};
+use super::cvs_state::{name_save, NameSave};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use gpui::{Context, KeyDownEvent, Window};
 use ningyo_core::tailoring_store::Tailoring;
@@ -28,20 +29,50 @@ impl CvsPage {
         }
     }
 
-    /// Company and role are saved as they are typed.
-    pub(super) fn save_names(&mut self) {
+    /// Saves the typed company and role if they changed. Not saved per key: Enter, leaving the
+    /// field and picking another record call this.
+    pub(super) fn commit_names(&mut self) {
         let Some(t) = &self.current else { return };
-        let next = Tailoring {
-            company: self.company.text.trim().to_string(),
-            role: self.role.text.trim().to_string(),
-            ..t.clone()
-        };
-        match self.store.update_tailoring(&next) {
-            Ok(()) => {
-                self.current = Some(next);
-                self.reload();
+        let typed = (self.company.text.clone(), self.role.text.clone());
+        match name_save((&t.company, &t.role), (&typed.0, &typed.1)) {
+            NameSave::Unchanged => {}
+            NameSave::Blank => {
+                self.reset_names();
+                self.say(false, "Company and role cannot be empty");
             }
-            Err(e) => self.say(false, format!("Could not save: {e}")),
+            NameSave::Save => {
+                let (company, role) = (typed.0.trim().to_string(), typed.1.trim().to_string());
+                let saved = self.store.tailoring(t.id).and_then(|stored| {
+                    let next = Tailoring {
+                        company: company.clone(),
+                        role: role.clone(),
+                        ..stored
+                    };
+                    self.store.update_tailoring(&next)
+                });
+                match saved {
+                    Ok(()) => {
+                        let id = t.id;
+                        for row in self.list.iter_mut().filter(|r| r.id == id) {
+                            row.company = company.clone();
+                            row.role = role.clone();
+                        }
+                        if let Some(c) = &mut self.current {
+                            c.company = company;
+                            c.role = role;
+                        }
+                    }
+                    Err(e) => self.say(false, format!("Could not save: {e}")),
+                }
+            }
+        }
+    }
+
+    /// Puts the saved names back into the fields.
+    pub(super) fn reset_names(&mut self) {
+        if let Some(t) = &self.current {
+            self.company = self.company.with_text(&t.company);
+            self.role = self.role.with_text(&t.role);
         }
     }
 
@@ -71,14 +102,22 @@ impl CvsPage {
                 match field {
                     Field::Paste => self.tailor_new(cx),
                     Field::Gap => self.submit_yes(cx),
-                    Field::Company | Field::Role => window.blur(),
+                    Field::Company | Field::Role => {
+                        self.commit_names();
+                        window.blur();
+                    }
                 }
-                return cx.stop_propagation();
+                cx.stop_propagation();
+                return cx.notify();
             }
             KeyOutcome::Cancel => {
                 match field {
                     Field::Gap => self.gap = None,
-                    _ => window.blur(),
+                    Field::Company | Field::Role => {
+                        self.reset_names();
+                        window.blur();
+                    }
+                    Field::Paste => window.blur(),
                 }
                 cx.stop_propagation();
                 return cx.notify();
@@ -86,9 +125,6 @@ impl CvsPage {
             KeyOutcome::Ignore => return,
         };
         self.set_edit(field, next);
-        if matches!(field, Field::Company | Field::Role) {
-            self.save_names();
-        }
         cx.stop_propagation();
         cx.notify();
     }

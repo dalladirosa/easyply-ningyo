@@ -115,11 +115,12 @@ pub fn open_or_focus(
                 focus: true,
                 ..Default::default()
             },
-            move |_, cx| {
+            move |window, cx| {
                 let profile =
                     cx.new(|cx| ProfilePage::new(store.clone(), signals.clone(), font.clone(), cx));
-                let cvs =
-                    cx.new(|cx| CvsPage::new(store.clone(), signals.clone(), font.clone(), cx));
+                let cvs = cx.new(|cx| {
+                    CvsPage::new(store.clone(), signals.clone(), font.clone(), window, cx)
+                });
                 let connection = cx.new(|cx| ConnectionPage::new(store, signals, font.clone(), cx));
                 cx.new(|_| PipWindow {
                     page,

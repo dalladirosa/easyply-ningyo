@@ -7,7 +7,7 @@ use super::jobs;
 use crate::popover::snapshot::now_secs;
 use crate::popover::{key_source, KeySource, Signals};
 use crate::text_field::TextEdit;
-use gpui::{Context, FocusHandle, SharedString, Window};
+use gpui::{Context, FocusHandle, SharedString, Subscription, Window};
 use ningyo_agent::tailor::{tailor, TailorResult, MAX_POST_CHARS};
 use ningyo_core::profile::Fact;
 use ningyo_core::tailoring_store::{answer_gap, GapAnswer, Tailoring};
@@ -45,6 +45,8 @@ pub struct CvsPage {
     /// The requirement being answered "Yes" and the one-line detail.
     pub(super) gap: Option<(String, TextEdit)>,
     pub(super) focus: [FocusHandle; 4],
+    /// Keeps the focus-out listeners that save the names alive.
+    _blur: Vec<Subscription>,
     pub(super) confirm: Option<i64>,
     pub(super) removed_open: bool,
     /// A save panel is open; they can outlive the window and stack, so allow one.
@@ -59,6 +61,7 @@ impl CvsPage {
         store: Rc<Store>,
         signals: Rc<Signals>,
         font: SharedString,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         jobs::run(cx, key_source, |this, source, cx| {
@@ -80,11 +83,22 @@ impl CvsPage {
             role: TextEdit::new(false, NAME_MAX_CHARS),
             gap: None,
             focus: std::array::from_fn(|_| cx.focus_handle()),
+            _blur: Vec::new(),
             confirm: None,
             removed_open: false,
             exporting: false,
             status: None,
         };
+        page._blur = [Field::Company, Field::Role]
+            .into_iter()
+            .map(|f| {
+                let handle = page.focus_of(f).clone();
+                cx.on_blur(&handle, window, |this, _, cx| {
+                    this.commit_names();
+                    cx.notify();
+                })
+            })
+            .collect();
         page.reload();
         if let Some(first) = page.list.first().map(|t| t.id) {
             page.select(first);
@@ -115,6 +129,7 @@ impl CvsPage {
     }
 
     pub(super) fn select(&mut self, id: i64) {
+        self.commit_names();
         let Some(t) = self.list.iter().find(|t| t.id == id).cloned() else {
             return;
         };
@@ -191,6 +206,10 @@ impl CvsPage {
                 self.reload();
                 self.select(id);
             }
+            // The answer is already a fact; the gap stays open with its text for another try.
+            Err(_) if matches!(target, Target::Rerun(_)) => {
+                self.say(false, "Your answer is saved; tailoring again failed.")
+            }
             Err(e) => self.say(false, e),
         }
         cx.notify();
@@ -261,7 +280,6 @@ impl CvsPage {
         let (id, post) = (t.id, t.post.clone());
         match answer_gap(&self.store, id, req, &GapAnswer::Yes(edit.text.clone())) {
             Ok(_) => {
-                self.gap = None;
                 self.reload();
                 self.run_tailor(Target::Rerun(id), post, cx);
             }
