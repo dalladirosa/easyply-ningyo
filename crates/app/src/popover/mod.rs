@@ -6,9 +6,10 @@ pub mod needs_you;
 mod pipeline;
 pub mod snapshot;
 mod tabs;
-mod theme;
+pub(crate) mod theme;
 
 use crate::hover::Zone;
+use crate::text_field::TextEdit;
 use gpui::{
     div, point, prelude::*, px, rgb, size, AnimationExt, App, Bounds, Context, FocusHandle,
     IntoElement, Render, SharedString, Subscription, Window, WindowBackgroundAppearance,
@@ -23,6 +24,8 @@ use tabs::{switch_animation, Tab};
 pub const WIDTH: f32 = 600.0;
 pub const HEIGHT: f32 = 252.0;
 const GAP_BELOW_ICON: f32 = 6.0;
+/// Longest answer the Needs-you field takes (it had no limit before the shared field).
+const ANSWER_MAX_CHARS: usize = 200;
 const FONT: &str = "DM Sans";
 const FALLBACK_FONT: &str = ".SystemUIFont";
 
@@ -66,7 +69,7 @@ pub struct PopoverView {
     store: Rc<Store>,
     font: SharedString,
     signals: Rc<Signals>,
-    draft: String,
+    draft: TextEdit,
     error: Option<SharedString>,
     field_focus: FocusHandle,
     _activation: Subscription,
@@ -138,7 +141,7 @@ pub fn open(
                     store,
                     font,
                     signals,
-                    draft: String::new(),
+                    draft: TextEdit::new(false, ANSWER_MAX_CHARS),
                     error: None,
                     field_focus: cx.focus_handle(),
                     _activation: activation,
@@ -154,7 +157,7 @@ impl PopoverView {
     pub fn set_snapshot(&mut self, snap: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let question = |s: &Snapshot| s.needs.first.as_ref().map(|q| q.app_id);
         if question(&snap) != question(&self.snap) {
-            self.draft.clear();
+            self.draft = self.draft.with_text("");
             self.error = None;
             self.stop_editing(window);
         }

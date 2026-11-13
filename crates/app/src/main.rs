@@ -14,6 +14,7 @@ mod hover;
 mod instance;
 mod popover;
 mod seed;
+mod text_field;
 mod tray;
 mod tray_icon_art;
 

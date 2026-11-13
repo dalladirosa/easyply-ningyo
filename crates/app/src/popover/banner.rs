@@ -1,8 +1,9 @@
 //! The Needs you tab: the open question, its inline answer field, Send and Skip.
 
-use super::needs_you::{banner_title, edit, skip, submit_answer, AnswerError, Edit, Editing};
+use super::needs_you::{banner_title, skip, submit_answer, AnswerError, Editing};
 use super::snapshot::now_secs;
 use super::{theme, PopoverView};
+use crate::text_field::{self, apply_key, KeyOutcome};
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, Context,
     Div, FontWeight, KeyDownEvent, PathBuilder, Stateful, Window,
@@ -110,7 +111,6 @@ impl PopoverView {
             .px(px(9.))
             .py(px(5.))
             .overflow_hidden()
-            .whitespace_nowrap()
             .rounded(px(10.))
             .bg(rgb(0x000000))
             .border_1()
@@ -119,19 +119,12 @@ impl PopoverView {
             .when(rupiah, |f| {
                 f.child(div().text_color(rgb(theme::MUTED)).child("Rp"))
             })
-            .when(self.draft.is_empty() && !focused, |f| {
-                f.child(div().text_color(rgb(theme::FAINT)).child("Answer"))
-            })
-            .child(self.draft.clone())
-            .when(focused, |f| {
-                f.child(
-                    div()
-                        .w(px(2.))
-                        .h(px(14.))
-                        .flex_none()
-                        .bg(rgb(theme::ACCENT)),
-                )
-            })
+            .child(text_field::view(
+                &self.draft,
+                focused,
+                "Answer",
+                self.font.clone(),
+            ))
             .on_click(cx.listener(|this, _, window, cx| this.start_editing(window, cx)))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 if this.field_focus.is_focused(window) {
@@ -148,14 +141,20 @@ impl PopoverView {
                 }
                 let k = &e.keystroke;
                 let shortcut = k.modifiers.platform || k.modifiers.control;
-                match edit(&this.draft, &k.key, k.key_char.as_deref(), shortcut) {
-                    Edit::Text(s) => {
-                        this.draft = s;
+                match apply_key(&this.draft, &k.key, k.key_char.as_deref(), shortcut) {
+                    KeyOutcome::Changed(next) => {
+                        this.draft = next;
                         this.error = None;
                     }
-                    Edit::Send => this.send(window, cx),
-                    Edit::Cancel => this.stop_editing(window),
-                    Edit::Ignore => return,
+                    KeyOutcome::Paste => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                            this.draft = this.draft.paste(&text);
+                            this.error = None;
+                        }
+                    }
+                    KeyOutcome::Submit => this.send(window, cx),
+                    KeyOutcome::Cancel => this.stop_editing(window),
+                    KeyOutcome::Ignore => return,
                 }
                 cx.stop_propagation();
                 cx.notify();
@@ -187,7 +186,7 @@ impl PopoverView {
         let Some(item) = self.snap.needs.first.clone() else {
             return;
         };
-        match submit_answer(&self.store, &item, &self.draft, now_secs()) {
+        match submit_answer(&self.store, &item, &self.draft.text, now_secs()) {
             Ok(()) => {
                 dev_log!("answer saved for {}", item.app_id);
                 self.done(window);
@@ -229,7 +228,7 @@ impl PopoverView {
 
     /// Clears the field and asks the shell to reload the store, tray icon and this view.
     fn done(&mut self, window: &mut Window) {
-        self.draft.clear();
+        self.draft = self.draft.with_text("");
         self.error = None;
         self.stop_editing(window);
         self.signals.refresh.set(true);

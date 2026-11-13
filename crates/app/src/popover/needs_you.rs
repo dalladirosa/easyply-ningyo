@@ -86,31 +86,6 @@ pub fn banner_title(item: &NeedsYouItem) -> (String, String) {
     (item.question.prompt.clone(), context)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Edit {
-    Text(String),
-    Send,
-    Cancel,
-    Ignore,
-}
-
-/// What a key press does to the draft. `shortcut` is true while cmd or ctrl is held.
-pub fn edit(draft: &str, key: &str, key_char: Option<&str>, shortcut: bool) -> Edit {
-    match (key, key_char) {
-        ("enter", _) => Edit::Send,
-        ("escape", _) => Edit::Cancel,
-        ("backspace", _) => {
-            let mut s = draft.to_string();
-            s.pop();
-            Edit::Text(s)
-        }
-        (_, Some(c)) if !shortcut && !c.chars().any(char::is_control) => {
-            Edit::Text(format!("{draft}{c}"))
-        }
-        _ => Edit::Ignore,
-    }
-}
-
 /// How long a click in the field may take to make the panel key (activation is asynchronous).
 pub const ACTIVATION_GRACE: Duration = Duration::from_millis(500);
 /// With no keystroke for this long, editing ends even if the panel is still key.
@@ -349,18 +324,28 @@ mod tests {
 
     #[test]
     fn keys_edit_the_draft() {
-        assert_eq!(edit("18", "0", Some("0"), false), Edit::Text("180".into()));
-        assert_eq!(edit("18", "backspace", None, false), Edit::Text("1".into()));
+        use crate::text_field::{apply_key, KeyOutcome, TextEdit};
+        let draft = TextEdit::new(false, 200).with_text("18");
+        let text = |o| match o {
+            KeyOutcome::Changed(e) => e.text,
+            other => panic!("expected Changed, got {other:?}"),
+        };
+        assert_eq!(text(apply_key(&draft, "0", Some("0"), false)), "180");
+        assert_eq!(text(apply_key(&draft, "backspace", None, false)), "1");
+        let empty = TextEdit::new(false, 200);
+        assert_eq!(text(apply_key(&empty, "backspace", None, false)), "");
         assert_eq!(
-            edit("", "backspace", None, false),
-            Edit::Text(String::new())
+            apply_key(&draft, "enter", Some("\n"), false),
+            KeyOutcome::Submit
         );
-        assert_eq!(edit("18", "enter", Some("\n"), false), Edit::Send);
-        assert_eq!(edit("18", "escape", None, false), Edit::Cancel);
-        assert_eq!(edit("18", "v", Some("v"), true), Edit::Ignore);
-        assert_eq!(edit("18", "tab", Some("\t"), false), Edit::Ignore);
-        assert_eq!(edit("18", "left", None, false), Edit::Ignore);
-        assert_eq!(edit("Rp", "é", Some("é"), false), Edit::Text("Rpé".into()));
+        assert_eq!(apply_key(&draft, "escape", None, false), KeyOutcome::Cancel);
+        assert_eq!(apply_key(&draft, "v", Some("v"), true), KeyOutcome::Paste);
+        assert_eq!(
+            apply_key(&draft, "tab", Some("\t"), false),
+            KeyOutcome::Ignore
+        );
+        let accent = TextEdit::new(false, 200).with_text("Rp");
+        assert_eq!(text(apply_key(&accent, "é", Some("é"), false)), "Rpé");
     }
 
     #[test]
