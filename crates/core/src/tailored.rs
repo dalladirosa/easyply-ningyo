@@ -3,6 +3,9 @@
 
 use crate::profile::{normalise, Fact, FactId, FactKind};
 use serde::{Deserialize, Serialize};
+use words::{content_words, same_ask, token_form, tokens, LEAD_WORDS, NUMBER_WORDS};
+
+mod words;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CvLine {
@@ -64,8 +67,8 @@ impl Requirement {
     }
 }
 
-/// Gaps not answered before: no `Told`/`NotTrue` fact contains the requirement, and it was not
-/// skipped on this tailoring.
+/// Gaps not answered before: no `Told`/`NotTrue` fact asks the same thing (see `same_ask`), and
+/// it was not skipped on this tailoring.
 pub fn open_gaps(reqs: &[Requirement], facts: &[Fact], skipped: &[String]) -> Vec<Requirement> {
     reqs.iter()
         .filter(|r| r.is_gap(facts) && !answered(r, facts, skipped))
@@ -77,12 +80,11 @@ fn answered(r: &Requirement, facts: &[Fact], skipped: &[String]) -> bool {
     let req = normalise(&r.text);
     skipped.iter().any(|s| normalise(s) == req)
         || facts.iter().any(|f| {
-            matches!(f.kind, FactKind::Told | FactKind::NotTrue)
-                && has_phrase(&normalise(&f.text), &req)
+            matches!(f.kind, FactKind::Told | FactKind::NotTrue) && same_ask(&f.text, &r.text)
         })
 }
 
-/// Whole-word match of normalised `needle` in normalised `hay`; an empty needle never matches.
+/// Whole-word match of `needle` in `hay` (both in one token form); an empty needle never matches.
 fn has_phrase(hay: &str, needle: &str) -> bool {
     !needle.is_empty() && format!(" {hay} ").contains(&format!(" {needle} "))
 }
@@ -100,18 +102,32 @@ fn has_digit(word: &str) -> bool {
     word.chars().any(|c| c.is_ascii_digit())
 }
 
+/// Digit runs as written, and spelled-out number words (each hyphenated part on its own).
+fn number_tokens(word: &str) -> Vec<&str> {
+    if has_digit(word) {
+        return vec![word];
+    }
+    word.split(|c: char| !c.is_alphanumeric())
+        .filter(|p| NUMBER_WORDS.contains(&p.to_lowercase().as_str()))
+        .collect()
+}
+
+/// The first word is exempt only when it is a common lead word.
 fn is_name_word(word: &str, first: bool) -> bool {
+    if first && LEAD_WORDS.contains(&word.to_lowercase().as_str()) {
+        return false;
+    }
     let mut chars = word.chars();
     let Some(head) = chars.next() else {
         return false;
     };
     let tail: Vec<char> = chars.collect();
-    (!first && head.is_uppercase())
+    head.is_uppercase()
         || tail.iter().any(|c| c.is_uppercase())
         || tail.iter().any(|c| "+#./".contains(*c))
 }
 
-/// Normalised text of the cited facts, each role with its org, title and dates, and each bullet
+/// Token form of the cited facts' text, each role with its org, title and dates, and each bullet
 /// with its parent role's.
 fn cited_texts(cited: &[&Fact], facts: &[Fact]) -> Vec<String> {
     let role_parts = |kind: &FactKind| match kind {
@@ -131,11 +147,11 @@ fn cited_texts(cited: &[&Fact], facts: &[Fact]) -> Vec<String> {
             };
             std::iter::once(f.text.clone()).chain(extra)
         })
-        .map(|t| normalise(&t))
+        .map(|t| token_form(&t))
         .collect()
 }
 
-fn verdict(line: &CvLine, facts: &[Fact]) -> Option<RemovedReason> {
+fn verdict(line: &CvLine, facts: &[Fact], requirements: &[Requirement]) -> Option<RemovedReason> {
     if line.fact_ids.is_empty() {
         return Some(RemovedReason::NoFacts);
     }
@@ -149,16 +165,20 @@ fn verdict(line: &CvLine, facts: &[Fact]) -> Option<RemovedReason> {
     if let Some(f) = cited.iter().find(|f| f.kind == FactKind::NotTrue) {
         return Some(RemovedReason::NotTrueFact(f.id));
     }
-    let line_norm = normalise(&line.text);
-    if let Some(f) = facts
-        .iter()
-        .find(|f| f.kind == FactKind::NotTrue && has_phrase(&line_norm, &normalise(&f.text)))
-    {
+    let line_words = tokens(&line.text);
+    let blocks = |f: &&Fact| {
+        let words = content_words(&f.text);
+        f.kind == FactKind::NotTrue
+            && !words.is_empty()
+            && words.iter().all(|w| line_words.contains(w))
+    };
+    if let Some(f) = facts.iter().find(blocks) {
         return Some(RemovedReason::NotTrueFact(f.id));
     }
+    let line_form = line_words.join(" ");
     let texts = cited_texts(&cited, facts);
     let supported = |token: &str| {
-        let t = normalise(token);
+        let t = token_form(token);
         t.is_empty() || texts.iter().any(|c| has_phrase(c, &t))
     };
     let words: Vec<&str> = line
@@ -169,8 +189,8 @@ fn verdict(line: &CvLine, facts: &[Fact]) -> Option<RemovedReason> {
         .collect();
     if let Some(n) = words
         .iter()
-        .filter(|w| has_digit(w))
-        .find(|w| !supported(w))
+        .flat_map(|w| number_tokens(w))
+        .find(|n| !supported(n))
     {
         return Some(RemovedReason::Number(n.to_string()));
     }
@@ -183,11 +203,17 @@ fn verdict(line: &CvLine, facts: &[Fact]) -> Option<RemovedReason> {
             facts
                 .iter()
                 .filter(|f| f.kind == FactKind::Skill && !line.fact_ids.contains(&f.id))
-                .filter(|f| has_phrase(&line_norm, &normalise(&f.text)))
+                .filter(|f| has_phrase(&line_form, &token_form(&f.text)))
                 .map(|f| f.text.clone()),
         )
+        .chain(
+            requirements
+                .iter()
+                .flat_map(|r| content_words(&r.text))
+                .filter(|w| line_words.contains(w)),
+        )
         .find(|w| !supported(w));
-    name.map(|w| RemovedReason::Name(normalise(&w)))
+    name.map(|w| RemovedReason::Name(token_form(&w)))
 }
 
 /// Keeps the lines `verdict` passes; sections left empty are dropped.
@@ -226,8 +252,13 @@ fn filter_cv(
 }
 
 /// Removes every line that claims something its cited facts do not support.
-pub fn check_cv(cv: &TailoredCv, facts: &[Fact]) -> (TailoredCv, Vec<RemovedLine>) {
-    filter_cv(cv, |l| verdict(l, facts))
+/// Words of the job's `requirements` count as names when they appear in a line.
+pub fn check_cv(
+    cv: &TailoredCv,
+    facts: &[Fact],
+    requirements: &[Requirement],
+) -> (TailoredCv, Vec<RemovedLine>) {
+    filter_cv(cv, |l| verdict(l, facts, requirements))
 }
 
 /// Removes the lines a verifier flagged (matched by normalised text).

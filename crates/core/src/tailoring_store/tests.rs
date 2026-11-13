@@ -5,7 +5,7 @@ use crate::tailored::{open_gaps, CvLine, CvSection, RemovedReason};
 fn reqs() -> Vec<Requirement> {
     vec![
         Requirement {
-            text: "dbt".into(),
+            text: "Airflow".into(),
             covered_by: vec![],
         },
         Requirement {
@@ -71,15 +71,14 @@ fn tailorings_are_newest_first() {
 fn gap_yes_saves_told_fact_and_is_not_asked_again() {
     let s = Store::open_in_memory().unwrap();
     let t = new_tailoring(&s, 100);
-    let blank = answer_gap(&s, t.id, "dbt", &GapAnswer::Yes("   ".into())).unwrap();
+    let blank = answer_gap(&s, t.id, "Airflow", &GapAnswer::Yes("   ".into())).unwrap();
     assert_eq!(blank, None);
     assert!(s.facts().unwrap().is_empty());
 
-    let saved = answer_gap(&s, t.id, "dbt", &GapAnswer::Yes("  Used dbt daily ".into()))
-        .unwrap()
-        .unwrap();
+    let detail = GapAnswer::Yes("  Scheduled nightly DAGs ".into());
+    let saved = answer_gap(&s, t.id, "Airflow", &detail).unwrap().unwrap();
     assert_eq!(saved.kind, FactKind::Told);
-    assert_eq!(saved.text, "Used dbt daily");
+    assert_eq!(saved.text, "Airflow: Scheduled nightly DAGs");
     assert_eq!(saved.source, Source::User);
     let open = open_gaps(&reqs(), &s.facts().unwrap(), &[]);
     assert_eq!(open.len(), 1);
@@ -97,7 +96,7 @@ fn gap_no_saves_not_true() {
     assert_eq!(saved.text, "Kubernetes");
     let open = open_gaps(&reqs(), &s.facts().unwrap(), &[]);
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0].text, "dbt");
+    assert_eq!(open[0].text, "Airflow");
 }
 
 #[test]
@@ -105,9 +104,12 @@ fn gap_skip_is_per_tailoring() {
     let s = Store::open_in_memory().unwrap();
     let t = new_tailoring(&s, 100);
     let other = new_tailoring(&s, 200);
-    assert_eq!(answer_gap(&s, t.id, "dbt", &GapAnswer::Skip), Ok(None));
+    assert_eq!(answer_gap(&s, t.id, "Airflow", &GapAnswer::Skip), Ok(None));
     assert!(s.facts().unwrap().is_empty());
-    assert_eq!(s.tailoring(t.id).unwrap().skipped, vec!["dbt".to_string()]);
+    assert_eq!(
+        s.tailoring(t.id).unwrap().skipped,
+        vec!["Airflow".to_string()]
+    );
     assert!(s.tailoring(other.id).unwrap().skipped.is_empty());
 
     let facts = s.facts().unwrap();
@@ -116,7 +118,7 @@ fn gap_skip_is_per_tailoring() {
     assert_eq!(here.len(), 1);
     assert_eq!(there.len(), 2);
     assert_eq!(
-        answer_gap(&s, 999, "dbt", &GapAnswer::Skip),
+        answer_gap(&s, 999, "Airflow", &GapAnswer::Skip),
         Err(StoreError::NotFound(999))
     );
 }

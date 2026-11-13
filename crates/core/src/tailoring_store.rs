@@ -123,7 +123,7 @@ impl Store {
     }
 }
 
-/// `Yes` saves the trimmed detail as a `Told` fact (a blank detail saves nothing); `No` saves the
+/// `Yes` saves "<requirement>: <detail>" as a `Told` fact (a blank detail saves nothing); `No` saves the
 /// requirement as a `NotTrue` fact; `Skip` records it as skipped on this tailoring only.
 pub fn answer_gap(
     store: &Store,
@@ -141,7 +141,10 @@ pub fn answer_gap(
     };
     match answer {
         GapAnswer::Yes(detail) if detail.trim().is_empty() => Ok(None),
-        GapAnswer::Yes(detail) => told(FactKind::Told, detail.trim()),
+        GapAnswer::Yes(detail) => told(
+            FactKind::Told,
+            &format!("{}: {}", requirement.trim(), detail.trim()),
+        ),
         GapAnswer::No => told(FactKind::NotTrue, requirement),
         GapAnswer::Skip => {
             let t = store.tailoring(tailoring)?;

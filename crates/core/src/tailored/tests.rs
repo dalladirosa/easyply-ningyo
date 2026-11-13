@@ -55,7 +55,7 @@ fn role(id: FactId) -> Fact {
 #[test]
 fn line_without_facts_is_removed() {
     let facts = [fact(1, FactKind::Skill, "SQL")];
-    let (out, removed) = check_cv(&cv(vec![line("Wrote SQL", &[])]), &facts);
+    let (out, removed) = check_cv(&cv(vec![line("Wrote SQL", &[])]), &facts, &[]);
     assert!(out.sections.is_empty());
     assert_eq!(reasons(&removed), vec![RemovedReason::NoFacts]);
     assert_eq!(removed[0].text, "Wrote SQL");
@@ -64,7 +64,7 @@ fn line_without_facts_is_removed() {
 #[test]
 fn unknown_id_is_removed() {
     let facts = [fact(1, FactKind::Skill, "SQL")];
-    let (_, removed) = check_cv(&cv(vec![line("SQL", &[1, 9])]), &facts);
+    let (_, removed) = check_cv(&cv(vec![line("SQL", &[1, 9])]), &facts, &[]);
     assert_eq!(reasons(&removed), vec![RemovedReason::UnknownFact(9)]);
 }
 
@@ -75,7 +75,7 @@ fn invented_number_is_removed() {
         line("Cut report time by 45%", &[1]),
         line("Cut report time by 30%", &[1]),
     ]);
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert_eq!(kept(&out), vec!["Cut report time by 30%"]);
     assert_eq!(reasons(&removed), vec![RemovedReason::Number("45%".into())]);
 }
@@ -87,7 +87,7 @@ fn injected_tool_is_removed() {
         line("Built dashboards in Looker and Kubernetes", &[1]),
         line("Built dashboards in Looker.", &[1]),
     ]);
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert_eq!(kept(&out), vec!["Built dashboards in Looker."]);
     assert_eq!(
         reasons(&removed),
@@ -105,7 +105,7 @@ fn known_skill_not_cited_is_removed() {
         line("Built dashboards in Looker and tableau", &[1]),
         line("Built dashboards in Looker and tableau", &[1, 2]),
     ]);
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert_eq!(kept(&out), vec!["Built dashboards in Looker and tableau"]);
     assert_eq!(
         reasons(&removed),
@@ -123,7 +123,7 @@ fn not_true_fact_blocks_line() {
         line("Ran kubernetes clusters", &[1]),
         line("Cited the negative fact", &[2]),
     ]);
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert!(out.sections.is_empty());
     assert_eq!(
         reasons(&removed),
@@ -145,7 +145,7 @@ fn bullet_line_may_name_its_role_org() {
         line("Built Looker dashboards at Kopi Studio, 2021", &[2]),
         line("Built Looker dashboards at Acme", &[2]),
     ]);
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert_eq!(
         kept(&out),
         vec!["Built Looker dashboards at Kopi Studio, 2021"]
@@ -164,7 +164,7 @@ fn name_token_rules() {
         ("built node.js dashboards in Looker", Some("node js")),
         ("Built ci/cd dashboards in Looker", Some("ci cd")),
     ] {
-        let (_, removed) = check_cv(&cv(vec![line(text, &[1])]), &facts);
+        let (_, removed) = check_cv(&cv(vec![line(text, &[1])]), &facts, &[]);
         let want: Vec<RemovedReason> = token
             .map(|t| RemovedReason::Name(t.into()))
             .into_iter()
@@ -177,7 +177,7 @@ fn name_token_rules() {
 fn reworded_line_with_same_names_stays_and_is_marked_reworded() {
     let facts = [fact(1, FactKind::Told, "Built dashboards in Looker")];
     let input = cv(vec![line("Looker dashboards, built end to end", &[1])]);
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert!(removed.is_empty());
     assert_eq!(
         line_changes(&out, &facts),
@@ -232,7 +232,7 @@ fn empty_section_is_dropped() {
             },
         ],
     };
-    let (out, removed) = check_cv(&input, &facts);
+    let (out, removed) = check_cv(&input, &facts, &[]);
     assert!(out.summary.is_empty());
     assert_eq!(out.sections.len(), 1);
     assert_eq!(out.sections[0].heading, "Skills");
@@ -276,3 +276,5 @@ fn open_gaps_skips_answered_and_skipped() {
     let texts: Vec<&str> = open.iter().map(|r| r.text.as_str()).collect();
     assert_eq!(texts, vec!["Airflow"]);
 }
+
+mod bypass;
