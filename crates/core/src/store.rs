@@ -1,7 +1,10 @@
-use crate::model::{Application, NewApplication, Question, Stage, Status};
+use crate::model::{Application, NewApplication, Stage, Status};
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row};
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+mod status_codec;
+use status_codec::{decode_status, encode_status};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -35,18 +38,6 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
-const ALL_STAGES: [Stage; 9] = [
-    Stage::Found,
-    Stage::Matched,
-    Stage::Tailoring,
-    Stage::Ready,
-    Stage::Submitted,
-    Stage::Waiting,
-    Stage::Interview,
-    Stage::Rejected,
-    Stage::Skipped,
-];
-
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS applications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,67 +50,23 @@ CREATE TABLE IF NOT EXISTS applications (
     acknowledged INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    org TEXT,
+    title TEXT,
+    dates TEXT,
+    parent INTEGER,
+    text TEXT NOT NULL,
+    source TEXT NOT NULL,
+    user_owned INTEGER NOT NULL DEFAULT 0,
+    differs INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS tombstones (key TEXT PRIMARY KEY);";
 
 const COLUMNS: &str =
     "id, company, role, status_json, match_pct, updated_at, submitted_at, acknowledged";
-
-// Tagged string, not serde: `stage:<label>` or `needs:<resume label>|<key>|<prompt>`
-// where `\` and `|` inside key/prompt are backslash-escaped.
-fn encode_status(status: &Status) -> String {
-    let esc = |s: &str| s.replace('\\', "\\\\").replace('|', "\\|");
-    match status {
-        Status::InStage(s) => format!("stage:{}", s.label()),
-        Status::NeedsYou {
-            resume_at,
-            question,
-        } => {
-            format!(
-                "needs:{}|{}|{}",
-                resume_at.label(),
-                esc(&question.key),
-                esc(&question.prompt)
-            )
-        }
-    }
-}
-
-fn stage_from_label(label: &str) -> Result<Stage, String> {
-    ALL_STAGES
-        .into_iter()
-        .find(|s| s.label() == label)
-        .ok_or_else(|| format!("unknown stage label {label:?}"))
-}
-
-fn split_unescaped(s: &str) -> Result<Vec<String>, String> {
-    let (mut parts, mut cur) = (Vec::new(), String::new());
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => cur.push(chars.next().ok_or("dangling escape in status")?),
-            '|' => parts.push(std::mem::take(&mut cur)),
-            c => cur.push(c),
-        }
-    }
-    parts.push(cur);
-    Ok(parts)
-}
-
-fn decode_status(s: &str) -> Result<Status, String> {
-    if let Some(label) = s.strip_prefix("stage:") {
-        return stage_from_label(label).map(Status::InStage);
-    }
-    let rest = s
-        .strip_prefix("needs:")
-        .ok_or_else(|| format!("unknown status {s:?}"))?;
-    match <[String; 3]>::try_from(split_unescaped(rest)?) {
-        Ok([label, key, prompt]) => Ok(Status::NeedsYou {
-            resume_at: stage_from_label(&label)?,
-            question: Question { key, prompt },
-        }),
-        Err(_) => Err(format!("malformed needs status {s:?}")),
-    }
-}
 
 fn read_application(row: &Row) -> rusqlite::Result<Application> {
     let raw: String = row.get(3)?;
@@ -139,7 +86,7 @@ fn read_application(row: &Row) -> rusqlite::Result<Application> {
 }
 
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Store {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::fixtures::sample_applications;
+use crate::model::Question;
 use std::path::PathBuf;
 
 fn new_app() -> NewApplication {

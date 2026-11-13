@@ -1,6 +1,8 @@
 pub mod fixtures;
 pub mod icon_state;
 pub mod model;
+pub mod profile;
+pub mod profile_store;
 pub mod settings;
 pub mod store;
 pub mod summary;
