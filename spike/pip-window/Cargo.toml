@@ -1,0 +1,8 @@
+[package]
+name = "pip-window"
+version = "0.0.0"
+edition = "2021"
+# THROWAWAY SPIKE: can GPUI 0.2.2 open a normal window and native file panels next to a PopUp? Not product code.
+
+[dependencies]
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
