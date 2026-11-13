@@ -2,6 +2,14 @@
 
 mod connection;
 mod connection_page;
+mod cv_preview;
+mod cvs_cards;
+mod cvs_export;
+mod cvs_fake;
+mod cvs_input;
+mod cvs_page;
+mod cvs_state;
+mod cvs_view;
 pub mod jobs;
 mod profile_model;
 mod profile_page;
@@ -11,6 +19,7 @@ mod profile_view;
 
 use crate::popover::{font_name, theme, Signals};
 use connection_page::ConnectionPage;
+use cvs_page::CvsPage;
 use gpui::{
     div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, Global, IntoElement, Render,
     SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
@@ -64,6 +73,7 @@ pub struct PipWindow {
     page: PipPage,
     connection: Entity<ConnectionPage>,
     profile: Entity<ProfilePage>,
+    cvs: Entity<CvsPage>,
     font: SharedString,
 }
 
@@ -108,11 +118,14 @@ pub fn open_or_focus(
             move |_, cx| {
                 let profile =
                     cx.new(|cx| ProfilePage::new(store.clone(), signals.clone(), font.clone(), cx));
+                let cvs =
+                    cx.new(|cx| CvsPage::new(store.clone(), signals.clone(), font.clone(), cx));
                 let connection = cx.new(|cx| ConnectionPage::new(store, signals, font.clone(), cx));
                 cx.new(|_| PipWindow {
                     page,
                     connection,
                     profile,
+                    cvs,
                     font,
                 })
             },
@@ -146,11 +159,7 @@ impl Render for PipWindow {
         let body = match self.page {
             PipPage::Profile => self.profile.clone().into_any_element(),
             PipPage::Connection => self.connection.clone().into_any_element(),
-            other => div()
-                .p(px(24.))
-                .text_color(rgb(theme::MUTED))
-                .child(format!("{} comes next.", other.label()))
-                .into_any_element(),
+            PipPage::Cvs => self.cvs.clone().into_any_element(),
         };
         div()
             .size_full()

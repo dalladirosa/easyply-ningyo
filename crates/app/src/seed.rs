@@ -3,6 +3,10 @@
 
 use ningyo_core::fixtures::sample_applications;
 use ningyo_core::profile::{FactKind, NewFact, Source};
+use ningyo_core::tailored::{
+    CvLine, CvSection, RemovedLine, RemovedReason, Requirement, TailoredCv,
+};
+use ningyo_core::tailoring_store::Tailoring;
 use ningyo_core::{Question, Stage, Status, Store, StoreError};
 
 const MIN: i64 = 60;
@@ -92,6 +96,67 @@ pub fn seed_profile_if_empty(store: &Store) -> Result<(), StoreError> {
     store.save_answer("salary", "15 to 20 million")
 }
 
+/// Debug-only made-up tailoring so the CVs page has a preview to show; only into an empty list.
+pub fn seed_tailoring_if_empty(store: &Store, now: i64) -> Result<(), StoreError> {
+    if !store.tailorings()?.is_empty() {
+        return Ok(());
+    }
+    let facts = store.facts()?;
+    let of = |pick: fn(&FactKind) -> bool| -> Vec<CvLine> {
+        facts
+            .iter()
+            .filter(|f| pick(&f.kind))
+            .map(|f| CvLine {
+                text: f.text.clone(),
+                fact_ids: vec![f.id],
+            })
+            .collect()
+    };
+    let mut experience = of(|k| matches!(k, FactKind::Role { .. }));
+    experience.extend(
+        of(|k| matches!(k, FactKind::Bullet { .. }))
+            .into_iter()
+            .rev(),
+    );
+    let mut summary = of(|k| *k == FactKind::Summary);
+    for l in &mut summary {
+        l.text = "Analyst who turns messy product data into decisions.".into();
+    }
+    let ask = |text: &str, ids: Vec<i64>| Requirement {
+        text: text.into(),
+        covered_by: ids,
+    };
+    let sql = facts.iter().find(|f| f.text == "SQL").map(|f| f.id);
+    let requirements = [ask("SQL", sql.into_iter().collect()), ask("Looker", vec![])];
+    let t = store.insert_tailoring(
+        "Example Co",
+        "Product Analyst",
+        "Made-up job post.",
+        &requirements,
+        now,
+    )?;
+    store.update_tailoring(&Tailoring {
+        cv: Some(TailoredCv {
+            summary,
+            sections: vec![
+                CvSection {
+                    heading: "Experience".into(),
+                    lines: experience,
+                },
+                CvSection {
+                    heading: "Skills".into(),
+                    lines: of(|k| *k == FactKind::Skill),
+                },
+            ],
+        }),
+        removed: vec![RemovedLine {
+            text: "Lifted conversion by 45%.".into(),
+            reason: RemovedReason::Number("45%".into()),
+        }],
+        ..t
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +191,16 @@ mod tests {
         seed_profile_if_empty(&store).unwrap();
         assert_eq!(store.facts().unwrap().len(), n);
         assert_eq!(store.answers().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn seeds_a_tailoring_once() {
+        let store = Store::open_in_memory().unwrap();
+        seed_profile_if_empty(&store).unwrap();
+        seed_tailoring_if_empty(&store, 1_700_000_000).unwrap();
+        seed_tailoring_if_empty(&store, 1_700_000_000).unwrap();
+        let all = store.tailorings().unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(all[0].cv.is_some());
     }
 }
