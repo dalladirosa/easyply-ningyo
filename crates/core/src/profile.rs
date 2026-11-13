@@ -100,13 +100,13 @@ pub fn normalise(s: &str) -> String {
     out
 }
 
-/// Identity of a fact across imports: section plus normalised text (a role's org instead).
+/// Identity of a fact across imports: section plus normalised text. A role is keyed by its org
+/// under `experience-role`, so it never collides with a bullet's `experience` key.
 pub fn match_key(kind: &FactKind, text: &str) -> String {
-    let basis = match kind {
-        FactKind::Role { org, .. } => normalise(org),
-        _ => normalise(text),
-    };
-    format!("{}|{basis}", kind.section().name())
+    match kind {
+        FactKind::Role { org, .. } => format!("experience-role|{}", normalise(org)),
+        _ => format!("{}|{}", kind.section().name(), normalise(text)),
+    }
 }
 
 /// Incoming bullets (not yet stored) name their role by its position in the same incoming slice.
@@ -141,6 +141,14 @@ mod tests {
         assert_eq!(
             match_key(&role("Analyst"), "Analyst, Kopi Studio"),
             match_key(&role("Lead"), "Lead, Kopi Studio")
+        );
+        assert_eq!(
+            match_key(&role("Analyst"), "x"),
+            "experience-role|kopi studio"
+        );
+        assert_ne!(
+            match_key(&role("Analyst"), "kopi studio"),
+            match_key(&FactKind::Bullet { role: 1 }, "kopi studio")
         );
     }
 
