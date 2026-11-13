@@ -1,0 +1,9 @@
+[package]
+name = "ningyo-agent"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ningyo-core = { path = "../core" }
+serde_json = "=1.0.154"
+security-framework = "=3.7.0"
