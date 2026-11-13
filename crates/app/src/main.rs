@@ -148,6 +148,7 @@ struct Shell {
     opened_icon: Option<Zone>,
     /// Set while a hotkey-opened popover has not yet been entered by the pointer.
     peek: Option<Peek>,
+    pending_pip: Option<pip::PipPage>, // waits for the popover to close
 }
 
 impl Shell {
@@ -280,6 +281,7 @@ fn main() {
                 signals: Rc::new(Signals::default()),
                 opened_icon: None,
                 peek: None,
+                pending_pip: None,
             };
             let mut hotkey = shell_settings::sync_hotkey(&shell.store, None);
             cx.spawn(async move |cx| {
@@ -299,13 +301,19 @@ fn main() {
                     if shell.signals.refresh.take() {
                         shell.refresh(cx);
                     }
-                    if let Some(page) = shell.signals.open_pip.take() {
-                        let (store, signals) = (shell.store.clone(), shell.signals.clone());
-                        match cx.update(|cx| pip::open_or_focus(cx, page, store, signals)) {
-                            Ok(Ok(_)) => dev_log!("pip window: {:?}", page),
-                            Ok(Err(e)) => eprintln!("pip: cannot open window: {e}"),
-                            Err(e) => eprintln!("pip: app is gone: {e}"),
-                        }
+                    // Deferred a tick: a new key window synchronously resigns the PopUp, whose
+                    // window_did_change_key_status re-locks the MacWindowState already locked here.
+                    let (close, open_now, pending) = shell_settings::pip_step(
+                        shell.window.is_some(),
+                        shell.pending_pip,
+                        shell.signals.open_pip.take(),
+                    );
+                    shell.pending_pip = pending;
+                    if close {
+                        shell.close(cx);
+                    }
+                    if let Some(page) = open_now {
+                        shell_settings::open_pip(cx, page, &shell.store, &shell.signals);
                     }
                     if shell.signals.hotkey_changed.take() {
                         hotkey = shell_settings::sync_hotkey(&shell.store, hotkey.take());
