@@ -7,6 +7,8 @@ pub mod reimport;
 pub mod settings;
 pub mod store;
 pub mod summary;
+pub mod tailored;
+pub mod tailoring_store;
 pub mod view_model;
 
 pub use icon_state::{icon_state, IconState};

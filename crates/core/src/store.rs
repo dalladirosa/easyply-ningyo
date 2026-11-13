@@ -63,7 +63,18 @@ CREATE TABLE IF NOT EXISTS facts (
     user_owned INTEGER NOT NULL DEFAULT 0,
     differs INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS tombstones (key TEXT PRIMARY KEY);";
+CREATE TABLE IF NOT EXISTS tombstones (key TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS tailorings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at INTEGER NOT NULL,
+    company TEXT NOT NULL,
+    role TEXT NOT NULL,
+    post TEXT NOT NULL,
+    requirements_json TEXT NOT NULL,
+    cv_json TEXT NOT NULL,
+    removed_json TEXT NOT NULL,
+    skipped_json TEXT NOT NULL
+);";
 
 const COLUMNS: &str =
     "id, company, role, status_json, match_pct, updated_at, submitted_at, acknowledged";
