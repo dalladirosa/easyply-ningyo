@@ -277,6 +277,7 @@ fn main() {
             cx.spawn(async move |cx| {
                 let _lock = lock; // held for the process lifetime: this loop never returns
                 let auto = auto_open();
+                shell.signals.open_pip.set(pip::dev_page());
                 let mut icon: Option<Zone> = None;
                 if auto {
                     shell.open(cx, &DEV_ICON);
@@ -291,7 +292,12 @@ fn main() {
                         shell.refresh(cx);
                     }
                     if let Some(page) = shell.signals.open_pip.take() {
-                        dev_log!("open pip: {:?}", page); // Task 13 opens the window
+                        let (store, signals) = (shell.store.clone(), shell.signals.clone());
+                        match cx.update(|cx| pip::open_or_focus(cx, page, store, signals)) {
+                            Ok(Ok(_)) => dev_log!("pip window: {:?}", page),
+                            Ok(Err(e)) => eprintln!("pip: cannot open window: {e}"),
+                            Err(e) => eprintln!("pip: app is gone: {e}"),
+                        }
                     }
                     if shell.signals.hotkey_changed.take() {
                         hotkey = shell_settings::sync_hotkey(&shell.store, hotkey.take());

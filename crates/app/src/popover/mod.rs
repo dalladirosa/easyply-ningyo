@@ -10,7 +10,7 @@ mod tabs;
 pub(crate) mod theme;
 
 use crate::hover::Zone;
-use crate::pip::PipPage;
+use crate::pip::{jobs::run as run_job, PipPage};
 use crate::text_field::TextEdit;
 use gpui::{
     div, point, prelude::*, px, rgb, size, AnimationExt, App, Bounds, Context, FocusHandle,
@@ -18,7 +18,8 @@ use gpui::{
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use ningyo_core::{Settings, Store};
-use settings::{connection, key_present, Connection};
+pub(crate) use settings::key_present;
+use settings::{connection, Connection};
 use snapshot::Snapshot;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,6 +54,12 @@ pub fn register_fonts(cx: &App) {
     }
 }
 
+/// DM Sans when it loaded, else the system font.
+pub(crate) fn font_name(cx: &App) -> SharedString {
+    let installed = cx.text_system().all_font_names().iter().any(|n| n == FONT);
+    if installed { FONT } else { FALLBACK_FONT }.into()
+}
+
 /// Flags the view raises for the shell's polling loop (both run on the main thread).
 #[derive(Default)]
 pub struct Signals {
@@ -62,6 +69,8 @@ pub struct Signals {
     pub refresh: Cell<bool>,
     /// The user asked for this Pip window page; the shell opens it.
     pub open_pip: Cell<Option<PipPage>>,
+    /// The last answer of the background key check, so a new popover starts from it.
+    pub key_known: Cell<Option<bool>>,
     /// The hotkey setting changed: the shell registers or drops the hotkey.
     pub hotkey_changed: Cell<bool>,
 }
@@ -110,8 +119,7 @@ pub fn open(
         .primary_display()
         .map(|d| f32::from(d.bounds().size.width));
     let zone = zone_for(icon, screen_width);
-    let installed = cx.text_system().all_font_names().iter().any(|n| n == FONT);
-    let font: SharedString = if installed { FONT } else { FALLBACK_FONT }.into();
+    let font = font_name(cx);
     dev_log!("popover font: {font}");
     cx.open_window(
         WindowOptions {
@@ -142,9 +150,15 @@ pub fn open(
                 } else {
                     Tab::Overview
                 };
-                // Once per open: the Keychain is not asked on every frame.
+                // Once per open, off the main thread (a Keychain prompt must not freeze the UI);
+                // until it answers the popover shows the last known state.
                 let settings = Settings::load(&store).unwrap_or_default();
-                let connection = connection(&settings, key_present());
+                let initial = connection(&settings, signals.key_known.get().unwrap_or(false));
+                run_job(cx, key_present, |this, present, cx| {
+                    this.signals.key_known.set(Some(present));
+                    this.connection = connection(&this.settings, present);
+                    cx.notify();
+                });
                 PopoverView {
                     snap,
                     tab: first_tab,
@@ -152,7 +166,7 @@ pub fn open(
                     switches: 0,
                     store,
                     settings,
-                    connection,
+                    connection: initial,
                     font,
                     signals,
                     draft: TextEdit::new(false, ANSWER_MAX_CHARS),

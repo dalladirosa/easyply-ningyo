@@ -1,10 +1,183 @@
-//! The Pip window (built in a later task); for now only the pages the popover can ask for.
+//! The Pip window: a normal window with a side menu (Profile, CVs, Connection).
 
-/// A page of the Pip window the popover can open.
+mod connection;
+mod connection_page;
+pub mod jobs;
+
+use crate::popover::{font_name, theme, Signals};
+use connection_page::ConnectionPage;
+use gpui::{
+    div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, Global, IntoElement, Render,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+};
+use ningyo_core::Store;
+use std::rc::Rc;
+
+/// A page of the Pip window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // `Cvs` is requested by the Pip window itself (next task)
 pub enum PipPage {
     Profile,
     Cvs,
     Connection,
+}
+
+impl PipPage {
+    const ALL: [PipPage; 3] = [PipPage::Profile, PipPage::Cvs, PipPage::Connection];
+
+    fn label(self) -> &'static str {
+        match self {
+            PipPage::Profile => "Profile",
+            PipPage::Cvs => "CVs",
+            PipPage::Connection => "Connection",
+        }
+    }
+}
+
+/// The page to show when `asked` for it. Plain "Open Pip window" asks for Profile, which must
+/// not pull someone away from the page they are already on.
+pub fn next_page(current: Option<PipPage>, asked: PipPage) -> PipPage {
+    match (current, asked) {
+        (Some(open), PipPage::Profile) => open,
+        _ => asked,
+    }
+}
+
+/// Dev only (debug builds): `NINGYO_OPEN_PIP=profile|cvs|connection` opens the window at start-up.
+pub fn dev_page() -> Option<PipPage> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    match std::env::var("NINGYO_OPEN_PIP").ok()?.as_str() {
+        "profile" => Some(PipPage::Profile),
+        "cvs" => Some(PipPage::Cvs),
+        "connection" => Some(PipPage::Connection),
+        _ => None,
+    }
+}
+
+struct OpenWindow(WindowHandle<PipWindow>);
+impl Global for OpenWindow {}
+
+pub struct PipWindow {
+    page: PipPage,
+    connection: Entity<ConnectionPage>,
+    font: SharedString,
+}
+
+/// Opens the Pip window on `page`, or focuses the open one and switches its page.
+/// Must run on the main thread. Closing the window does not quit the app.
+pub fn open_or_focus(
+    cx: &mut App,
+    page: PipPage,
+    store: Rc<Store>,
+    signals: Rc<Signals>,
+) -> Result<WindowHandle<PipWindow>, String> {
+    if let Some(OpenWindow(handle)) = cx.try_global::<OpenWindow>() {
+        let handle = *handle;
+        let shown = handle.update(cx, |w, window, cx| {
+            w.page = next_page(Some(w.page), page);
+            window.activate_window();
+            cx.notify();
+        });
+        // Err: the window was closed since; open a new one below.
+        if shown.is_ok() {
+            cx.activate(true);
+            return Ok(handle);
+        }
+    }
+    let font = font_name(cx);
+    let opened = cx
+        .open_window(
+            WindowOptions {
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Pip".into()),
+                    ..Default::default()
+                }),
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(860.), px(560.)),
+                    cx,
+                ))),
+                kind: WindowKind::Normal,
+                focus: true,
+                ..Default::default()
+            },
+            move |_, cx| {
+                let connection = cx.new(|cx| ConnectionPage::new(store, signals, font.clone(), cx));
+                cx.new(|_| PipWindow {
+                    page,
+                    connection,
+                    font,
+                })
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    cx.activate(true);
+    // A failed activate leaves the window open but behind; the window itself is fine.
+    let _ = opened.update(cx, |_, window, _| window.activate_window());
+    cx.set_global(OpenWindow(opened));
+    Ok(opened)
+}
+
+impl Render for PipWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = PipPage::ALL.into_iter().map(|page| {
+            let on = page == self.page;
+            div()
+                .id(page.label())
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .text_size(px(13.))
+                .when(on, |d| d.bg(rgb(theme::CHIP)).text_color(rgb(0xffffff)))
+                .when(!on, |d| d.text_color(rgb(theme::MUTED)))
+                .child(page.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.page = page;
+                    cx.notify();
+                }))
+        });
+        let body = match self.page {
+            PipPage::Connection => self.connection.clone().into_any_element(),
+            other => div()
+                .p(px(24.))
+                .text_color(rgb(theme::MUTED))
+                .child(format!("{} comes next.", other.label()))
+                .into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .bg(rgb(theme::BG))
+            .font_family(self.font.clone())
+            .text_color(rgb(theme::TEXT))
+            .child(
+                div()
+                    .w(px(180.))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .p(px(12.))
+                    .border_r_1()
+                    .border_color(rgb(theme::DIVIDER))
+                    .children(menu),
+            )
+            .child(div().flex_1().min_w_0().child(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_page_switches_but_plain_open_keeps_the_current_page() {
+        use PipPage::*;
+        assert_eq!(next_page(None, Profile), Profile);
+        assert_eq!(next_page(None, Connection), Connection);
+        assert_eq!(next_page(Some(Cvs), Connection), Connection);
+        assert_eq!(next_page(Some(Cvs), Profile), Cvs);
+        assert_eq!(next_page(Some(Connection), Cvs), Cvs);
+    }
 }

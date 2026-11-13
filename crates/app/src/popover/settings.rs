@@ -25,7 +25,7 @@ pub(super) fn connection(settings: &Settings, key_present: bool) -> Connection {
 
 /// Whether a key is available (Keychain or environment). Only a bool leaves; the key itself is
 /// dropped here. A Keychain error counts as no key and logs only its status code.
-pub(super) fn key_present() -> bool {
+pub(crate) fn key_present() -> bool {
     let stored = match keychain::load() {
         Ok(key) => key.is_some(),
         Err(e) => {

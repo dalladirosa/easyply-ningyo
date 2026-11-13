@@ -3798,6 +3798,7 @@ dependencies = [
  "ningyo-agent",
  "ningyo-core",
  "rusqlite",
+ "serde_json",
  "tray-icon",
 ]
 
