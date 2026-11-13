@@ -112,6 +112,20 @@ pub fn match_key(kind: &FactKind, text: &str) -> String {
     }
 }
 
+/// What deleting a fact remembers: a role by its org, title and dates, so deleting one of two
+/// roles at an org does not hide the other; anything else by its `match_key`.
+pub fn tombstone_key(kind: &FactKind, text: &str) -> String {
+    match kind {
+        FactKind::Role { org, title, dates } => format!(
+            "experience-role|{}|{}|{}",
+            normalise(org),
+            normalise(title),
+            normalise(dates)
+        ),
+        _ => match_key(kind, text),
+    }
+}
+
 /// Incoming bullets (not yet stored) name their role by its position in the same incoming slice.
 pub fn pending_role(index: usize) -> FactId {
     -(index as i64) - 1

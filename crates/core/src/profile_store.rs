@@ -1,4 +1,6 @@
-use crate::profile::{match_key, Fact, FactId, FactKind, NewFact, Source};
+use crate::profile::{
+    match_key, normalise, tombstone_key, Fact, FactId, FactKind, NewFact, Source,
+};
 use crate::{Store, StoreError};
 use rusqlite::{params, OptionalExtension, Row};
 
@@ -186,18 +188,43 @@ impl Store {
         self.fact(id)
     }
 
-    /// Remembers the fact's `match_key` so a re-import does not bring it back; a role takes its
-    /// bullets with it.
+    /// Remembers the fact's `tombstone_key` so a re-import does not bring it back; a role takes
+    /// its bullets with it. Deleting one of a differing pair of roles clears the flag on the other.
     pub fn delete_fact(&self, id: FactId) -> Result<(), StoreError> {
         let fact = self.fact(id)?;
+        let partner = self.lone_differs_partner(&fact)?;
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO tombstones (key) VALUES (?1)",
-            [match_key(&fact.kind, &fact.text)],
+            [tombstone_key(&fact.kind, &fact.text)],
         )?;
         tx.execute("DELETE FROM facts WHERE parent = ?1", [id])?;
         tx.execute("DELETE FROM facts WHERE id = ?1", [id])?;
+        if let Some(other) = partner {
+            tx.execute("UPDATE facts SET differs = 0 WHERE id = ?1", [other])?;
+        }
         Ok(tx.commit()?)
+    }
+
+    /// The only other differing role at a differing role's org, if there is exactly one.
+    fn lone_differs_partner(&self, fact: &Fact) -> Result<Option<FactId>, StoreError> {
+        let FactKind::Role { org, .. } = &fact.kind else {
+            return Ok(None);
+        };
+        if !fact.differs {
+            return Ok(None);
+        }
+        let others: Vec<FactId> = self
+            .facts()?
+            .into_iter()
+            .filter(|f| f.id != fact.id && f.differs)
+            .filter(|f| matches!(&f.kind, FactKind::Role { org: o, .. } if normalise(o) == normalise(org)))
+            .map(|f| f.id)
+            .collect();
+        Ok(match others.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        })
     }
 
     pub fn tombstones(&self) -> Result<Vec<String>, StoreError> {
@@ -341,7 +368,10 @@ mod tests {
             .unwrap();
         s.delete_fact(role.id).unwrap();
         assert!(s.facts().unwrap().is_empty());
-        assert_eq!(s.tombstones().unwrap(), vec![match_key(&role_kind(), "r")]);
+        assert_eq!(
+            s.tombstones().unwrap(),
+            vec![tombstone_key(&role_kind(), "r")]
+        );
         assert_eq!(s.delete_fact(role.id), Err(StoreError::NotFound(role.id)));
     }
 

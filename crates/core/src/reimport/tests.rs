@@ -1,7 +1,7 @@
 use super::*;
 use crate::profile::{pending_role, FactKind};
 
-fn nf(kind: FactKind, text: &str, source: Source) -> NewFact {
+pub(super) fn nf(kind: FactKind, text: &str, source: Source) -> NewFact {
     NewFact {
         kind,
         text: text.into(),
@@ -9,11 +9,11 @@ fn nf(kind: FactKind, text: &str, source: Source) -> NewFact {
     }
 }
 
-fn role(title: &str, source: Source) -> NewFact {
+pub(super) fn role(title: &str, source: Source) -> NewFact {
     role_at(title, "2021 to 2024", source)
 }
 
-fn role_at(title: &str, dates: &str, source: Source) -> NewFact {
+pub(super) fn role_at(title: &str, dates: &str, source: Source) -> NewFact {
     let kind = FactKind::Role {
         org: "Kopi Studio".into(),
         title: title.into(),
@@ -22,7 +22,7 @@ fn role_at(title: &str, dates: &str, source: Source) -> NewFact {
     nf(kind, &format!("{title}, Kopi Studio, {dates}"), source)
 }
 
-fn promotion_import() -> Vec<NewFact> {
+pub(super) fn promotion_import() -> Vec<NewFact> {
     let bullet = |i, text: &str| {
         nf(
             FactKind::Bullet {
@@ -40,7 +40,7 @@ fn promotion_import() -> Vec<NewFact> {
     ]
 }
 
-fn cv_import() -> Vec<NewFact> {
+pub(super) fn cv_import() -> Vec<NewFact> {
     vec![
         role("Analyst", Source::Cv),
         nf(
@@ -54,7 +54,7 @@ fn cv_import() -> Vec<NewFact> {
     ]
 }
 
-fn review(s: &Store, incoming: &[NewFact], source: Source) -> ImportReview {
+pub(super) fn review(s: &Store, incoming: &[NewFact], source: Source) -> ImportReview {
     review_import(
         &s.facts().unwrap(),
         &s.tombstones().unwrap(),
@@ -63,13 +63,13 @@ fn review(s: &Store, incoming: &[NewFact], source: Source) -> ImportReview {
     )
 }
 
-fn import(s: &Store, incoming: &[NewFact], source: Source) -> ImportReview {
+pub(super) fn import(s: &Store, incoming: &[NewFact], source: Source) -> ImportReview {
     let r = review(s, incoming, source);
     apply_import(s, &r).unwrap();
     r
 }
 
-fn find(s: &Store, text: &str) -> Fact {
+pub(super) fn find(s: &Store, text: &str) -> Fact {
     s.facts()
         .unwrap()
         .into_iter()

@@ -2,7 +2,8 @@
 //! Nothing the user edited, answered or deleted is overwritten or brought back.
 
 use crate::profile::{
-    match_key, normalise, pending_index, pending_role, Fact, FactId, FactKind, NewFact, Source,
+    match_key, normalise, pending_index, pending_role, tombstone_key, Fact, FactId, FactKind,
+    NewFact, Source,
 };
 use crate::{Store, StoreError};
 use std::collections::{HashMap, HashSet};
@@ -166,7 +167,7 @@ pub fn review_import(
             continue;
         }
         let key = match_key(&f.kind, &f.text);
-        let outcome = if is_blank(f) || b.dead.contains(key.as_str()) {
+        let outcome = if is_blank(f) || b.dead.contains(tombstone_key(&f.kind, &f.text).as_str()) {
             RoleOutcome::Dropped
         } else {
             let n = per_org.entry(key.clone()).or_insert(0);
@@ -283,5 +284,7 @@ pub fn apply_import(store: &Store, review: &ImportReview) -> Result<(), StoreErr
     Ok(tx.commit()?)
 }
 
+#[cfg(test)]
+mod delete_tests;
 #[cfg(test)]
 mod tests;
