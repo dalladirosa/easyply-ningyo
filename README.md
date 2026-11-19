@@ -23,8 +23,6 @@ A file that is not a valid database (or fails `PRAGMA quick_check`) is renamed t
 
 ## Dev environment variables
 
-- `NINGYO_DISCOVERY_EVERY=<secs>`: positive discovery interval in seconds (default 3600).
-
 - `NINGYO_DB=<file>`: use this database (and put the lock next to it) instead of the real one.
   Always set it when experimenting. Set but empty is an error.
 - `NINGYO_SEED=1`: fill an empty database with sample applications. Only works together with a
@@ -32,6 +30,7 @@ A file that is not a valid database (or fails `PRAGMA quick_check`) is renamed t
 - `NINGYO_ICON_STATE=idle|working|needs|good`: force the tray icon state.
 - `NINGYO_AUTO_OPEN=1`: open the popover at start-up under a fixed icon position and keep it open
   (for Macs where the notch hides the icon).
+- `NINGYO_DISCOVERY_EVERY=<secs>`: positive discovery interval in seconds (default 3600).
 
 ## Dev scripts (`scripts/dev`)
 

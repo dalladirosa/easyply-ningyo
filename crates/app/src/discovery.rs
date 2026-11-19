@@ -24,6 +24,25 @@ pub fn due_in(last: Option<i64>, now: i64, every: Duration) -> Duration {
     }
 }
 
+fn wait_for(running: bool, failed: bool, due: Duration, every: Duration) -> Option<Duration> {
+    if !running {
+        None
+    } else if failed {
+        Some(every.min(Duration::from_secs(300)))
+    } else {
+        Some(due.max(Duration::from_secs(1)))
+    }
+}
+
+pub fn elapsed_label(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86400),
+    }
+}
+
 impl Discovery {
     pub fn wake(&self, force: bool) {
         let _ = self.wake.send(force);
@@ -46,6 +65,7 @@ impl Discovery {
                 let fetch = HttpFetch::default();
                 let mut force = false;
                 loop {
+                    let mut failed = false;
                     let last = store
                         .setting(RESULT)?
                         .and_then(|s| s.split(',').next()?.parse().ok());
@@ -76,17 +96,28 @@ impl Discovery {
                                 )?;
                             }
                             Ok(_) => {}
-                            Err(_) => eprintln!("discovery: pass failed"),
+                            Err(_) => {
+                                failed = true;
+                                eprintln!("discovery: pass failed");
+                            }
                         }
                     }
                     let last = store
                         .setting(RESULT)?
                         .and_then(|s| s.split(',').next()?.parse().ok());
-                    let wait = due_in(last, crate::popover::snapshot::now_secs(), every)
-                        .max(Duration::from_secs(1));
-                    force = match rx.recv_timeout(wait) {
+                    let wait = wait_for(
+                        store.is_running()?,
+                        failed,
+                        due_in(last, crate::popover::snapshot::now_secs(), every),
+                        every,
+                    );
+                    let message = match wait {
+                        Some(wait) => rx.recv_timeout(wait),
+                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    };
+                    force = match message {
                         Ok(force) => force,
-                        Err(RecvTimeoutError::Timeout) => false,
+                        Err(RecvTimeoutError::Timeout) => failed,
                         Err(RecvTimeoutError::Disconnected) => return Ok(()),
                     };
                 }
@@ -102,6 +133,39 @@ impl Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn waits_for_wake_when_paused_and_backs_off_after_failure() {
+        let hour = Duration::from_secs(3600);
+        assert_eq!(wait_for(false, false, Duration::ZERO, hour), None);
+        assert_eq!(wait_for(false, true, Duration::ZERO, hour), None);
+        assert_eq!(
+            wait_for(true, true, Duration::ZERO, hour),
+            Some(Duration::from_secs(300))
+        );
+        let minute = Duration::from_secs(60);
+        assert_eq!(wait_for(true, true, hour, minute), Some(minute));
+        assert_eq!(wait_for(true, false, minute, hour), Some(minute));
+        assert_eq!(
+            wait_for(true, false, Duration::ZERO, hour),
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn elapsed_labels_use_minutes_hours_and_days() {
+        for (seconds, expected) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 min ago"),
+            (3599, "59 min ago"),
+            (3600, "1 h ago"),
+            (86399, "23 h ago"),
+            (86400, "1 d ago"),
+            (172800, "2 d ago"),
+        ] {
+            assert_eq!(elapsed_label(seconds), expected);
+        }
+    }
     #[test]
     fn schedule_handles_missing_overdue_recent_and_backwards_clock() {
         let hour = Duration::from_secs(3600);

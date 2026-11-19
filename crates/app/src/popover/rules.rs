@@ -113,8 +113,10 @@ impl PopoverView {
         let (text, errors) = match values.as_slice() {
             [finished, new, matched, errors] => (
                 format!(
-                    "Checked {} min ago · {new} new, {matched} matched",
-                    (super::snapshot::now_secs().max(0) as u64).saturating_sub(*finished) / 60
+                    "Checked {} · {new} new, {matched} matched",
+                    crate::discovery::elapsed_label(
+                        (super::snapshot::now_secs().max(0) as u64).saturating_sub(*finished)
+                    )
                 ),
                 *errors,
             ),
@@ -324,7 +326,7 @@ impl PopoverView {
                         Some(match this.store.remove_watch(source, &token) {
                             Ok(()) => {
                                 if let Some(worker) = &this.signals.discovery {
-                                    worker.wake(true);
+                                    worker.wake(false);
                                 }
                                 if let Some(boards) = &mut this.rules.boards {
                                     boards.retain(|watch| {
