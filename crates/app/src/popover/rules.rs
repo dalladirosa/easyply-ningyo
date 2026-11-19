@@ -29,6 +29,8 @@ enum Field {
     Skipped,
     Amount,
     Currency,
+    AbroadAmount,
+    AbroadCurrency,
     Name,
     Slug,
 }
@@ -39,8 +41,10 @@ impl Field {
             Self::Roles => ("Role keywords", "Any role"),
             Self::Locations => ("Locations", "Any location"),
             Self::Skipped => ("Skip companies", "None"),
-            Self::Amount => ("Minimum salary", "Optional"),
+            Self::Amount => ("Min salary in Indonesia (per month)", "Amount"),
             Self::Currency => ("Currency", "e.g. IDR"),
+            Self::AbroadAmount => ("Min salary outside Indonesia (per year)", "Amount"),
+            Self::AbroadCurrency => ("Abroad currency", "e.g. USD"),
             Self::Name => ("Company name", "e.g. Acme"),
             Self::Slug => ("Board slug (last part of the URL)", "e.g. acme"),
         }
@@ -53,6 +57,8 @@ impl Field {
             Self::Skipped => Some(&mut tab.filters.as_mut()?.skipped),
             Self::Amount => Some(&mut tab.filters.as_mut()?.amount),
             Self::Currency => Some(&mut tab.filters.as_mut()?.currency),
+            Self::AbroadAmount => Some(&mut tab.filters.as_mut()?.abroad_amount),
+            Self::AbroadCurrency => Some(&mut tab.filters.as_mut()?.abroad_currency),
             Self::Name => Some(&mut tab.board_form.as_mut()?.name),
             Self::Slug => Some(&mut tab.board_form.as_mut()?.token),
         }
@@ -145,14 +151,16 @@ impl PopoverView {
     }
 
     fn filters_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let panel = settings_card().gap(px(1.)).w(px(342.)).flex_none();
+        let panel = settings_card()
+            .p(px(7.))
+            .gap(px(2.))
+            .w(px(370.))
+            .flex_none();
         let Some(form) = &self.rules.filters else {
             return panel
                 .child(heading("Job filters"))
                 .child(self.rules_retry("Could not load filters.", cx));
         };
-        let amount = self.rule_field(Field::Amount, &form.amount, window, cx);
-        let currency = right_column(self.rule_field(Field::Currency, &form.currency, window, cx));
         let mode = right_column(labeled("Work mode")).child(
             row().gap(px(3.)).children(
                 [
@@ -176,12 +184,13 @@ impl PopoverView {
             ),
         );
         panel
-            .child(
-                row()
-                    .justify_between()
-                    .child(heading("Job filters"))
-                    .child(muted("Separate list items with ;")),
-            )
+            .child(row().justify_between().child(heading("Job filters")).child(
+                if self.rules.filter_feedback.is_some() {
+                    feedback(self.rules.filter_feedback)
+                } else {
+                    muted("Separate list items with ;")
+                },
+            ))
             .child(
                 row()
                     .child(self.rule_field(Field::Roles, &form.roles, window, cx))
@@ -197,14 +206,74 @@ impl PopoverView {
                     .child(self.rule_field(Field::Skipped, &form.skipped, window, cx))
                     .child(mode),
             )
-            .child(row().child(amount).child(currency))
+            .child(self.salary_row(false, form, window, cx))
+            .child(self.salary_row(true, form, window, cx))
             .child(
                 row()
                     .justify_between()
-                    .child(feedback(self.rules.filter_feedback))
+                    .child(
+                        row()
+                            .gap(px(3.))
+                            .child(muted("Show first:"))
+                            .child(
+                                button("prefer-remote", "Remote", form.prefer_remote).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(form) = &mut this.rules.filters {
+                                            form.prefer_remote = !form.prefer_remote;
+                                            this.rules.filter_feedback = None;
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                button("prefer-relocation", "Relocation", form.prefer_relocation)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(form) = &mut this.rules.filters {
+                                            form.prefer_relocation = !form.prefer_relocation;
+                                            this.rules.filter_feedback = None;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
                     .child(button("save-filters", "Save filters", true).on_click(
                         cx.listener(|this, _, window, cx| this.save_filters(window, cx)),
                     )),
+            )
+    }
+
+    fn salary_row(
+        &self,
+        abroad: bool,
+        form: &Filters,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (amount_field, currency_field, amount, currency) = if abroad {
+            (
+                Field::AbroadAmount,
+                Field::AbroadCurrency,
+                &form.abroad_amount,
+                &form.abroad_currency,
+            )
+        } else {
+            (Field::Amount, Field::Currency, &form.amount, &form.currency)
+        };
+        row()
+            .gap(px(4.))
+            .child(muted(amount_field.prompt().0).flex_1())
+            .child(
+                self.rule_field(amount_field, amount, window, cx)
+                    .flex_none()
+                    .flex_basis(px(78.))
+                    .w(px(78.)),
+            )
+            .child(
+                self.rule_field(currency_field, currency, window, cx)
+                    .flex_none()
+                    .flex_basis(px(44.))
+                    .w(px(44.)),
             )
     }
 
@@ -409,7 +478,7 @@ impl PopoverView {
         let selected = focused && self.rules.select_all;
         let input = div()
             .id(label)
-            .h(px(21.))
+            .h(px(if field.is_board() { 21. } else { 18. }))
             .min_w_0()
             .flex()
             .items_center()
@@ -468,7 +537,14 @@ impl PopoverView {
             .on_key_down(cx.listener(move |this, event, window, cx| {
                 this.edit_rule_field(field, event, window, cx);
             }));
-        labeled(label).child(input)
+        if matches!(
+            field,
+            Field::Amount | Field::Currency | Field::AbroadAmount | Field::AbroadCurrency
+        ) {
+            div().flex().flex_col().flex_1().min_w_0().child(input)
+        } else {
+            labeled(label).child(input)
+        }
     }
 
     fn edit_rule_field(
