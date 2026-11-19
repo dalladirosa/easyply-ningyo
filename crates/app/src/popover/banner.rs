@@ -164,7 +164,7 @@ impl PopoverView {
 
     /// A pop-up panel only gets keys once it is the key window; it is non-activating,
     /// so this does not take focus from the user's frontmost app.
-    fn start_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         window.focus(&self.field_focus);
         let now = Instant::now();
@@ -180,6 +180,7 @@ impl PopoverView {
         if self.field_focus.is_focused(window) {
             window.blur();
         }
+        self.rules.end_edit();
         self.signals.editing.set(None);
     }
 

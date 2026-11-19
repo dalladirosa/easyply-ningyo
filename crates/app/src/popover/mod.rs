@@ -4,6 +4,8 @@ mod banner;
 mod jobs;
 pub mod needs_you;
 mod pipeline;
+mod rules;
+mod rules_form;
 pub mod snapshot;
 mod tabs;
 mod theme;
@@ -50,7 +52,7 @@ pub fn register_fonts(cx: &App) {
 /// Flags the view raises for the shell's polling loop (both run on the main thread).
 #[derive(Default)]
 pub struct Signals {
-    /// The answer field has focus: pointer-leave must not close the popover.
+    /// A text field has focus: pointer-leave must not close the popover.
     pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
     pub refresh: Cell<bool>,
@@ -69,6 +71,7 @@ pub struct PopoverView {
     draft: String,
     error: Option<SharedString>,
     field_focus: FocusHandle,
+    rules: rules::RulesTab,
     _activation: Subscription,
 }
 
@@ -141,6 +144,7 @@ pub fn open(
                     draft: String::new(),
                     error: None,
                     field_focus: cx.focus_handle(),
+                    rules: rules::RulesTab::default(),
                     _activation: activation,
                 }
             })
@@ -156,7 +160,9 @@ impl PopoverView {
         if question(&snap) != question(&self.snap) {
             self.draft.clear();
             self.error = None;
-            self.stop_editing(window);
+            if self.tab == Tab::NeedsYou {
+                self.stop_editing(window);
+            }
         }
         self.snap = snap;
         cx.notify();
@@ -218,6 +224,7 @@ impl Render for PopoverView {
         let body = match (self.tab, self.tab.section()) {
             (_, Some(section)) => pipeline::view(&self.snap, section),
             (Tab::NeedsYou, None) => self.needs_you_section(window, cx),
+            (Tab::Rules, None) => self.rules_section(window, cx),
             _ => div()
                 .flex_1()
                 .flex()

@@ -79,6 +79,16 @@ pub struct Watch {
     pub name: String,
 }
 
+impl Watch {
+    pub fn has_valid_token(&self) -> bool {
+        !self.token.is_empty()
+            && self
+                .token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Posting {
     pub source: Source,
