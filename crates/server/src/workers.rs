@@ -81,6 +81,15 @@ async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("bad evaluate task kind {k}"))?;
             crate::evaluate::run(state, task.user_id, app).await.map_err(|e| anyhow::anyhow!(e))
         }
+        k if k.starts_with("prepare:") => {
+            let app: uuid::Uuid = k
+                .strip_prefix("prepare:")
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .ok_or_else(|| anyhow::anyhow!("bad prepare task kind {k}"))?;
+            sqlx::query("UPDATE applications SET status = 'preparing', updated_at = now() WHERE id = $1 AND user_id = $2")
+                .bind(app).bind(task.user_id).execute(&state.db).await?;
+            crate::prepare::run(state, task.user_id, app).await.map_err(|e| anyhow::anyhow!(e))
+        }
         "sync_gmail" => {
             crate::mail::run(state, task.user_id, &task.payload)
                 .await
@@ -89,6 +98,29 @@ async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
         }
         "email_classify" => {
             crate::mailmatch::run(state, task.user_id, &task.payload)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))
+        }
+        "deadline_reminders" => {
+            crate::schedule::deadline_reminders(state, task.user_id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            Ok(())
+        }
+        "refresh_fx" => {
+            crate::schedule::refresh_fx(state, task.user_id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            Ok(())
+        }
+        "retention_sweep" => {
+            crate::schedule::retention_sweep(state, task.user_id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            Ok(())
+        }
+        "daily_report" => {
+            crate::schedule::daily_report(state, task.user_id)
                 .await
                 .map_err(|e| anyhow::anyhow!(e))
         }

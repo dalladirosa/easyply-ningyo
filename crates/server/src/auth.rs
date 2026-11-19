@@ -33,7 +33,7 @@ pub async fn create_user(db: &Db, email: &str, ttl_secs: u64) -> anyhow::Result<
     .await?;
     sqlx::query(
         "INSERT INTO api_tokens (user_id, token_hash, expires_at) \
-         VALUES ($1, $2, now() + make_interval(secs => $3))",
+         VALUES ($1, $2, now() + ($3 || ' seconds')::interval)",
     )
     .bind(user_id)
     .bind(hash)
@@ -49,7 +49,7 @@ pub async fn issue_token(db: &Db, user_id: Uuid, name: Option<&str>, ttl_secs: u
     let hash = Crypto::token_hash(&token);
     sqlx::query(
         "INSERT INTO api_tokens (user_id, token_hash, name, expires_at) \
-         VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
+         VALUES ($1, $2, $3, now() + ($4 || ' seconds')::interval)",
     )
     .bind(user_id)
     .bind(hash)

@@ -23,6 +23,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/internal/metrics", get(metrics))
         .merge(crate::agent_routes::routes())
         .merge(crate::mail_routes::routes())
+        .merge(crate::approval_routes::routes())
         .with_state(state)
         .layer(tower_http::trace::TraceLayer::new_for_http())
 }

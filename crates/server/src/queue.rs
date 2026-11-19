@@ -92,7 +92,7 @@ pub async fn fail(db: &Db, task: &Task, err: &str) -> AppResult<()> {
     let backoff = 1_i64 << task.attempts.clamp(0, 6); // 2,4,8,16,32,64 min
     sqlx::query(
         "UPDATE task_queue SET status = $2, error = $3, lease_until = NULL, \
-         run_after = CASE WHEN $2 = 'pending' THEN now() + make_interval(mins => $4) \
+         run_after = CASE WHEN $2 = 'pending' THEN now() + ($4 || ' minutes')::interval \
                           ELSE run_after END, \
          updated_at = now() WHERE id = $1",
     )

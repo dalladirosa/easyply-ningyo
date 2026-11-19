@@ -6,6 +6,7 @@
 
 mod agent_routes;
 mod ai;
+mod approval_routes;
 mod auth;
 mod config;
 mod crypto;
@@ -23,8 +24,10 @@ mod mail_routes;
 mod mailmatch;
 mod profile_routes;
 mod queue;
+mod prepare;
 mod sources;
 mod requirements;
+mod schedule;
 mod imports;
 mod snapshot;
 mod routes;
@@ -79,6 +82,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve => {
             let state = build_state(&config).await?;
             workers::spawn_all(state.clone());
+            schedule::spawn(state.clone());
             routes::serve(state).await
         }
         Command::Migrate => {
