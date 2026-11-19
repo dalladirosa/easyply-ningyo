@@ -189,7 +189,10 @@ pub fn match_job(rules: &Rules, job: &Posting) -> MatchResult {
         );
     }
     if rules.mode != WorkMode::Any {
-        check("work mode", Some(job.mode == rules.mode));
+        check(
+            "work mode",
+            (job.mode != WorkMode::Any).then_some(job.mode == rules.mode),
+        );
     }
     if let Some(min) = &rules.min_salary {
         let salary = if job
