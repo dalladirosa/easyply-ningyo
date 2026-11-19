@@ -9,12 +9,13 @@ async-trait = "=0.1.88"
 reqwest = { version = "=0.12.15", features = ["json", "stream", "rustls-tls"], default-features = false }
 career-protocol = { path = "../protocol" }
 aes-gcm = "=0.10.3"
-axum = "=0.8.4"
+axum = { version = "=0.8.4", features = ["multipart"] }
 base64 = "=0.22.1"
-chrono = { version = "=0.4.41", features = ["serde"] }
-clap = { version = "=4.5.40", features = ["derive", "env"] }
 futures = "=0.3.31"
+pdf-extract = "=0.12.1"
 rand = "=0.9.1"
+zip = "=2.4.2"
+clap = { version = "=4.5.40", features = ["derive", "env"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = "=0.10.8"

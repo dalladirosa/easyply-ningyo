@@ -40,7 +40,7 @@ impl ProfileSection {
             ProfileSection::Experience => "experience",
             ProfileSection::Skills => "skills",
             ProfileSection::Education => "education",
-            ProfileSection::ToldUser => "told_pip",
+            ProfileSection::ToldUser => "told_user",
         }
     }
 }

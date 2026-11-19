@@ -19,6 +19,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/v1/events", get(events_sse))
         .route("/v1/tokens", post(issue_token))
+        .merge(crate::profile_routes::routes())
         .with_state(state)
         .layer(tower_http::trace::TraceLayer::new_for_http())
 }

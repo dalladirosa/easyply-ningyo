@@ -1,6 +1,7 @@
 //! Wire types shared by career-server and the career-island client: REST bodies, SSE events
 //! and the `IslandSnapshot` the menu bar renders. Serde field names are snake_case; adding a
 //! variant is additive, renaming one is a breaking change.
+pub mod facts;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

@@ -52,12 +52,24 @@ pub struct FixtureProvider;
 #[async_trait]
 impl Provider for FixtureProvider {
     async fn complete(&self, system: &str, user: &str) -> AppResult<Completion> {
+        // Deterministic, schema-valid output the extract parser accepts. The candidates
+        // embed the corpus length so tests can distinguish calls without a network.
+        let text = if system.contains("career facts") {
+            let tag = user.len() % 97;
+            format!(
+                r#"{{"candidates":[
+                  {{"kind":"summary","text":"Fixture summary {tag}"}},
+                  {{"kind":"skill","text":"Rust"}},
+                  {{"kind":"skill","text":"Postgres"}},
+                  {{"kind":"role","text":"Senior Engineer","role":{{"org":"Fixture Co","title":"Senior Engineer","dates":"2020-2024"}}}},
+                  {{"kind":"bullet","text":"Shipped the fixture pipeline","role":{{"org":"Fixture Co","title":"Senior Engineer","dates":"2020-2024"}}}}
+                ]}}"#
+            )
+        } else {
+            format!("fixture(system={}b user={}b)", system.len(), user.len())
+        };
         Ok(Completion {
-            text: format!(
-                "fixture(system={}b user={}b)",
-                system.len(),
-                user.len()
-            ),
+            text,
             usage: Usage {
                 input_tokens: ((system.len() + user.len()) / 4) as u32,
                 output_tokens: 8,
