@@ -6,7 +6,7 @@ pub mod store;
 pub mod summary;
 pub mod view_model;
 
-pub use discovery::{Posting, RecordedJob, Rules, Salary, Source, Watch, WorkMode};
+pub use discovery::{Posting, RecordedJob, Rules, Salary, SalaryInterval, Source, Watch, WorkMode};
 pub use icon_state::{icon_state, IconState};
 pub use model::{Application, ModelError, NewApplication, Question, Stage, Status};
 pub use store::{ensure_private_dir, open_or_reset, Store, StoreError};

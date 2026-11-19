@@ -69,6 +69,7 @@ mod tests {
             updated_at: 0,
             submitted_at,
             acknowledged: false,
+            priority: 0,
         }
     }
 

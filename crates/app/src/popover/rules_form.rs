@@ -8,6 +8,10 @@ pub(super) struct Filters {
     pub mode: WorkMode,
     pub amount: String,
     pub currency: String,
+    pub abroad_amount: String,
+    pub abroad_currency: String,
+    pub prefer_remote: bool,
+    pub prefer_relocation: bool,
 }
 
 impl From<Rules> for Filters {
@@ -17,6 +21,18 @@ impl From<Rules> for Filters {
             |salary| (salary.amount.to_string(), salary.currency.clone()),
         );
         Self {
+            abroad_amount: saved
+                .min_salary_abroad
+                .as_ref()
+                .map(|s| s.amount.to_string())
+                .unwrap_or_default(),
+            abroad_currency: saved
+                .min_salary_abroad
+                .as_ref()
+                .map(|s| s.currency.clone())
+                .unwrap_or_default(),
+            prefer_remote: saved.prefer_remote,
+            prefer_relocation: saved.prefer_relocation,
             roles: saved.roles.join("; "),
             locations: saved.locations.join("; "),
             skipped: saved.skipped_companies.join("; "),
@@ -30,29 +46,17 @@ impl From<Rules> for Filters {
 
 impl Filters {
     pub fn save(&mut self, store: &Store) -> Result<(), &'static str> {
-        let min_salary = match (self.amount.trim(), self.currency.trim()) {
-            ("", "") => None,
-            (amount, currency) => {
-                let amount = amount
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|amount| amount.is_finite() && *amount >= 0.0)
-                    .ok_or("Enter a nonnegative salary amount.")?;
-                if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_alphabetic()) {
-                    return Err("Use a 3-letter currency code, e.g. IDR.");
-                }
-                Some(Salary {
-                    amount,
-                    currency: currency.to_ascii_uppercase(),
-                })
-            }
-        };
+        let min_salary = salary(&self.amount, &self.currency)?;
+        let min_salary_abroad = salary(&self.abroad_amount, &self.abroad_currency)?;
         let rules = Rules {
             roles: list(&self.roles, &self.saved.roles),
             locations: list(&self.locations, &self.saved.locations),
             skipped_companies: list(&self.skipped, &self.saved.skipped_companies),
             mode: self.mode,
             min_salary,
+            min_salary_abroad,
+            prefer_remote: self.prefer_remote,
+            prefer_relocation: self.prefer_relocation,
         };
         store
             .set_rules(&rules)
@@ -60,6 +64,26 @@ impl Filters {
         *self = rules.into();
         Ok(())
     }
+}
+
+fn salary(amount: &str, currency: &str) -> Result<Option<Salary>, &'static str> {
+    Ok(match (amount.trim(), currency.trim()) {
+        ("", "") => None,
+        (amount, currency) => {
+            let amount = amount
+                .parse::<f64>()
+                .ok()
+                .filter(|amount| amount.is_finite() && *amount >= 0.0)
+                .ok_or("Enter a nonnegative salary amount.")?;
+            if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_alphabetic()) {
+                return Err("Use a 3-letter currency code, e.g. IDR.");
+            }
+            Some(Salary {
+                amount,
+                currency: currency.to_ascii_uppercase(),
+            })
+        }
+    })
 }
 
 fn list(text: &str, saved: &[String]) -> Vec<String> {
@@ -130,6 +154,10 @@ mod tests {
         form.mode = WorkMode::Hybrid;
         form.amount = "15000000".into();
         form.currency = " idr ".into();
+        form.abroad_amount = "100000".into();
+        form.abroad_currency = "usd".into();
+        form.prefer_remote = true;
+        form.prefer_relocation = true;
         form.save(&store).unwrap();
 
         let saved = store.rules().unwrap();
@@ -137,6 +165,14 @@ mod tests {
         assert_eq!(saved.locations, ["Jakarta, Indonesia", "Bandung"]);
         assert_eq!(saved.skipped_companies, ["Example Corp"]);
         assert_eq!(saved.mode, WorkMode::Hybrid);
+        assert_eq!(
+            saved.min_salary_abroad,
+            Some(Salary {
+                amount: 100000.0,
+                currency: "USD".into()
+            })
+        );
+        assert!(saved.prefer_remote && saved.prefer_relocation);
         assert_eq!(
             saved.min_salary,
             Some(Salary {
@@ -149,8 +185,11 @@ mod tests {
         assert_eq!(reopened.locations, "Jakarta, Indonesia; Bandung");
         reopened.amount.clear();
         reopened.currency.clear();
+        reopened.abroad_amount.clear();
+        reopened.abroad_currency.clear();
         reopened.save(&store).unwrap();
         assert_eq!(store.rules().unwrap().min_salary, None);
+        assert_eq!(store.rules().unwrap().min_salary_abroad, None);
     }
 
     #[test]
@@ -175,6 +214,14 @@ mod tests {
             form.currency = currency.into();
             assert!(form.save(&store).is_err(), "{amount} {currency}");
             assert_eq!(store.rules().unwrap(), saved);
+            form.amount.clear();
+            form.currency.clear();
+            form.abroad_amount = amount.into();
+            form.abroad_currency = currency.into();
+            assert!(form.save(&store).is_err());
+            assert_eq!(store.rules().unwrap(), saved);
+            form.abroad_amount.clear();
+            form.abroad_currency.clear();
         }
     }
 

@@ -48,12 +48,25 @@ impl Snapshot {
 
     /// First application still being worked on by the agent (Found, Matched or Tailoring).
     pub fn live(&self) -> Option<(&Application, usize)> {
-        self.apps.iter().find_map(|a| match a.status {
-            Status::InStage(Stage::Found) => Some((a, 0)),
-            Status::InStage(Stage::Matched) => Some((a, 1)),
-            Status::InStage(Stage::Tailoring) => Some((a, 2)),
-            _ => None,
-        })
+        self.apps
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a.status,
+                    Status::InStage(Stage::Found | Stage::Matched | Stage::Tailoring)
+                )
+            })
+            .max_by_key(|a| (a.updated_at, a.id))
+            .map(|a| {
+                (
+                    a,
+                    match a.status {
+                        Status::InStage(Stage::Tailoring) => 2,
+                        Status::InStage(Stage::Matched) => 1,
+                        _ => 0,
+                    },
+                )
+            })
     }
 }
 
@@ -161,5 +174,36 @@ mod tests {
         assert!(!Snapshot::load(&store).running);
         store.set_running(true).unwrap();
         assert!(Snapshot::load(&store).running);
+    }
+
+    #[test]
+    fn live_uses_recency_not_jobs_priority_order() {
+        let store = Store::open_in_memory().unwrap();
+        let old = store
+            .insert(
+                &NewApplication {
+                    company: "Old".into(),
+                    role: "Engineer".into(),
+                    match_pct: 80,
+                },
+                10,
+            )
+            .unwrap();
+        let new = store
+            .insert(
+                &NewApplication {
+                    company: "New".into(),
+                    role: "Engineer".into(),
+                    match_pct: 80,
+                },
+                20,
+            )
+            .unwrap();
+        let mut apps = store.list().unwrap();
+        apps.reverse();
+        apps[0].priority = 1;
+        assert_eq!(apps[0].id, old.id);
+        let snap = Snapshot::from_parts(apps, true, 30, 0);
+        assert_eq!(snap.live().unwrap().0.id, new.id);
     }
 }

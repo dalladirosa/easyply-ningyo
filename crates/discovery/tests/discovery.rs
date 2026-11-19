@@ -1,5 +1,7 @@
-use ningyo_core::{Rules, Salary, Source, Store, Watch, WorkMode};
-use ningyo_discovery::{feed_url, match_job, parse_postings, run_pass, Fetch};
+use ningyo_core::{Rules, Salary, SalaryInterval, Source, Store, Watch, WorkMode};
+use ningyo_discovery::{
+    feed_url, has_relocation, in_indonesia, match_job, parse_postings, run_pass, Fetch,
+};
 use std::cell::Cell;
 
 const GH: &str = include_str!("fixtures/greenhouse.json");
@@ -124,17 +126,17 @@ fn salary_unknown_currency_and_percentage() {
         .remove(0);
     let mut rules = Rules {
         roles: vec!["Manager".into()],
-        min_salary: Some(Salary {
+        min_salary_abroad: Some(Salary {
             amount: 85000.0,
             currency: "usd".into(),
         }),
         ..Rules::default()
     };
     assert_eq!(match_job(&rules, &job).pct, 100);
-    rules.min_salary.as_mut().unwrap().amount = 85001.0;
+    rules.min_salary_abroad.as_mut().unwrap().amount = 85001.0;
     assert!(!match_job(&rules, &job).matched);
     assert_eq!(match_job(&rules, &job).pct, 50);
-    rules.min_salary.as_mut().unwrap().currency = "IDR".into();
+    rules.min_salary_abroad.as_mut().unwrap().currency = "IDR".into();
     assert!(match_job(&rules, &job).matched);
     assert_eq!(match_job(&rules, &job).pct, 50);
     job.salary_min = None;
@@ -142,6 +144,172 @@ fn salary_unknown_currency_and_percentage() {
     job.salary_currency = None;
     assert!(match_job(&rules, &job).matched);
     assert_eq!(match_job(&rules, &job).pct, 50);
+}
+
+#[test]
+fn relocation_detection_and_feed_description_fields() {
+    for text in [
+        "Relocation support",
+        "relocation assistance",
+        "RELOCATION PACKAGE",
+        "help you relocate",
+        "&lt;p&gt;Relocation&lt;/p&gt;",
+    ] {
+        assert!(has_relocation(text));
+    }
+    for text in ["", "visa sponsorship", "remote work"] {
+        assert!(!has_relocation(text));
+    }
+    for field in [
+        "descriptionPlain",
+        "additionalPlain",
+        "openingPlain",
+        "descriptionBodyPlain",
+    ] {
+        let body = format!(
+            r#"[{{"id":"1","text":"Engineer","hostedUrl":"https://example.com","categories":{{}},"{field}":"Relocation support"}}]"#
+        );
+        assert!(parse_postings(&watch(Source::Lever), &body).unwrap()[0].relocation);
+    }
+    let body = r#"[{"id":"1","text":"Engineer","hostedUrl":"https://example.com","categories":{},"lists":[{"text":"Benefits","content":"Relocation assistance"}]}]"#;
+    assert!(parse_postings(&watch(Source::Lever), body).unwrap()[0].relocation);
+    let body = GH.replace(
+        "\"title\":",
+        "\"content\":\"&lt;p&gt;Help you relocate&lt;/p&gt;\",\"title\":",
+    );
+    assert!(parse_postings(&watch(Source::Greenhouse), &body).unwrap()[0].relocation);
+    assert!(!parse_postings(&watch(Source::Greenhouse), GH).unwrap()[0].relocation);
+}
+
+#[test]
+fn indonesia_detection_uses_location_or_idr() {
+    let mut job = parse_postings(&watch(Source::Lever), LEVER)
+        .unwrap()
+        .remove(0);
+    for location in [
+        "Indonesia",
+        "Jakarta",
+        "Bandung",
+        "Surabaya",
+        "Yogyakarta",
+        "Bali",
+        "Denpasar",
+        "Medan",
+        "Semarang",
+        "Tangerang",
+        "Bekasi",
+        "Depok",
+    ] {
+        job.location = format!("Remote - {}", location.to_uppercase());
+        assert!(in_indonesia(&job), "{location}");
+    }
+    for location in ["Remote", "", "Singapore", "New York"] {
+        job.location = location.into();
+        assert!(!in_indonesia(&job));
+    }
+    job.salary_currency = Some("idr".into());
+    assert!(in_indonesia(&job));
+}
+
+#[test]
+fn salary_periods_and_regional_minima() {
+    let mut job = parse_postings(&watch(Source::Lever), LEVER)
+        .unwrap()
+        .remove(0);
+    let rules = Rules {
+        min_salary: Some(Salary {
+            amount: 20_800_000.0,
+            currency: "IDR".into(),
+        }),
+        min_salary_abroad: Some(Salary {
+            amount: 100_000.0,
+            currency: "USD".into(),
+        }),
+        ..Rules::default()
+    };
+    job.location = "Remote".into();
+    for (interval, threshold) in [
+        (SalaryInterval::Year, 100_000.0),
+        (SalaryInterval::Month, 100_000.0 / 12.0),
+        (SalaryInterval::Hour, 100_000.0 / 2080.0),
+        (SalaryInterval::Day, 100_000.0 / 260.0),
+        (SalaryInterval::Week, 100_000.0 / 52.0),
+    ] {
+        job.salary_interval = interval;
+        job.salary_min = Some(threshold + 0.01);
+        assert!(match_job(&rules, &job).matched, "{interval:?}");
+        job.salary_min = Some(threshold - 0.01);
+        assert!(!match_job(&rules, &job).matched, "{interval:?}");
+    }
+    job.salary_currency = Some("IDR".into());
+    for (interval, amount) in [
+        (SalaryInterval::Month, 20_800_000.0),
+        (SalaryInterval::Year, 249_600_000.0),
+        (SalaryInterval::Hour, 120_000.0),
+    ] {
+        job.salary_interval = interval;
+        job.salary_min = Some(amount);
+        assert!(match_job(&rules, &job).matched);
+        job.salary_min = Some(amount - 1.0);
+        assert!(!match_job(&rules, &job).matched);
+    }
+    job.salary_currency = Some("EUR".into());
+    job.location = "Jakarta".into();
+    assert_eq!(match_job(&rules, &job).reasons, ["salary: unknown"]);
+    job.salary_currency = Some("IDR".into());
+    job.salary_interval = SalaryInterval::Month;
+    job.salary_min = None;
+    job.salary_max = Some(20_800_000.0);
+    assert!(match_job(&rules, &job).matched);
+    job.salary_max = None;
+    assert_eq!(match_job(&rules, &job).pct, 0);
+    assert!(
+        match_job(
+            &Rules {
+                min_salary_abroad: rules.min_salary_abroad.clone(),
+                ..Rules::default()
+            },
+            &job
+        )
+        .matched
+    );
+    job.location = "Remote".into();
+    job.salary_currency = Some("USD".into());
+    assert_eq!(
+        match_job(
+            &Rules {
+                min_salary: rules.min_salary.clone(),
+                ..Rules::default()
+            },
+            &job
+        )
+        .pct,
+        100
+    );
+}
+
+#[test]
+fn lever_salary_interval_parses_and_defaults_to_year() {
+    for (value, expected) in [
+        ("per-month-salary", SalaryInterval::Month),
+        ("per-year-salary", SalaryInterval::Year),
+        ("per-hour-wage", SalaryInterval::Hour),
+        ("per-day-wage", SalaryInterval::Day),
+        ("per-week-wage", SalaryInterval::Week),
+        ("unknown", SalaryInterval::Year),
+    ] {
+        let body = format!(
+            r#"[{{"id":"1","text":"Engineer","hostedUrl":"https://example.com","categories":{{}},"salaryRange":{{"min":10,"currency":"USD","interval":"{value}"}}}}]"#
+        );
+        assert_eq!(
+            parse_postings(&watch(Source::Lever), &body).unwrap()[0].salary_interval,
+            expected
+        );
+    }
+    assert_eq!(
+        parse_postings(&watch(Source::Lever), LEVER).unwrap()[0].salary_interval,
+        SalaryInterval::Year
+    );
 }
 
 struct FakeFetch {

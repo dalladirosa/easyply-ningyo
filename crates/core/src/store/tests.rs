@@ -16,6 +16,12 @@ fn discovery_rules_and_watch_round_trip() {
             currency: "IDR".into(),
         }),
         skipped_companies: vec!["Skip".into()],
+        min_salary_abroad: Some(Salary {
+            amount: 100000.0,
+            currency: "USD".into(),
+        }),
+        prefer_remote: true,
+        prefer_relocation: true,
     };
     store.set_rules(&rules).unwrap();
     assert_eq!(store.rules().unwrap(), rules);
@@ -45,10 +51,12 @@ fn posting() -> crate::Posting {
         location: "Remote".into(),
         url: "https://example.com".into(),
         remote: true,
+        relocation: false,
         mode: crate::WorkMode::Remote,
         salary_min: Some(100.0),
         salary_max: Some(200.0),
         salary_currency: Some("IDR".into()),
+        salary_interval: crate::SalaryInterval::Month,
     }
 }
 
@@ -112,6 +120,118 @@ fn old_database_gets_discovery_tables() {
     assert!(store.record_job(&posting(), None, 2).unwrap().is_some());
 }
 
+#[test]
+fn old_schema_migrates_priority_and_job_metadata_without_losing_rows() {
+    let dir = TempDir::new("old-priority");
+    let path = dir.0.join("store.db");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch("INSERT INTO applications(company,role,status_json,match_pct,updated_at) VALUES ('Old','Engineer','stage:Found',80,1);
+        INSERT INTO jobs(source,external_id,company,title,location,url,remote,found_at,application_id) VALUES ('lever','old','Old','Engineer','Remote','https://example.com',1,1,1);
+        INSERT INTO rules VALUES ('amount',0,'20800000'),('currency',0,'IDR');").unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.list().unwrap()[0].priority, 0);
+        assert_eq!(
+            store.rules().unwrap().min_salary.unwrap().amount,
+            20800000.0
+        );
+        assert_eq!(store.rules().unwrap().min_salary_abroad, None);
+        let metadata: (bool, String) = store
+            .conn
+            .query_row(
+                "SELECT relocation,salary_interval FROM jobs WHERE external_id='old'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(metadata, (false, "per-year-salary".into()));
+    }
+    let store = Store::open(&path).unwrap();
+    let mut job = posting();
+    job.relocation = true;
+    store.record_job(&job, Some(100), 2).unwrap();
+    let metadata: (bool, String) = store
+        .conn
+        .query_row(
+            "SELECT relocation,salary_interval FROM jobs WHERE external_id='1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(metadata, (true, "per-month-salary".into()));
+}
+
+#[test]
+fn priority_jobs_sort_first_with_existing_recency_tiebreakers() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .set_rules(&Rules {
+            prefer_remote: true,
+            prefer_relocation: true,
+            ..Rules::default()
+        })
+        .unwrap();
+    let mut job = posting();
+    let remote = store
+        .record_job(&job, Some(100), 1)
+        .unwrap()
+        .unwrap()
+        .application
+        .unwrap();
+    assert_eq!(remote.priority, 1);
+    job.external_id = "2".into();
+    job.remote = false;
+    job.relocation = true;
+    let relocation = store
+        .record_job(&job, Some(100), 1)
+        .unwrap()
+        .unwrap()
+        .application
+        .unwrap();
+    assert_eq!(relocation.priority, 2);
+    job.external_id = "3".into();
+    job.remote = true;
+    let both = store
+        .record_job(&job, Some(100), 2)
+        .unwrap()
+        .unwrap()
+        .application
+        .unwrap();
+    assert_eq!(both.priority, 3);
+    job.external_id = "4".into();
+    assert!(store
+        .record_job(&job, None, 100)
+        .unwrap()
+        .unwrap()
+        .application
+        .is_none());
+    store.set_rules(&Rules::default()).unwrap();
+    job.external_id = "5".into();
+    let ordinary = store
+        .record_job(&job, Some(100), 100)
+        .unwrap()
+        .unwrap()
+        .application
+        .unwrap();
+    assert_eq!(ordinary.priority, 0);
+    assert_eq!(
+        store
+            .list()
+            .unwrap()
+            .iter()
+            .map(|a| a.id)
+            .collect::<Vec<_>>(),
+        [both.id, relocation.id, remote.id, ordinary.id]
+    );
+    store
+        .set_status(remote.id, &Status::InStage(Stage::Matched), 200)
+        .unwrap();
+    assert_eq!(store.list().unwrap()[0].id, remote.id);
+    assert_eq!(store.list().unwrap()[0].priority, 1);
+}
+
 fn new_app() -> NewApplication {
     NewApplication {
         company: "Kopi Studio".into(),
@@ -155,15 +275,18 @@ fn concurrent_connections_wait_for_writer() {
     let path = dir.0.join("store.sqlite3");
     let store = Store::open(&path).unwrap();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
         let other = Store::open(&path).unwrap();
         ready_tx.send(()).unwrap();
+        go_rx.recv().unwrap();
         other.set_setting("worker", "done").unwrap();
     });
+    ready_rx.recv().unwrap();
     let tx = store.conn.unchecked_transaction().unwrap();
     tx.execute("INSERT INTO settings VALUES ('ui', 'done')", [])
         .unwrap();
-    ready_rx.recv().unwrap();
+    go_tx.send(()).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(100));
     tx.commit().unwrap();
     writer.join().unwrap();
