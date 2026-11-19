@@ -69,6 +69,22 @@ fn job_row(index: usize, row: &JobRow, app: &Application, now: i64) -> Div {
                         .child(row.company.clone()),
                 ),
         )
+        .children(
+            [(1, "Remote"), (2, "Relocation")]
+                .into_iter()
+                .filter(|(bit, _)| row.priority & bit != 0)
+                .map(|(_, label)| {
+                    div()
+                        .flex_none()
+                        .px(px(5.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .text_size(px(9.))
+                        .bg(rgb(theme::CHIP))
+                        .text_color(rgb(theme::MUTED))
+                        .child(label)
+                }),
+        )
         .child(
             div()
                 .w(px(38.))

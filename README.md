@@ -60,14 +60,14 @@ The aggregator/LinkedIn source comes later (no LinkedIn scraping).
 
 Use the macOS popover's **Rules** tab to save job filters and manage the company watch list.
 Separate multiple role keywords, locations, or skipped companies with semicolons. Leave both
-salary fields blank to disable that filter. To add a company, choose Greenhouse or Lever and
+amount and currency blank to disable each salary filter. To add a company, choose Greenhouse or Lever and
 enter the board slug (for example, `airbnb` in `https://job-boards.greenhouse.io/airbnb`).
 These settings apply to the app and to `ningyo-discover run` using the same database.
 
 ```
 cargo build -p ningyo-discovery
 export NINGYO_DB="$HOME/ningyo-discovery-dev.sqlite3" # required, or pass --db <file>
-target/debug/ningyo-discover rules set --role engineer --location Jakarta --mode remote --min-salary 15000000 --currency IDR --skip Example
+target/debug/ningyo-discover rules set --role engineer --min-salary 20800000 --currency IDR --min-salary-abroad 100000 --abroad-currency USD --prefer-remote --prefer-relocation
 target/debug/ningyo-discover rules show
 target/debug/ningyo-discover watch add greenhouse airbnb --name Airbnb
 target/debug/ningyo-discover watch add lever leverdemo --name "Lever demo"
@@ -78,9 +78,17 @@ target/debug/ningyo-discover watch remove lever leverdemo
 
 `rules set` replaces all rules; repeat `--role`, `--location` and `--skip` for lists.
 Empty rules accept all jobs. Unknown salary (including a different currency) passes but
-is not positively confirmed in the match percentage. Amounts use the feed's native pay
-period; no currency or hourly/annual conversion is performed. Only structured Lever pay
-is read, not salary text. Remote jobs pass a location rule only in `any` or `remote` mode.
+is not positively confirmed in the match percentage. The Indonesia minimum (`--min-salary` /
+`--currency`) is monthly; the separate outside-Indonesia minimum (`--min-salary-abroad` /
+`--abroad-currency`) is annual. Indonesia or a major Indonesian city in the location, or an IDR
+salary, selects the Indonesia minimum. Other locations (including countryless remote) use the
+outside minimum. Lever pay is normalized to annual amounts (monthly ×12, hourly ×2080,
+daily ×260, weekly ×52); missing or unknown intervals assume annual. Currencies are not converted.
+Only structured Lever pay is read, not salary text. Remote jobs pass a location rule only in `any` or `remote` mode.
+**Show first: Remote / Relocation** (`--prefer-remote`, `--prefer-relocation`) prioritizes new
+matching applications in Jobs without narrowing results. Relocation is detected from mentions
+of "relocation" or "relocate" in board descriptions, not visa sponsorship alone. The Jobs chips
+identify these priorities. Priority is recorded at discovery time; changing preferences does not reorder old jobs.
 Unspecified workplace types pass a specific work-mode rule but are not positively confirmed.
 Each posting is recorded once per source/external ID, including nonmatches: changing rules
 does not rematch old postings. Counts show fetched postings, newly recorded postings and
