@@ -50,6 +50,7 @@ pub struct ServerPage {
     /// Free-text action input (e.g. "add source URL").
     input: Rc<RefCell<String>>,
     font: SharedString,
+    store: Rc<career_core::Store>,
 }
 
 impl ServerPage {
@@ -68,6 +69,7 @@ impl ServerPage {
             data: Rc::new(RefCell::new(Load::Idle)),
             input: Rc::new(RefCell::new(String::new())),
             font,
+            store,
         };
         this.refresh(cx);
         this
@@ -275,13 +277,43 @@ impl ServerPage {
                 let title = format!("{} @ {}", a["role"].as_str().unwrap_or("?"), a["company"].as_str().unwrap_or("?"));
                 let sub = format!("{} · score {}", a["status"].as_str().unwrap_or("?"), a["score"].as_u64().map(|s| s.to_string()).unwrap_or("-".into()));
                 let aid = id.clone();
+                let status = a["status"].as_str().unwrap_or("?").to_string();
+                let title_s = title.clone();
+                let store = self.store.clone();
+                let font = self.font.clone();
                 div()
                     .id(SharedString::from(id.clone()))
                     .cursor(gpui::CursorStyle::PointingHand)
                     .child(row(title, sub, ""))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         let id = aid.clone();
-                        this.act(cx, move |api| api.prepare(&id))
+                        let st = status.clone();
+                        let title_s = title_s.clone();
+                        let store = store.clone();
+                        let font = font.clone();
+                        if st == "manual_handoff" {
+                            // M5.6: fetch the handoff kit and put it on the clipboard.
+                            if let Some(api) = this.api() {
+                                match api.handoff(&id) {
+                                    Ok(kit) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(kit)),
+                                    Err(e) => eprintln!("handoff: {e}"),
+                                }
+                            }
+                        } else if st == "ready_to_submit" || st == "prepared" || st == "submitting" {
+                            // M5.5: take the submit lease, then open the assisted window.
+                            if let Some(api) = this.api() {
+                                match api.apply_session(&id) {
+                                    Ok(v) => {
+                                        let sid = v["session_id"].as_str().unwrap_or("").to_string();
+                                        let url = v["url"].as_str().unwrap_or("").to_string();
+                                        super::apply_window::open(sid, url, title_s, store, font, cx);
+                                    }
+                                    Err(e) => eprintln!("apply-session: {e}"),
+                                }
+                            }
+                        } else {
+                            this.act(cx, move |api| api.prepare(&id));
+                        }
                     }))
                     .into_any_element()
             })

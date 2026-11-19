@@ -17,6 +17,7 @@ mod profile_page;
 mod profile_review;
 mod profile_state;
 mod profile_view;
+mod apply_window;
 mod server_page;
 mod onboarding;
 

@@ -239,6 +239,17 @@ impl Api {
         self.json::<Value>("POST", &format!("/v1/applications/{id}/apply-session"), None)
     }
 
+    /// `POST /v1/apply-sessions/{id}/abandon` — release the submit lease.
+    pub fn abandon(&self, session: &str) -> Result<(), String> {
+        self.json::<Value>("POST", &format!("/v1/apply-sessions/{session}/abandon"), None).map(|_| ())
+    }
+
+    /// `GET /v1/applications/{id}/handoff` — the manual kit (markdown blob).
+    pub fn handoff(&self, id: &str) -> Result<String, String> {
+        self.json::<Value>("GET", &format!("/v1/applications/{id}/handoff"), None)
+            .and_then(|v| v["kit"].as_str().map(|s| s.to_string()).ok_or_else(|| "no kit".into()))
+    }
+
     /// `POST /v1/apply-sessions/{id}/evidence` — confirmation (or "I submitted it").
     pub fn evidence(&self, session: &str, kind: &str, url: Option<&str>, matched_text: Option<&str>) -> Result<(), String> {
         self.json::<Value>(

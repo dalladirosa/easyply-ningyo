@@ -21,6 +21,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/applications/{id}/prepare", post(start_prepare))
         .route("/v1/applications/{id}/apply-session", post(open_session))
         .route("/v1/apply-sessions/{id}/evidence", post(evidence))
+        .route("/v1/apply-sessions/{id}/abandon", post(abandon))
 }
 
 /// POST /v1/applications/{id}/prepare: queue `prepare:{id}` for a shortlisted card.
@@ -257,6 +258,80 @@ async fn get_application(
         "url": url, "status": status, "score": score, "package": package,
         "approvals": ap, "emails": em, "updated_at": updated,
     })))
+}
+
+/// M5.6 - `GET /v1/applications/{id}/handoff`: the manual handoff kit. One
+/// self-contained markdown blob the user can paste into a browser session or
+/// mail: role, URL, every prepared answer, and a short checklist.
+async fn handoff(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    let row = sqlx::query_as::<_, (String, String, Option<String>, String, Option<serde_json::Value>)>(
+        "SELECT j.title, j.company, j.location, j.url, a.package \
+         FROM applications a JOIN jobs j ON j.id = a.job_id \
+         WHERE a.id = $1 AND a.user_id = $2",
+    )
+    .bind(id)
+    .bind(auth.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((title, company, location, url, package)) = row else {
+        return Err(AppError::NotFound);
+    };
+    let approvals = sqlx::query_as::<_, (String, String)>(
+        "SELECT question, COALESCE(answer, proposed, '') FROM approvals \
+         WHERE application_id = $1 AND state = 'approved' ORDER BY created_at",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut kit = format!(
+        "# Apply by hand - {} @ {}\n\nURL: {}\nLocation: {}\n\n",
+        title, company, url, location.as_deref().unwrap_or("-")
+    );
+    kit.push_str("## Answers\n");
+    for (q, a) in &approvals {
+        kit.push_str(&format!("- **{}:** {}\n", q, a));
+    }
+    if let Some(p) = &package {
+        kit.push_str(&format!("\n## Package\n```json\n{}\n```\n", serde_json::to_string_pretty(p).unwrap_or_default()));
+    }
+    kit.push_str("\n## Checklist\n- [ ] Open the URL\n- [ ] Paste each answer\n- [ ] Attach the resume\n- [ ] Submit\n- [ ] Mark done in Career Island\n");
+    Ok(Json(json!({"kit": kit})))
+}
+
+/// POST /v1/apply-sessions/{id}/abandon: user closed the session without
+/// submitting - release the lease and return the app to ready_to_submit.
+async fn abandon(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(session): Path<Uuid>,
+) -> AppResult<StatusCode> {
+    let row = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT application_id, state FROM apply_sessions WHERE id = $1 AND user_id = $2",
+    )
+    .bind(session)
+    .bind(auth.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((app, sess_state)) = row else {
+        return Err(AppError::NotFound);
+    };
+    if sess_state != "open" {
+        return Err(AppError::Conflict("session is closed".into()));
+    }
+    sqlx::query("UPDATE apply_sessions SET state = 'abandoned', closed_at = now() WHERE id = $1")
+        .bind(session)
+        .execute(&state.db)
+        .await?;
+    sqlx::query("UPDATE applications SET status = 'ready_to_submit', updated_at = now() WHERE id = $1")
+        .bind(app)
+        .execute(&state.db)
+        .await?;
+    crate::events::emit(&state, auth.id, "application.updated", Some("application"), Some(app.to_string()), json!({"status": "ready_to_submit"})).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// POST /v1/applications/{id}/apply-session: ready_to_submit → submitting.

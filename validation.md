@@ -71,3 +71,15 @@
   before live streaming (verified with curl -N).
 - `GET /internal/metrics` returns queue/users/events counts.
 - `cargo test -p career-server`: 6 passed (requirements/evaluate units).
+
+## M2-M6 server + client pages
+
+- `career-server` lib + thin `main.rs` (M6 journey test needs lib access): builds clean.
+- `crates/server/tests/journey.rs`: 12-step E2E (signup -> prefs -> upsert -> prepare ->
+  approvals -> apply-session -> evidence -> events) passes against real Postgres.
+- Dashboard server pages (Overview, Applications, Approvals, Integrations, Agent,
+  History) + M2.8 Onboarding page: verified live with seeded demo data.
+- M5.1 ruling (wry-in-GPUI): **fallback taken** - the apply form opens in the default
+  browser via `cx.open_url`; the assisted surface is `apply_window.rs` (answers with
+  Copy buttons, evidence buttons) plus the M5.6 handoff kit endpoint
+  `GET /v1/applications/{id}/handoff` and `POST /v1/apply-sessions/{id}/abandon`.
