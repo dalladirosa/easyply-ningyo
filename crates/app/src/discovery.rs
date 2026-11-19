@@ -34,6 +34,11 @@ fn wait_for(running: bool, failed: bool, due: Duration, every: Duration) -> Opti
     }
 }
 
+fn pass_decision(running: bool, due: Duration, pending: bool) -> (bool, bool) {
+    let run = running && (pending || due.is_zero());
+    (run, pending && !run)
+}
+
 pub fn elapsed_label(seconds: u64) -> String {
     match seconds {
         0..60 => "just now".into(),
@@ -70,7 +75,9 @@ impl Discovery {
                         .setting(RESULT)?
                         .and_then(|s| s.split(',').next()?.parse().ok());
                     let delay = due_in(last, crate::popover::snapshot::now_secs(), every);
-                    if store.is_running()? && (force || delay.is_zero()) {
+                    let (run, pending) = pass_decision(store.is_running()?, delay, force);
+                    force = pending;
+                    if run {
                         state.store(true, Ordering::Relaxed);
                         let pass = run_pass(&store, &fetch, crate::popover::snapshot::now_secs());
                         state.store(false, Ordering::Relaxed);
@@ -115,7 +122,7 @@ impl Discovery {
                         Some(wait) => rx.recv_timeout(wait),
                         None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
-                    force = match message {
+                    force |= match message {
                         Ok(force) => force,
                         Err(RecvTimeoutError::Timeout) => failed,
                         Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -133,6 +140,23 @@ impl Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paused_force_is_preserved_until_resume_and_then_consumed() {
+        let hour = Duration::from_secs(3600);
+        let (run, pending) = pass_decision(false, hour, true);
+        assert!(!run);
+        assert!(pending);
+        let (run, pending) = pass_decision(false, hour, pending);
+        assert!(!run);
+        assert!(pending);
+        let (run, pending) = pass_decision(true, hour, pending);
+        assert!(run);
+        assert!(!pending);
+        assert_eq!(pass_decision(true, hour, pending), (false, false));
+        assert_eq!(pass_decision(true, Duration::ZERO, false), (true, false));
+        assert_eq!(pass_decision(false, Duration::ZERO, false), (false, false));
+    }
+
     #[test]
     fn waits_for_wake_when_paused_and_backs_off_after_failure() {
         let hour = Duration::from_secs(3600);
