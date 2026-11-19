@@ -294,4 +294,9 @@ impl Api {
     pub fn add_source(&self, url: &str) -> Result<Value, String> {
         self.json::<Value>("POST", "/v1/sources", Some(json!({"url": url})))
     }
+
+    /// `GET /v1/notifications` — unread notifications, newest first.
+    pub fn list_notifications(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/notifications", None)
+    }
 }

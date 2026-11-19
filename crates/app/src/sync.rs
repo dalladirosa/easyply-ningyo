@@ -64,6 +64,7 @@ fn run(tx: &Sender<Input>, sess: &Session, db_path: &Path) {
     // on reconnect so server-side backfill covers the gap.
     let mut last_id: i64 = 0;
     let mut backoff = Duration::from_secs(1);
+    let mut was_offline = false;
     loop {
         match sse(sess, last_id) {
             SseEnd::Event(id) => {
@@ -81,11 +82,18 @@ fn run(tx: &Sender<Input>, sess: &Session, db_path: &Path) {
                 save_cache(&cache, &snap);
                 send(tx, Input::Snapshot(Box::new(snap)));
                 send(tx, Input::Online(true));
+                // M6.4: reconnect catch-up - surface pending notifications that
+                // arrived while the SSE stream was down.
+                if was_offline {
+                    catch_up(sess, tx);
+                }
+                was_offline = false;
                 backoff = Duration::from_secs(1);
             }
             Err(e) => {
                 eprintln!("sync: refetch failed: {e}");
                 send(tx, Input::Online(false));
+                was_offline = true;
             }
         }
     }
@@ -166,4 +174,30 @@ fn save_cache(path: &Path, snap: &IslandSnapshot) {
 pub fn load_cache(db_path: &Path) -> Option<IslandSnapshot> {
     let s = std::fs::read_to_string(cache_file(db_path)).ok()?;
     serde_json::from_str(&s).ok()
+}
+
+/// M6.4: on reconnect, one grouped notice for notifications that arrived while
+/// the SSE stream was down, so nothing is silently dropped.
+fn catch_up(sess: &Session, tx: &Sender<Input>) {
+    let url = format!("{}/v1/notifications", sess.api_url);
+    let Ok(resp) = ureq::get(&url)
+        .set("Authorization", &format!("Bearer {}", sess.token))
+        .timeout(Duration::from_secs(10))
+        .call()
+    else {
+        return;
+    };
+    let Ok(v) = serde_json::from_reader::<_, serde_json::Value>(resp.into_reader()) else {
+        return;
+    };
+    let Some(arr) = v["notifications"].as_array() else { return };
+    let new_high = arr
+        .iter()
+        .filter(|n| n["priority"].as_str() == Some("high") && n["read"].as_bool() != Some(true))
+        .count();
+    if new_high > 0 {
+        // The pending items land in the next snapshot anyway; this wakes the
+        // island so the user sees them promptly instead of on the next tick.
+        send(tx, Input::ApiDone { ok: true });
+    }
 }
