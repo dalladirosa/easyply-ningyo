@@ -23,6 +23,16 @@ fn cli_validates_salary_and_modes() {
         vec!["rules", "set", "--currency", "IDR"],
         vec!["rules", "set", "--min-salary", "NaN", "--currency", "IDR"],
         vec!["rules", "set", "--mode", "invalid"],
+        vec!["rules", "set", "--min-salary-abroad", "10"],
+        vec!["rules", "set", "--abroad-currency", "USD"],
+        vec![
+            "rules",
+            "set",
+            "--min-salary-abroad",
+            "NaN",
+            "--abroad-currency",
+            "USD",
+        ],
     ] {
         assert!(!cli(&args).status.success());
     }
@@ -64,6 +74,12 @@ fn cli_round_trips_rules_and_watch_list() {
         "15000000",
         "--currency",
         "IDR",
+        "--min-salary-abroad",
+        "100000",
+        "--abroad-currency",
+        "USD",
+        "--prefer-remote",
+        "--prefer-relocation",
         "--skip",
         "Skip",
     ]);
@@ -73,6 +89,10 @@ fn cli_round_trips_rules_and_watch_list() {
     ] {
         assert!(rules.contains(value));
     }
+    assert!(rules.contains("100000"));
+    assert!(rules.contains("USD"));
+    assert!(rules.contains("prefer_remote: true"));
+    assert!(rules.contains("prefer_relocation: true"));
     run(&["watch", "add", "greenhouse", "demo", "--name", "Demo"]);
     assert!(run(&["watch", "list"]).contains("greenhouse demo Demo"));
     run(&["watch", "remove", "greenhouse", "demo"]);

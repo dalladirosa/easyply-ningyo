@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );";
 
 const COLUMNS: &str =
-    "id, company, role, status_json, match_pct, updated_at, submitted_at, acknowledged";
+    "id, company, role, status_json, match_pct, updated_at, submitted_at, acknowledged, priority";
 
 // Tagged string, not serde: `stage:<label>` or `needs:<resume label>|<key>|<prompt>`
 // where `\` and `|` inside key/prompt are backslash-escaped.
@@ -145,6 +145,7 @@ fn read_application(row: &Row) -> rusqlite::Result<Application> {
         updated_at: row.get(5)?,
         submitted_at: row.get(6)?,
         acknowledged: row.get::<_, i64>(7)? != 0,
+        priority: row.get(8)?,
     })
 }
 
@@ -166,10 +167,31 @@ impl Store {
         Store::init(Connection::open_in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Store, StoreError> {
+    fn init(mut conn: Connection) -> Result<Store, StoreError> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for (table, column, definition) in [
+            ("applications", "priority", "INTEGER NOT NULL DEFAULT 0"),
+            ("jobs", "relocation", "INTEGER NOT NULL DEFAULT 0"),
+            (
+                "jobs",
+                "salary_interval",
+                "TEXT NOT NULL DEFAULT 'per-year-salary'",
+            ),
+        ] {
+            let columns = tx
+                .prepare(&format!("PRAGMA table_info({table})"))?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()?;
+            if !columns.iter().any(|name| name == column) {
+                tx.execute_batch(&format!(
+                    "ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                ))?;
+            }
+        }
+        tx.commit()?;
         Ok(Store { conn })
     }
 
@@ -177,6 +199,8 @@ impl Store {
         let mut rules = Rules::default();
         let mut amount = None;
         let mut currency = String::new();
+        let mut abroad_amount = None;
+        let mut abroad_currency = String::new();
         let mut stmt = self
             .conn
             .prepare("SELECT kind, value FROM rules ORDER BY position")?;
@@ -195,10 +219,24 @@ impl Store {
                     )
                 }
                 "currency" => currency = value,
+                "abroad_amount" => {
+                    abroad_amount = Some(
+                        value
+                            .parse::<f64>()
+                            .map_err(|e| StoreError::Sql(e.to_string()))?,
+                    )
+                }
+                "abroad_currency" => abroad_currency = value,
+                "prefer_remote" => rules.prefer_remote = value == "1",
+                "prefer_relocation" => rules.prefer_relocation = value == "1",
                 _ => {}
             }
         }
         rules.min_salary = amount.map(|amount| Salary { amount, currency });
+        rules.min_salary_abroad = abroad_amount.map(|amount| Salary {
+            amount,
+            currency: abroad_currency,
+        });
         Ok(rules)
     }
 
@@ -229,6 +267,25 @@ impl Store {
             tx.execute(
                 "INSERT INTO rules VALUES ('currency', 0, ?1)",
                 [&salary.currency],
+            )?;
+        }
+        if let Some(salary) = &rules.min_salary_abroad {
+            tx.execute(
+                "INSERT INTO rules VALUES ('abroad_amount', 0, ?1)",
+                [salary.amount.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO rules VALUES ('abroad_currency', 0, ?1)",
+                [&salary.currency],
+            )?;
+        }
+        for (kind, enabled) in [
+            ("prefer_remote", rules.prefer_remote),
+            ("prefer_relocation", rules.prefer_relocation),
+        ] {
+            tx.execute(
+                "INSERT INTO rules VALUES (?1, 0, ?2)",
+                params![kind, if enabled { "1" } else { "0" }],
             )?;
         }
         tx.commit()?;
@@ -271,20 +328,27 @@ impl Store {
         now: i64,
     ) -> Result<Option<RecordedJob>, StoreError> {
         let tx = self.conn.unchecked_transaction()?;
-        let changed = tx.execute("INSERT INTO jobs (source, external_id, company, title, location, url, remote, salary_min, salary_max, salary_currency, found_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT(source, external_id) DO NOTHING", params![job.source.as_str(), job.external_id, job.company, job.title, job.location, job.url, job.remote, job.salary_min, job.salary_max, job.salary_currency, now])?;
+        let changed = tx.execute("INSERT INTO jobs (source, external_id, company, title, location, url, remote, salary_min, salary_max, salary_currency, found_at, relocation, salary_interval) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) ON CONFLICT(source, external_id) DO NOTHING", params![job.source.as_str(), job.external_id, job.company, job.title, job.location, job.url, job.remote, job.salary_min, job.salary_max, job.salary_currency, now, job.relocation, job.salary_interval.as_str()])?;
         if changed == 0 {
             return Ok(None);
         }
         let id = tx.last_insert_rowid();
         let application = match match_pct {
             Some(match_pct) => {
-                let app = self.insert(
+                let mut app = self.insert(
                     &NewApplication {
                         company: job.company.clone(),
                         role: job.title.clone(),
                         match_pct,
                     },
                     now,
+                )?;
+                let rules = self.rules()?;
+                app.priority = u8::from(rules.prefer_remote && job.remote)
+                    | (u8::from(rules.prefer_relocation && job.relocation) << 1);
+                tx.execute(
+                    "UPDATE applications SET priority=?1 WHERE id=?2",
+                    params![app.priority, app.id],
                 )?;
                 tx.execute(
                     "UPDATE jobs SET application_id=?1 WHERE id=?2",
@@ -320,11 +384,12 @@ impl Store {
             updated_at: now,
             submitted_at: None,
             acknowledged: false,
+            priority: 0,
         })
     }
 
     pub fn list(&self) -> Result<Vec<Application>, StoreError> {
-        let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY updated_at DESC, id DESC");
+        let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY (priority > 0) DESC, updated_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
         let mut rows = stmt.query([])?;
         let mut applications = Vec::new();

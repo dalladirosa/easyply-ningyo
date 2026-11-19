@@ -121,6 +121,7 @@ impl Status {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Application {
+    pub priority: u8,
     pub id: i64,
     pub company: String,
     pub role: String,

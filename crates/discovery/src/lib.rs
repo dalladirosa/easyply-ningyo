@@ -1,4 +1,4 @@
-use ningyo_core::{Posting, Rules, Source, Store, StoreError, Watch, WorkMode};
+use ningyo_core::{Posting, Rules, SalaryInterval, Source, Store, StoreError, Watch, WorkMode};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -9,6 +9,8 @@ struct GreenhouseFeed {
 
 #[derive(Deserialize)]
 struct GreenhouseJob {
+    #[serde(default)]
+    content: String,
     id: u64,
     title: String,
     absolute_url: String,
@@ -31,6 +33,16 @@ struct Metadata {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LeverJob {
+    #[serde(default)]
+    description_plain: String,
+    #[serde(default)]
+    additional_plain: String,
+    #[serde(default)]
+    opening_plain: String,
+    #[serde(default)]
+    description_body_plain: String,
+    #[serde(default)]
+    lists: Vec<LeverList>,
     id: String,
     text: String,
     hosted_url: String,
@@ -41,6 +53,14 @@ struct LeverJob {
 }
 
 #[derive(Deserialize)]
+struct LeverList {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    content: String,
+}
+
+#[derive(Deserialize)]
 struct LeverCategories {
     #[serde(default)]
     location: String,
@@ -48,9 +68,38 @@ struct LeverCategories {
 
 #[derive(Deserialize)]
 struct LeverSalary {
+    interval: Option<String>,
     min: Option<f64>,
     max: Option<f64>,
     currency: Option<String>,
+}
+
+pub fn has_relocation(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("relocation") || text.contains("relocate")
+}
+
+pub fn in_indonesia(job: &Posting) -> bool {
+    let location = job.location.to_lowercase();
+    job.salary_currency
+        .as_deref()
+        .is_some_and(|c| c.eq_ignore_ascii_case("IDR"))
+        || [
+            "indonesia",
+            "jakarta",
+            "bandung",
+            "surabaya",
+            "yogyakarta",
+            "bali",
+            "denpasar",
+            "medan",
+            "semarang",
+            "tangerang",
+            "bekasi",
+            "depok",
+        ]
+        .iter()
+        .any(|city| location.contains(city))
 }
 
 fn work_mode(location: &str, workplace: &str) -> WorkMode {
@@ -90,10 +139,12 @@ pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String>
                         location: job.location.name,
                         url: job.absolute_url,
                         remote: mode == WorkMode::Remote,
+                        relocation: has_relocation(&job.content),
                         mode,
                         salary_min: None,
                         salary_max: None,
                         salary_currency: None,
+                        salary_interval: SalaryInterval::Year,
                     }
                 })
                 .collect())
@@ -103,13 +154,31 @@ pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String>
             Ok(jobs
                 .into_iter()
                 .map(|job| {
+                    let relocation = [
+                        &job.description_plain,
+                        &job.additional_plain,
+                        &job.opening_plain,
+                        &job.description_body_plain,
+                    ]
+                    .into_iter()
+                    .any(|s| has_relocation(s))
+                        || job.lists.iter().any(|list| {
+                            has_relocation(&list.text) || has_relocation(&list.content)
+                        });
                     let mode = work_mode(
                         &job.categories.location,
                         job.workplace_type.as_deref().unwrap_or(""),
                     );
-                    let (salary_min, salary_max, salary_currency) = job
+                    let (salary_min, salary_max, salary_currency, salary_interval) = job
                         .salary_range
-                        .map(|s| (s.min, s.max, s.currency))
+                        .map(|s| {
+                            (
+                                s.min,
+                                s.max,
+                                s.currency,
+                                SalaryInterval::from_feed(s.interval.as_deref().unwrap_or("")),
+                            )
+                        })
                         .unwrap_or_default();
                     Posting {
                         source: watch.source,
@@ -119,10 +188,12 @@ pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String>
                         location: job.categories.location,
                         url: job.hosted_url,
                         remote: mode == WorkMode::Remote,
+                        relocation,
                         mode,
                         salary_min,
                         salary_max,
                         salary_currency,
+                        salary_interval,
                     }
                 })
                 .collect())
@@ -194,15 +265,26 @@ pub fn match_job(rules: &Rules, job: &Posting) -> MatchResult {
             (job.mode != WorkMode::Any).then_some(job.mode == rules.mode),
         );
     }
-    if let Some(min) = &rules.min_salary {
+    let domestic = in_indonesia(job);
+    let minimum = if domestic {
+        &rules.min_salary
+    } else {
+        &rules.min_salary_abroad
+    };
+    if let Some(min) = minimum {
         let salary = if job
             .salary_currency
             .as_deref()
             .is_some_and(|c| c.eq_ignore_ascii_case(&min.currency))
         {
-            job.salary_min
-                .or(job.salary_max)
-                .map(|amount| amount >= min.amount)
+            job.salary_min.or(job.salary_max).map(|amount| {
+                job.salary_interval.annual(amount)
+                    >= if domestic {
+                        SalaryInterval::Month.annual(min.amount)
+                    } else {
+                        min.amount
+                    }
+            })
         } else {
             None
         };

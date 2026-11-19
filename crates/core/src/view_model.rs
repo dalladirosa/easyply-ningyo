@@ -53,6 +53,7 @@ pub fn chip_for(status: &Status) -> Chip {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobRow {
+    pub priority: u8,
     pub id: i64,
     pub title: String,
     pub company: String,
@@ -71,6 +72,7 @@ impl PipelineVm {
         let rows = apps
             .iter()
             .map(|a| JobRow {
+                priority: a.priority,
                 id: a.id,
                 title: truncate(&a.role, TITLE_MAX_CHARS),
                 company: truncate(&a.company, COMPANY_MAX_CHARS),
@@ -135,6 +137,7 @@ mod tests {
             updated_at,
             submitted_at: None,
             acknowledged: false,
+            priority: 0,
         }
     }
 
@@ -186,12 +189,13 @@ mod tests {
 
     #[test]
     fn needs_you_vm_orders_oldest_first_and_counts_queue() {
-        let apps = [
+        let mut apps = [
             needs(1, 300),
             app(9, Status::InStage(Stage::Found), 1),
             needs(2, 100),
             needs(3, 200),
         ];
+        apps[0].priority = 3;
         let vm = NeedsYouVm::build(&apps);
         let first = vm.first.unwrap();
         assert_eq!(first.app_id, 2);

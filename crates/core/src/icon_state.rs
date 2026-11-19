@@ -55,6 +55,7 @@ mod tests {
             updated_at: 0,
             submitted_at: None,
             acknowledged: false,
+            priority: 0,
         }
     }
 

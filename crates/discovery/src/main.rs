@@ -40,6 +40,14 @@ enum RulesCommand {
         min_salary: Option<f64>,
         #[arg(long, requires = "min_salary")]
         currency: Option<String>,
+        #[arg(long, requires = "abroad_currency", value_parser = positive_amount)]
+        min_salary_abroad: Option<f64>,
+        #[arg(long, requires = "min_salary_abroad")]
+        abroad_currency: Option<String>,
+        #[arg(long)]
+        prefer_remote: bool,
+        #[arg(long)]
+        prefer_relocation: bool,
         #[arg(long)]
         skip: Vec<String>,
     },
@@ -95,6 +103,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 mode,
                 min_salary,
                 currency,
+                min_salary_abroad,
+                abroad_currency,
+                prefer_remote,
+                prefer_relocation,
                 skip,
             } => {
                 let rules = Rules {
@@ -106,6 +118,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         currency: currency.unwrap_or_default(),
                     }),
                     skipped_companies: skip,
+                    min_salary_abroad: min_salary_abroad.map(|amount| Salary {
+                        amount,
+                        currency: abroad_currency.unwrap_or_default(),
+                    }),
+                    prefer_remote,
+                    prefer_relocation,
                 };
                 store.set_rules(&rules)?;
                 println!("Rules saved");
