@@ -69,6 +69,48 @@ fn list_empty_is_ok() {
 }
 
 #[test]
+fn list_skips_invalid_rows_and_keeps_valid_rows_in_order() {
+    for (column, value) in [
+        ("status_json", "unknown"),
+        ("status_json", "stage:Unknown"),
+        ("status_json", "needs:Ready|missing-prompt"),
+        ("match_pct", "not a number"),
+    ] {
+        let store = Store::open_in_memory().unwrap();
+        let old = store.insert(&new_app(), 100).unwrap();
+        let bad = store.insert(&new_app(), 200).unwrap();
+        let newer = store.insert(&new_app(), 300).unwrap();
+        store
+            .conn
+            .execute(
+                &format!("UPDATE applications SET {column} = ?1 WHERE id = ?2"),
+                params![value, bad.id],
+            )
+            .unwrap();
+
+        assert_eq!(store.list().unwrap(), vec![newer, old], "{column}: {value}");
+    }
+}
+
+#[test]
+fn list_with_only_invalid_rows_is_empty() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert(&new_app(), 100).unwrap();
+    store
+        .conn
+        .execute("UPDATE applications SET status_json = 'unknown'", [])
+        .unwrap();
+    assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn list_propagates_query_errors() {
+    let store = Store::open_in_memory().unwrap();
+    store.conn.execute("DROP TABLE applications", []).unwrap();
+    assert!(matches!(store.list(), Err(StoreError::Sql(_))));
+}
+
+#[test]
 fn set_status_persists_needs_you_with_question() {
     let store = Store::open_in_memory().unwrap();
     let app = store.insert(&new_app(), 100).unwrap();

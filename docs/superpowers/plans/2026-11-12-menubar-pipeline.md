@@ -303,7 +303,7 @@ scripts/dev/glide.py                copy of spike/gpui-menubar/tools/glide.py
 ## Follow-ups after plan 1 (from the review ledger; nothing here blocks plan 1)
 
 **For plan 2 (profile, CV, agent writes rows):**
-- One undecodable status row makes `Store::list()` fail for every row (`store.rs`); make `list` skip-and-log bad rows.
+- [x] One undecodable status row makes `Store::list()` fail for every row (`store.rs`); make `list` skip-and-log bad rows.
 - Terminal-stage and `ask`/`with_outcome`-from-`NeedsYou` transitions in `model.rs` have no tests; precedence pairs in `icon_state` and most Idle statuses are untested.
 - Store read errors show "Pip is paused" in the popover (`snapshot.rs`); show an error state instead.
 - `Store::acknowledge` is never called, so an Interview keeps the icon green forever; decide what acknowledges good news (plan 4, Gmail status).

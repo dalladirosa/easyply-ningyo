@@ -189,8 +189,15 @@ impl Store {
     pub fn list(&self) -> Result<Vec<Application>, StoreError> {
         let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY updated_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], read_application)?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        let mut rows = stmt.query([])?;
+        let mut applications = Vec::new();
+        while let Some(row) = rows.next()? {
+            match read_application(row) {
+                Ok(application) => applications.push(application),
+                Err(err) => eprintln!("ningyo: skipping invalid application row: {err}"),
+            }
+        }
+        Ok(applications)
     }
 
     pub fn set_status(
