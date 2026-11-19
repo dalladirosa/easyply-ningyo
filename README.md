@@ -2,7 +2,8 @@
 
 A macOS menu bar app that tracks job applications: a tray icon whose state shows what the
 agent is doing, and a hover popover with the pipeline and any question that needs you.
-Rust, GPUI 0.2.2 and tray-icon. Early development: there is no agent yet, so the database starts empty unless seeded (see `NINGYO_SEED`).
+Rust, GPUI 0.2.2 and tray-icon. Early development: job discovery is available through the CLI;
+CV tailoring and submission are not built yet. The database starts empty unless seeded or populated by discovery.
 
 ## Build and run
 
@@ -43,6 +44,40 @@ dev instance started with `NINGYO_DB`, and never aim them at other apps.
   move the real pointer).
 
 Stop a dev instance with `pkill -x ningyo-app`.
+
+## Job discovery
+
+`ningyo-discover` checks a company watch list using public Greenhouse and Lever feeds,
+applies your rules deterministically, and saves matching jobs as **Found** applications.
+These rows appear in the popover when it reads the same database. It never submits applications.
+This is an explicit, one-shot pass, not a background scheduler; a paused Pip does no fetching.
+The aggregator/LinkedIn source and Rules tab UI come later (no LinkedIn scraping).
+
+```
+cargo build -p ningyo-discovery
+export NINGYO_DB="$HOME/ningyo-discovery-dev.sqlite3" # required, or pass --db <file>
+target/debug/ningyo-discover rules set --role engineer --location Jakarta --mode remote --min-salary 15000000 --currency IDR --skip Example
+target/debug/ningyo-discover rules show
+target/debug/ningyo-discover watch add greenhouse airbnb --name Airbnb
+target/debug/ningyo-discover watch add lever leverdemo --name "Lever demo"
+target/debug/ningyo-discover watch list
+target/debug/ningyo-discover run
+target/debug/ningyo-discover watch remove lever leverdemo
+```
+
+`rules set` replaces all rules; repeat `--role`, `--location` and `--skip` for lists.
+Empty rules accept all jobs. Unknown salary (including a different currency) passes but
+is not positively confirmed in the match percentage. Amounts use the feed's native pay
+period; no currency or hourly/annual conversion is performed. Only structured Lever pay
+is read, not salary text. Remote jobs pass a location rule only in `any` or `remote` mode.
+Unspecified workplace types cannot satisfy a specific work-mode rule.
+Each posting is recorded once per source/external ID, including nonmatches: changing rules
+does not rematch old postings. Counts show fetched postings, newly recorded postings and
+newly matched applications; one company's error does not stop the others.
+Use the app's documented database path explicitly only when you want real Found rows.
+
+Linux checks: `cargo test -p ningyo-core -p ningyo-discovery` and
+`cargo clippy -p ningyo-core -p ningyo-discovery --all-targets -- -D warnings`.
 
 ## Known limitations
 

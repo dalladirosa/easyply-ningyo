@@ -1,0 +1,89 @@
+use std::process::{Command, Output};
+
+fn cli(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ningyo-discover"))
+        .env_remove("NINGYO_DB")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cli_requires_explicit_nonempty_database() {
+    let output = cli(&["rules", "show"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--db or NINGYO_DB is required"));
+    assert!(!cli(&["--db", "", "run"]).status.success());
+}
+
+#[test]
+fn cli_validates_salary_and_modes() {
+    for args in [
+        vec!["rules", "set", "--min-salary", "10"],
+        vec!["rules", "set", "--currency", "IDR"],
+        vec!["rules", "set", "--min-salary", "NaN", "--currency", "IDR"],
+        vec!["rules", "set", "--mode", "invalid"],
+    ] {
+        assert!(!cli(&args).status.success());
+    }
+}
+
+#[test]
+fn cli_round_trips_rules_and_watch_list() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path =
+        std::env::temp_dir().join(format!("ningyo-cli-{}-{nonce}.sqlite3", std::process::id()));
+    let db = path.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let mut all = vec!["--db", db];
+        all.extend_from_slice(args);
+        let output = cli(&all);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(run(&["run"]).contains("0 fetched, 0 new, 0 matched"));
+    run(&[
+        "rules",
+        "set",
+        "--role",
+        "engineer",
+        "--role",
+        "designer",
+        "--location",
+        "Jakarta",
+        "--mode",
+        "remote",
+        "--min-salary",
+        "15000000",
+        "--currency",
+        "IDR",
+        "--skip",
+        "Skip",
+    ]);
+    let rules = run(&["rules", "show"]);
+    for value in [
+        "engineer", "designer", "Jakarta", "Remote", "15000000", "IDR", "Skip",
+    ] {
+        assert!(rules.contains(value));
+    }
+    run(&["watch", "add", "greenhouse", "demo", "--name", "Demo"]);
+    assert!(run(&["watch", "list"]).contains("greenhouse demo Demo"));
+    run(&["watch", "remove", "greenhouse", "demo"]);
+    assert!(run(&["watch", "list"]).is_empty());
+    run(&["rules", "set"]);
+    assert!(!run(&["rules", "show"]).contains("engineer"));
+    let output = Command::new(env!("CARGO_BIN_EXE_ningyo-discover"))
+        .env("NINGYO_DB", db)
+        .args(["rules", "show"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    std::fs::remove_file(path).unwrap();
+}
