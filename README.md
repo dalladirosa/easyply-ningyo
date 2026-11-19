@@ -2,7 +2,7 @@
 
 A macOS menu bar app that tracks job applications: a tray icon whose state shows what the
 agent is doing, and a hover popover with the pipeline and any question that needs you.
-Rust, GPUI 0.2.2 and tray-icon. Early development: job discovery is available through the CLI;
+Rust, GPUI 0.2.2 and tray-icon. Early development: job discovery runs in the app and through the CLI;
 CV tailoring and submission are not built yet. The database starts empty unless seeded or populated by discovery.
 
 ## Build and run
@@ -22,6 +22,8 @@ A file that is not a valid database (or fails `PRAGMA quick_check`) is renamed t
 `ningyo.sqlite3.corrupt-<unix time>` (a `-1`, `-2`, ... suffix if that exists) and a fresh store is created.
 
 ## Dev environment variables
+
+- `NINGYO_DISCOVERY_EVERY=<secs>`: positive discovery interval in seconds (default 3600).
 
 - `NINGYO_DB=<file>`: use this database (and put the lock next to it) instead of the real one.
   Always set it when experimenting. Set but empty is an error.
@@ -50,14 +52,17 @@ Stop a dev instance with `pkill -x ningyo-app`.
 `ningyo-discover` checks a company watch list using public Greenhouse and Lever feeds,
 applies your rules deterministically, and saves matching jobs as **Found** applications.
 These rows appear in the popover when it reads the same database. It never submits applications.
-This is an explicit, one-shot pass, not a background scheduler; a paused Pip does no fetching.
+The app checks hourly while awake, remembering the last finished pass across restarts.
+A fresh database is checked shortly after launch; a paused Pip does no fetching.
+The Rules tab shows the last result and offers **Check now**. Saving a board wakes discovery.
+The CLI remains an explicit, one-shot pass.
 The aggregator/LinkedIn source comes later (no LinkedIn scraping).
 
 Use the macOS popover's **Rules** tab to save job filters and manage the company watch list.
 Separate multiple role keywords, locations, or skipped companies with semicolons. Leave both
 salary fields blank to disable that filter. To add a company, choose Greenhouse or Lever and
 enter the board slug (for example, `airbnb` in `https://job-boards.greenhouse.io/airbnb`).
-These settings apply when `ningyo-discover run` uses the same database.
+These settings apply to the app and to `ningyo-discover run` using the same database.
 
 ```
 cargo build -p ningyo-discovery

@@ -52,6 +52,7 @@ pub fn register_fonts(cx: &App) {
 /// Flags the view raises for the shell's polling loop (both run on the main thread).
 #[derive(Default)]
 pub struct Signals {
+    pub discovery: Option<crate::discovery::Discovery>,
     /// A text field has focus: pointer-leave must not close the popover.
     pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
@@ -173,6 +174,9 @@ impl PopoverView {
         match self.store.set_running(next) {
             Ok(()) => {
                 self.snap.running = next;
+                if let Some(worker) = &self.signals.discovery {
+                    worker.wake(false);
+                }
                 self.signals.refresh.set(true); // repaint the tray icon now
             }
             Err(e) => eprintln!("popover: cannot save running flag: {e}"),
