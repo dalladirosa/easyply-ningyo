@@ -18,6 +18,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/events", get(events_sse))
+        .route("/v1/snapshot", get(get_snapshot))
         .route("/v1/tokens", post(issue_token))
         .merge(crate::profile_routes::routes())
         .with_state(state)
@@ -34,6 +35,15 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
 
 async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "ok": true }))
+}
+
+/// GET /v1/snapshot — the island's whole render model in one fetch.
+async fn get_snapshot(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+) -> AppResult<Json<serde_json::Value>> {
+    let snap = crate::snapshot::get(&state, auth.id).await?;
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }
 /// POST /v1/tokens { name?: string } → { token } (shown once).
 async fn issue_token(

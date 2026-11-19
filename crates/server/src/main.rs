@@ -16,6 +16,7 @@ mod extract;
 mod facts;
 mod imports;
 mod profile_routes;
+mod snapshot;
 mod routes;
 mod telemetry;
 mod workers;

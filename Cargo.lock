@@ -1053,9 +1053,11 @@ dependencies = [
  "objc2-service-management",
  "objc2-user-notifications",
  "rusqlite",
+ "security-framework",
  "serde",
  "serde_json",
  "tray-icon",
+ "ureq",
  "uuid",
 ]
 
@@ -1079,6 +1081,7 @@ dependencies = [
  "axum",
  "base64",
  "career-protocol",
+ "chrono",
  "clap",
  "futures",
  "pdf-extract",

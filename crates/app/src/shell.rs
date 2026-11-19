@@ -109,6 +109,11 @@ impl Shell {
         let _ = self.tx.send(input);
     }
 
+    /// Cloneable channel into the input pump (background threads post here).
+    pub fn input_sender(&self) -> Sender<Input> {
+        self.tx.clone()
+    }
+
     /// One pump beat: drain inputs, step the controller, apply effects.
     pub fn tick(&mut self, cx: &AsyncApp) {
         let now = Instant::now();
@@ -153,11 +158,17 @@ impl Shell {
         }
 
         let mut effects = Vec::new();
+        let mut pushed: Option<IslandSnapshot> = None;
         while let Ok(input) = self.rx.try_recv() {
             if let Input::Snapshot(snap) = &input {
                 self.snapshot = Some((**snap).clone());
+                pushed = Some((**snap).clone());
             }
             effects.extend(self.controller.step(input, now));
+        }
+        // Feed the live view the latest snapshot (background sync posts here).
+        if let Some(snap) = pushed {
+            self.set_view(cx, |v, _w, cx| v.set_snapshot(snap, cx));
         }
         for e in effects {
             self.apply(e, cx);

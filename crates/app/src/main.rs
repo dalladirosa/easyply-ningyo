@@ -13,6 +13,8 @@ mod l10n;
 mod migrate;
 mod notify;
 mod shell;
+mod session;
+mod sync;
 mod text_field;
 mod tray;
 mod tray_icon_art;
@@ -118,8 +120,21 @@ fn main() {
                 settings.hotkey_enabled,
             );
 
-            // First snapshot before the first tick so the tray + panel paint immediately.
-            let first = initial_snapshot();
+            // M2.7: background sync keeps the snapshot fresh when a session
+            // resolves (token in env/keychain/file). Settings live behind an
+            // RwLock so a later server_url change propagates.
+            let sync_settings = std::sync::Arc::new(std::sync::RwLock::new(settings.clone()));
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            sync::start(
+                shell.input_sender(),
+                sync_settings,
+                path.clone(),
+                home,
+            );
+
+            // First snapshot before the first tick so the tray + panel paint
+            // immediately: cached server state when present, else the demo.
+            let first = sync::load_cache(&path).unwrap_or_else(initial_snapshot);
             shell.snapshot = Some(first.clone());
             shell.send(island::Input::Snapshot(Box::new(first)));
 
