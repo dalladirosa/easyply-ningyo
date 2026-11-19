@@ -54,6 +54,7 @@ pub async fn emit(
     kind: &str,
     entity_kind: Option<&str>,
     entity_id: Option<String>,
+    payload: serde_json::Value,
 ) -> crate::error::AppResult<i64> {
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO events (user_id, kind, entity_kind, entity_id, payload) \
@@ -63,7 +64,7 @@ pub async fn emit(
     .bind(kind)
     .bind(entity_kind)
     .bind(&entity_id)
-    .bind(serde_json::json!({}))
+    .bind(&payload)
     .fetch_one(&state.db)
     .await?;
     state.events.publish(user, seq, kind, entity_id);

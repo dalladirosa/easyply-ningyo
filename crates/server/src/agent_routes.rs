@@ -54,7 +54,7 @@ async fn set_paused(
     .bind(body.paused)
     .execute(&state.db)
     .await?;
-    crate::events::emit(&state, auth.id, "agent.paused", Some("agent"), None).await?;
+    crate::events::emit(&state, auth.id, "agent.paused", Some("agent"), None, serde_json::json!({"paused": body.paused})).await?;
     Ok(Json(json!({ "paused": body.paused })))
 }
 
@@ -134,7 +134,7 @@ async fn set_status(
         )));
     }
     crate::jobs::set_status(&state.db, auth.id, app, &body.status).await?;
-    crate::events::emit(&state, auth.id, "application.updated", Some("application"), Some(app.to_string()))
+    crate::events::emit(&state, auth.id, "application.updated", Some("application"), Some(app.to_string()), serde_json::json!({"status": body.status}))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -52,8 +52,8 @@ pub struct FixtureProvider;
 #[async_trait]
 impl Provider for FixtureProvider {
     async fn complete(&self, system: &str, user: &str) -> AppResult<Completion> {
-        // Deterministic, schema-valid output the extract parser accepts. The candidates
-        // embed the corpus length so tests can distinguish calls without a network.
+        // Deterministic, schema-valid output per prompt family. Answers embed the
+        // prompt sizes so tests can distinguish calls without a network.
         let text = if system.contains("career facts") {
             let tag = user.len() % 97;
             format!(
@@ -65,6 +65,12 @@ impl Provider for FixtureProvider {
                   {{"kind":"bullet","text":"Shipped the fixture pipeline","role":{{"org":"Fixture Co","title":"Senior Engineer","dates":"2020-2024"}}}}
                 ]}}"#
             )
+        } else if system.contains("job posting") {
+            // M3.3 requirements extraction.
+            r#"{"skills":["rust","postgres"],"seniority":"staff","salary":"$200k","location":"SF","remote":true,"visa":false,"exclusions":[]}"#.to_string()
+        } else if system.contains("0-100") || system.contains("Score how well") {
+            // M3.4 evaluation: deterministic good-but-not-perfect fit.
+            r#"{"score":72,"eligible":true,"reasons":["rust and postgres match the stack","staff seniority fits"]}"#.to_string()
         } else {
             format!("fixture(system={}b user={}b)", system.len(), user.len())
         };

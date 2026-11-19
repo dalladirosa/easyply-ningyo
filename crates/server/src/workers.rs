@@ -66,7 +66,7 @@ async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
     match task.kind.as_str() {
         "discovery" => {
             crate::events::emit(state, task.user_id, "discovery.finished",
-                Some("agent"), None).await?;
+                Some("agent"), None, serde_json::json!({})).await?;
             Ok(())
         }
         "fetch_job" => {
@@ -78,8 +78,15 @@ async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
                 .unwrap_or_default()
                 .to_string();
             crate::events::emit(state, task.user_id, "job.fetched",
-                Some("job"), Some(job)).await?;
+                Some("job"), Some(job), serde_json::json!({})).await?;
             Ok(())
+        }
+        k if k.starts_with("evaluate:") => {
+            let app: uuid::Uuid = k
+                .strip_prefix("evaluate:")
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .ok_or_else(|| anyhow::anyhow!("bad evaluate task kind {k}"))?;
+            crate::evaluate::run(state, task.user_id, app).await.map_err(|e| anyhow::anyhow!(e))
         }
         other => anyhow::bail!("no handler for task kind '{other}'"),
     }
