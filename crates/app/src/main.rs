@@ -13,6 +13,7 @@ mod hotkey;
 mod hover;
 mod instance;
 mod dashboard;
+mod migrate;
 mod popover;
 
 mod shell_settings;
@@ -68,6 +69,15 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     // Only the default app directory may be tightened; a dev override may sit in any directory.
     let tighten = source == DbSource::Default;
+    let migrated = tighten && {
+        match migrate::run(path, std::env::var_os("HOME").as_deref()) {
+            Ok(done) => done,
+            Err(e) => {
+                eprintln!("career-island: could not copy Ningyo data: {:?}", e.kind());
+                false
+            }
+        }
+    };
     let lock = instance::acquire_instance_lock(dir, tighten).unwrap_or_else(|e| {
         eprintln!("career-island: {e} (lock in {}); exiting", dir.display());
         std::process::exit(1);
@@ -77,6 +87,9 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
         eprintln!("cannot open {}: {e}", path.display());
         std::process::exit(1);
     });
+    if migrated {
+        let _ = store.set_setting("migrated_from_ningyo", &now.to_string());
+    }
     (Rc::new(store), lock)
 }
 
