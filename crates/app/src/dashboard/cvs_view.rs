@@ -2,7 +2,7 @@
 
 use super::cvs_page::{CvsPage, Field};
 use super::profile_view::{button, field_box};
-use crate::popover::theme;
+use crate::dashboard::theme;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, Stateful, Window};
 

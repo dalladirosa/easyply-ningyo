@@ -4,7 +4,7 @@ use super::profile_model::{RowKind, RowVm};
 use super::profile_page::ProfilePage;
 use super::profile_state::{Field, Panel, Task};
 use super::DashboardPage;
-use crate::popover::theme;
+use crate::dashboard::theme;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, Stateful, Window};
 use career_core::profile::FactId;

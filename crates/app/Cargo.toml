@@ -6,12 +6,25 @@ edition = "2021"
 [dependencies]
 career-core = { path = "../core" }
 career-agent = { path = "../agent" }
+career-protocol = { path = "../protocol" }
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 tray-icon = "=0.26.1"
+muda = "=0.21.2"
 global-hotkey = "=0.10.0"
+async-channel = "=2.3.1"
 core-graphics = "0.24"
+core-foundation = "0.10"
 libc = "0.2"
+serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
+uuid = { version = "1", features = ["serde", "v4"] }
+chrono = "0.4"
+block2 = "=0.6.2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-user-notifications = "0.3"
+objc2-service-management = "0.3"
 
 [dev-dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }

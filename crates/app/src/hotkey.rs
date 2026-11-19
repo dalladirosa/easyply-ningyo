@@ -1,9 +1,8 @@
-//! A global hotkey that opens the popover when the menu bar icon is hidden behind the notch.
+//! A global hotkey that opens the island when the menu bar icon is hidden behind the notch.
 
 use crate::hover::Zone;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use std::time::{Duration, Instant};
 
 /// For the README and logs.
 pub const LABEL: &str = "Control+Option+P";
@@ -41,22 +40,17 @@ impl Hotkey {
     }
 }
 
-/// A popover opened by the hotkey stays put this long unless the pointer enters it first.
-pub const PEEK: Duration = Duration::from_secs(6);
-
-#[derive(Debug, Clone, Copy)]
-pub struct Peek {
-    pub opened: Instant,
-    pub entered: bool,
+/// Registers or drops the global hotkey to match the stored setting. Dropping the `Hotkey`
+/// unregisters it (global-hotkey's manager unregisters on drop). Must run on the main thread.
+pub fn sync(enabled: bool, current: Option<Hotkey>) -> Option<Hotkey> {
+    match (enabled, current) {
+        (true, None) => Hotkey::register(),
+        (true, held) => held,
+        (false, _) => None,
+    }
 }
 
-/// True once a hotkey-opened popover should obey the normal hover rules: the pointer has been
-/// inside it, or the peek ran out.
-pub fn peek_over(peek: Peek, now: Instant) -> bool {
-    peek.entered || now.saturating_duration_since(peek.opened) >= PEEK
-}
-
-/// Stand-in icon rectangle at the right end of the menu bar, used to place the popover when the
+/// Stand-in icon rectangle at the right end of the menu bar, used to place the island when the
 /// real icon's position is unknown (it has never been hovered).
 pub fn fallback_icon(screen_width: Option<f32>) -> Zone {
     let right = screen_width.unwrap_or(1440.0) - 24.0;
@@ -71,24 +65,6 @@ pub fn fallback_icon(screen_width: Option<f32>) -> Zone {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn peek_ends_when_entered_or_timed_out() {
-        let opened = Instant::now();
-        let fresh = Peek {
-            opened,
-            entered: false,
-        };
-        assert!(!peek_over(fresh, opened + Duration::from_secs(1)));
-        assert!(peek_over(fresh, opened + PEEK));
-        assert!(peek_over(
-            Peek {
-                entered: true,
-                ..fresh
-            },
-            opened
-        ));
-    }
 
     #[test]
     fn fallback_sits_at_the_right_end_under_the_menu_bar() {

@@ -1,5 +1,6 @@
 //! The dashboard window: a normal window with a side menu (Profile, CVs, Connection).
 
+pub mod theme;
 mod connection;
 mod connection_page;
 mod cv_preview;
@@ -17,7 +18,8 @@ mod profile_review;
 mod profile_state;
 mod profile_view;
 
-use crate::popover::{font_name, theme, Signals};
+use crate::island::font_name;
+use career_agent::secret::{key_from_env, keychain};
 use connection_page::ConnectionPage;
 use cvs_page::CvsPage;
 use gpui::{
@@ -44,6 +46,48 @@ impl DashboardPage {
             DashboardPage::Profile => "Profile",
             DashboardPage::Cvs => "CVs",
             DashboardPage::Connection => "Connection",
+        }
+    }
+}
+
+/// Shell-side signals the dashboard raises; the shell reads them on its tick.
+pub(crate) struct Signals {
+    /// A page asked to open its own window (pre-M2: a Cell the shell polls).
+    pub open_dashboard: std::cell::Cell<Option<DashboardPage>>,
+    /// The last answer of the background key check, so a page starts from it.
+    pub key_known: std::cell::Cell<Option<bool>>,
+}
+
+/// Where the model key comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeySource {
+    Keychain,
+    Env,
+    None,
+}
+
+/// Which source holds a key (Keychain first, then the environment). Only the source leaves; the
+/// key itself is dropped here. A Keychain error counts as no key and logs only its status code.
+pub(crate) fn key_source() -> KeySource {
+    match keychain::load() {
+        Ok(Some(_)) => return KeySource::Keychain,
+        Ok(None) => {}
+        Err(e) => eprintln!("dashboard: {e}"),
+    }
+    if key_from_env().is_some() {
+        KeySource::Env
+    } else {
+        KeySource::None
+    }
+}
+
+/// Seconds since the epoch, for file names and timestamps.
+pub fn now_secs() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => {
+            eprintln!("clock is before 1970: {e}");
+            0
         }
     }
 }

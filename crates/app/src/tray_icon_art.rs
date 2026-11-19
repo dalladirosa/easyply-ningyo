@@ -1,7 +1,7 @@
 //! Menu bar icon art: per-pixel signed-distance drawing, no image crates.
 //! Everything is computed in unit space (0..1, y down) and scaled by `size_px`.
 
-use career_core::IconState;
+use crate::island::title::TrayVisual;
 use std::f32::consts::TAU;
 
 const ORANGE: [f32; 3] = [255.0, 154.0, 60.0];
@@ -18,7 +18,7 @@ const RING_STEPS: u32 = 12;
 const RING_SWEEP: f32 = 0.75 * TAU;
 
 /// Straight-alpha RGBA, `size_px * size_px * 4` bytes.
-pub fn render_icon(state: IconState, size_px: u32, frame: u32) -> Vec<u8> {
+pub fn render_icon(state: TrayVisual, size_px: u32, frame: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((size_px * size_px * 4) as usize);
     for y in 0..size_px {
         for x in 0..size_px {
@@ -32,21 +32,21 @@ pub fn render_icon(state: IconState, size_px: u32, frame: u32) -> Vec<u8> {
     out
 }
 
-fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
+fn pixel(state: TrayVisual, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
     let mut c = [0.0_f32; 4];
     match state {
-        IconState::Idle => paint(
+        TrayVisual::Idle => paint(
             &mut c,
             outline(plane_sd(p, 0.9), 2.0 / px),
             TEMPLATE_BLACK,
             px,
         ),
-        IconState::Working => {
+        TrayVisual::Working => {
             let start = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
             paint(&mut c, plane_sd(p, 0.55), DARK_GREY, px);
             paint(&mut c, ring_sd(p, start), ORANGE, px);
         }
-        IconState::NeedsYou(n) => {
+        TrayVisual::NeedsYou(n) => {
             paint(&mut c, square_sd(p), ORANGE, px);
             paint(&mut c, outline(plane_sd(p, 0.6), 2.0 / px), INK, px);
             if n > 0 {
@@ -60,9 +60,18 @@ fn pixel(state: IconState, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
                 );
             }
         }
-        IconState::GoodNews => {
+        TrayVisual::Good => {
             paint(&mut c, square_sd(p), GREEN, px);
             paint(&mut c, outline(plane_sd(p, 0.6), 2.0 / px), INK, px);
+        }
+        TrayVisual::Error => {
+            paint(&mut c, square_sd(p), RED, px);
+            // A black "!" : stem plus dot.
+            let stem = (p.0 - 0.5).abs() - 0.045
+                + ((p.1 - 0.44).abs() - 0.16).max(0.0)
+                + if p.1 > 0.60 { 1.0 } else { 0.0 };
+            paint(&mut c, stem, INK, px);
+            paint(&mut c, dist(p, (0.5, 0.70)) - 0.05, INK, px);
         }
     }
     [
@@ -141,11 +150,11 @@ fn segment_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 mod tests {
     use super::*;
 
-    const ALL: [IconState; 4] = [
-        IconState::Idle,
-        IconState::Working,
-        IconState::NeedsYou(2),
-        IconState::GoodNews,
+    const ALL: [TrayVisual; 4] = [
+        TrayVisual::Idle,
+        TrayVisual::Working,
+        TrayVisual::NeedsYou(2),
+        TrayVisual::Good,
     ];
 
     fn px(buf: &[u8], size: u32, x: u32, y: u32) -> [u8; 4] {
@@ -162,7 +171,7 @@ mod tests {
 
     #[test]
     fn needs_you_has_orange_centre_and_badge() {
-        let buf = render_icon(IconState::NeedsYou(2), 36, 0);
+        let buf = render_icon(TrayVisual::NeedsYou(2), 36, 0);
         let centre = px(&buf, 36, 18, 18);
         assert_eq!(centre[0], 255);
         assert!(centre[1].abs_diff(154) <= 20, "centre {centre:?}");
@@ -175,14 +184,14 @@ mod tests {
 
     #[test]
     fn good_news_centre_is_green() {
-        let buf = render_icon(IconState::GoodNews, 36, 0);
+        let buf = render_icon(TrayVisual::Good, 36, 0);
         let c = px(&buf, 36, 18, 18);
         assert!(c[1] > c[0] && c[1] > c[2] && c[3] == 255, "centre {c:?}");
     }
 
     #[test]
     fn idle_corners_are_transparent() {
-        let buf = render_icon(IconState::Idle, 36, 0);
+        let buf = render_icon(TrayVisual::Idle, 36, 0);
         for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
             assert_eq!(px(&buf, 36, x, y)[3], 0, "corner ({x},{y})");
         }
@@ -190,22 +199,22 @@ mod tests {
 
     #[test]
     fn idle_has_an_opaque_pixel() {
-        let buf = render_icon(IconState::Idle, 36, 0);
+        let buf = render_icon(TrayVisual::Idle, 36, 0);
         assert!(buf.chunks(4).any(|p| p[3] == 255), "no opaque pixel");
     }
 
     #[test]
     fn needs_you_frames_differ() {
         assert_ne!(
-            render_icon(IconState::NeedsYou(1), 36, 0),
-            render_icon(IconState::NeedsYou(1), 36, 6)
+            render_icon(TrayVisual::NeedsYou(1), 36, 0),
+            render_icon(TrayVisual::NeedsYou(1), 36, 6)
         );
     }
 
     #[test]
     fn needs_you_centre_orange_every_frame() {
         for frame in 0..12 {
-            let c = px(&render_icon(IconState::NeedsYou(1), 36, frame), 36, 18, 18);
+            let c = px(&render_icon(TrayVisual::NeedsYou(1), 36, frame), 36, 18, 18);
             assert!(
                 c[0] == 255 && c[1].abs_diff(154) <= 20 && c[3] == 255,
                 "frame {frame}: {c:?}"
@@ -216,8 +225,8 @@ mod tests {
     #[test]
     fn working_frames_differ() {
         assert_ne!(
-            render_icon(IconState::Working, 36, 0),
-            render_icon(IconState::Working, 36, 3)
+            render_icon(TrayVisual::Working, 36, 0),
+            render_icon(TrayVisual::Working, 36, 3)
         );
     }
 }

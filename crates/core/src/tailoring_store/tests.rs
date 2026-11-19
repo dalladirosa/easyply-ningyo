@@ -27,7 +27,6 @@ fn tailoring_round_trip_and_not_in_applications() {
     assert_eq!(t.cv, None);
     assert!(t.removed.is_empty() && t.skipped.is_empty());
     assert_eq!(s.tailoring(t.id).unwrap(), t);
-    assert!(s.list().unwrap().is_empty());
 
     let updated = Tailoring {
         cv: Some(TailoredCv {
@@ -49,7 +48,6 @@ fn tailoring_round_trip_and_not_in_applications() {
     };
     s.update_tailoring(&updated).unwrap();
     assert_eq!(s.tailoring(t.id).unwrap(), updated);
-    assert!(s.list().unwrap().is_empty());
 
     s.delete_tailoring(t.id).unwrap();
     assert_eq!(s.tailoring(t.id), Err(StoreError::NotFound(t.id)));

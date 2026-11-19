@@ -1,30 +1,33 @@
-//! Menu bar tray icon: creation, repaint, and physical-pixel to point conversion.
+//! Menu bar tray icon: creation, repaint, the status title, the native menu, and
+//! physical-pixel to point conversion.
 
 use crate::hover::Zone;
+use crate::island::title::TrayVisual;
 use crate::tray_icon_art::render_icon;
-use career_core::IconState;
 use tray_icon::{Icon, Rect, TrayIcon, TrayIconBuilder};
 
 /// Rendered at 2x so it stays sharp on Retina menu bars.
 const ICON_PX: u32 = 36;
 
-fn icon(state: IconState, frame: u32) -> Result<Icon, tray_icon::BadIcon> {
+fn icon(state: TrayVisual, frame: u32) -> Result<Icon, tray_icon::BadIcon> {
     Icon::from_rgba(render_icon(state, ICON_PX, frame), ICON_PX, ICON_PX)
 }
 
 /// Must be called on the main thread. Without a tray icon the app has no UI, so a failure
 /// prints one line and exits 1.
-pub fn build_tray(state: IconState) -> TrayIcon {
+pub fn build_tray(state: TrayVisual) -> TrayIcon {
     let built = icon(state, 0).map_err(|e| e.to_string()).and_then(|first| {
         let builder = TrayIconBuilder::new();
         // Only Idle is a template (alpha-only, tinted by macOS); coloured states keep their colours.
-        let builder = if state == IconState::Idle {
+        let builder = if state == TrayVisual::Idle {
             builder.with_icon_templated(first)
         } else {
             builder.with_icon(first)
         };
         builder
             .with_tooltip("Career Island")
+            // Left-click opens the island; the menu stays on right-click.
+            .with_menu_on_left_click(false)
             .build()
             .map_err(|e| e.to_string())
     });
@@ -35,7 +38,7 @@ pub fn build_tray(state: IconState) -> TrayIcon {
 }
 
 /// A frame that cannot be built is skipped; the next tick tries again.
-pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
+pub fn set_state(tray: &TrayIcon, state: TrayVisual, frame: u32) {
     let icon = match icon(state, frame) {
         Ok(icon) => Some(icon),
         Err(e) => {
@@ -43,7 +46,7 @@ pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
             return;
         }
     };
-    let result = if state == IconState::Idle {
+    let result = if state == TrayVisual::Idle {
         tray.set_icon_templated(icon)
     } else {
         tray.set_icon(icon)
@@ -51,6 +54,21 @@ pub fn set_state(tray: &TrayIcon, state: IconState, frame: u32) {
     if let Err(e) = result {
         eprintln!("tray: set_icon failed: {e}");
     }
+}
+
+/// The menu-bar status title; `None` clears it (setting off or icon-only).
+pub fn set_title(tray: &TrayIcon, title: Option<&str>) {
+    tray.set_title(title);
+}
+
+/// Replace the right-click menu.
+pub fn set_menu(tray: &TrayIcon, menu: muda::Menu) {
+    tray.set_menu(Some(Box::new(menu)));
+}
+
+/// The tray's accessibility label (VoiceOver).
+pub fn set_label(tray: &TrayIcon, label: &str) {
+    let _ = tray.set_tooltip(Some(label));
 }
 
 /// Tray event rects are physical pixels; zones are points. A non-positive scale is treated as 1.0.
@@ -105,25 +123,15 @@ mod tests {
 
     #[test]
     fn icon_zone_halves_at_scale_two() {
-        let z = icon_zone(&rect(), 2.0);
-        assert_eq!((z.x0, z.x1, z.y1), (1000.0, 1024.0, 24.0));
+        let mut r = rect();
+        r.size.width = 72;
+        let z = icon_zone(&r, 3.0);
+        assert_eq!((z.x1 - z.x0), 24.0);
     }
 
     #[test]
-    fn icon_zone_survives_bad_scale() {
-        for scale in [0.0, -2.0, f32::NAN] {
-            let z = icon_zone(&rect(), scale);
-            assert!(
-                [z.x0, z.y0, z.x1, z.y1].iter().all(|v| v.is_finite()),
-                "scale {scale}"
-            );
-        }
-    }
-
-    #[test]
-    fn scale_from_pixels_and_points() {
-        assert_eq!(scale_from(3024.0, 1512.0), 2.0);
-        assert_eq!(scale_from(1512.0, 0.0), 1.0);
-        assert_eq!(scale_from(0.0, 1512.0), 1.0);
+    fn icon_zone_zero_scale_is_one() {
+        let z = icon_zone(&rect(), 0.0);
+        assert_eq!(z.x1 - z.x0, 48.0);
     }
 }

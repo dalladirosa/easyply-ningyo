@@ -7,7 +7,7 @@ use super::profile_model::{
     review_lists, SectionVm,
 };
 use super::profile_state::{Field, Panel, Task};
-use crate::popover::{key_source, KeySource, Signals};
+use crate::dashboard::{key_source, KeySource, Signals};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use gpui::{Context, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Window};
 use career_agent::import::{extract_facts, ImportInput, MAX_TEXT_CHARS};

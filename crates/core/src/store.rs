@@ -1,10 +1,6 @@
-use crate::model::{Application, NewApplication, Stage, Status};
-use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row};
+use rusqlite::{Connection, ErrorCode, OptionalExtension};
 use std::fmt;
 use std::path::{Path, PathBuf};
-
-mod status_codec;
-use status_codec::{decode_status, encode_status};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -39,16 +35,6 @@ impl From<rusqlite::Error> for StoreError {
 }
 
 const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS applications (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    company TEXT NOT NULL,
-    role TEXT NOT NULL,
-    status_json TEXT NOT NULL,
-    match_pct INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    submitted_at INTEGER,
-    acknowledged INTEGER NOT NULL DEFAULT 0
-);
 CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS facts (
@@ -76,26 +62,6 @@ CREATE TABLE IF NOT EXISTS tailorings (
     removed_json TEXT NOT NULL,
     skipped_json TEXT NOT NULL
 );";
-
-const COLUMNS: &str =
-    "id, company, role, status_json, match_pct, updated_at, submitted_at, acknowledged";
-
-fn read_application(row: &Row) -> rusqlite::Result<Application> {
-    let raw: String = row.get(3)?;
-    let status = decode_status(&raw).map_err(|msg| {
-        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, msg.into())
-    })?;
-    Ok(Application {
-        id: row.get(0)?,
-        company: row.get(1)?,
-        role: row.get(2)?,
-        status,
-        match_pct: row.get(4)?,
-        updated_at: row.get(5)?,
-        submitted_at: row.get(6)?,
-        acknowledged: row.get::<_, i64>(7)? != 0,
-    })
-}
 
 /// Stores made before `facts.answers` existed get the column.
 fn add_answers_column(conn: &Connection) -> Result<(), StoreError> {
@@ -141,77 +107,6 @@ impl Store {
         Ok(Store { conn })
     }
 
-    pub fn insert(&self, new: &NewApplication, now: i64) -> Result<Application, StoreError> {
-        let status = Status::InStage(Stage::Found);
-        self.conn.execute(
-            "INSERT INTO applications (company, role, status_json, match_pct, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                new.company,
-                new.role,
-                encode_status(&status),
-                new.match_pct,
-                now
-            ],
-        )?;
-        Ok(Application {
-            id: self.conn.last_insert_rowid(),
-            company: new.company.clone(),
-            role: new.role.clone(),
-            status,
-            match_pct: new.match_pct,
-            updated_at: now,
-            submitted_at: None,
-            acknowledged: false,
-        })
-    }
-
-    pub fn list(&self) -> Result<Vec<Application>, StoreError> {
-        let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY updated_at DESC, id DESC");
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, read_application(row))))?;
-        let mut apps = Vec::new();
-        for row in rows {
-            match row? {
-                (_, Ok(app)) => apps.push(app),
-                (id, Err(rusqlite::Error::FromSqlConversionFailure(..))) => {
-                    eprintln!("store: skipped application {id}: undecodable status");
-                }
-                (_, Err(e)) => return Err(e.into()),
-            }
-        }
-        Ok(apps)
-    }
-
-    pub fn set_status(
-        &self,
-        id: i64,
-        status: &Status,
-        now: i64,
-    ) -> Result<Application, StoreError> {
-        let is_submitted = *status == Status::InStage(Stage::Submitted);
-        let changed = self.conn.execute(
-            "UPDATE applications SET status_json = ?1, updated_at = ?2,
-             submitted_at = CASE WHEN ?3 THEN COALESCE(submitted_at, ?2) ELSE submitted_at END
-             WHERE id = ?4",
-            params![encode_status(status), now, is_submitted, id],
-        )?;
-        if changed == 0 {
-            return Err(StoreError::NotFound(id));
-        }
-        let sql = format!("SELECT {COLUMNS} FROM applications WHERE id = ?1");
-        Ok(self.conn.query_row(&sql, [id], read_application)?)
-    }
-
-    pub fn acknowledge(&self, id: i64) -> Result<(), StoreError> {
-        match self.conn.execute(
-            "UPDATE applications SET acknowledged = 1 WHERE id = ?1",
-            [id],
-        )? {
-            0 => Err(StoreError::NotFound(id)),
-            _ => Ok(()),
-        }
-    }
 
     pub fn save_answer(&self, key: &str, value: &str) -> Result<(), StoreError> {
         self.conn.execute(

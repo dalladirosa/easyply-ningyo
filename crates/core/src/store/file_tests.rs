@@ -1,6 +1,6 @@
 //! Store tests that touch files and folders: permissions and corrupt copies.
 
-use super::tests::{new_app, TempDir};
+use super::tests::TempDir;
 use super::*;
 
 fn mode(path: &Path) -> u32 {
@@ -60,23 +60,6 @@ fn symlinked_dir_is_not_tightened() {
 }
 
 #[test]
-fn list_skips_undecodable_rows() {
-    let store = Store::open_in_memory().unwrap();
-    let a = store.insert(&new_app(), 1).unwrap();
-    let b = store.insert(&new_app(), 2).unwrap();
-    store
-        .conn
-        .execute(
-            "UPDATE applications SET status_json = 'garbage' WHERE id = ?1",
-            [b.id],
-        )
-        .unwrap();
-    let apps = store.list().unwrap();
-    assert_eq!(apps.len(), 1);
-    assert_eq!(apps[0].id, a.id);
-}
-
-#[test]
 fn new_db_file_is_0600() {
     let dir = TempDir::new("newdb");
     let path = dir.0.join("fresh.db");
@@ -85,12 +68,12 @@ fn new_db_file_is_0600() {
 }
 
 #[test]
-fn db_file_is_0600() {
+fn db_file_stays_0600_after_writes() {
     let dir = TempDir::new("dbmode");
     let path = dir.0.join("store.db");
     open_or_reset(&path, 1, false)
         .unwrap()
-        .insert(&new_app(), 1)
+        .set_setting("k", "v")
         .unwrap();
     assert_eq!(mode(&path), 0o600);
 }

@@ -1,40 +1,70 @@
 //! Typed settings kept as plain strings in the store's `settings` table.
 
 use crate::store::{Store, StoreError};
-use crate::summary::DEFAULT_GOAL;
-use std::ops::RangeInclusive;
 
-pub const GOAL_RANGE: RangeInclusive<u32> = 1..=100;
 pub const DEFAULT_BASE_URL: &str = "https://api.commandcode.ai/provider/v1";
 // Command Code id for GLM 5.3 Flash; it reads PDFs only as extracted text (no file input).
 pub const DEFAULT_MODEL: &str = "z-ai/glm-5.3-flash";
 
 const HOTKEY: &str = "hotkey_enabled";
-const GOAL: &str = "daily_goal";
 const BASE_URL: &str = "provider_base_url";
 const MODEL: &str = "provider_model";
 const CONSENT: &str = "import_consent";
 const PDF: &str = "pdf_capable";
+const HOVER_DELAY_MS: &str = "island_hover_delay_ms";
+const COLLAPSE_GRACE_MS: &str = "island_collapse_grace_ms";
+const PLACEMENT: &str = "island_placement";
+const SHOW_TITLE: &str = "island_show_status_title";
+const PINNED: &str = "island_pinned";
+const AGENT_PAUSED: &str = "agent_paused";
+const SERVER_URL: &str = "server_url";
+const LAUNCH_AT_LOGIN: &str = "launch_at_login";
+const DEMO_SEEN: &str = "demo_seen";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub hotkey_enabled: bool,
-    pub daily_goal: u32,
     pub provider_base_url: String,
     pub provider_model: String,
     pub import_consent: bool,
     pub pdf_capable: Option<bool>,
+    /// Pointer-in-icon delay before the compact card opens (ms).
+    pub island_hover_delay_ms: u32,
+    /// Pointer-outside grace before collapse/close (ms).
+    pub island_collapse_grace_ms: u32,
+    /// "icon" | "top-center" | "top-right".
+    pub island_placement: String,
+    /// Show the status title next to the tray icon.
+    pub island_show_status_title: bool,
+    /// Start the island pinned open.
+    pub island_pinned: bool,
+    /// User toggled the agent off locally (pre-server pause).
+    pub agent_paused: bool,
+    /// Career-server URL; empty until M2 signs in.
+    pub server_url: String,
+    /// Register as a login item.
+    pub launch_at_login: bool,
+    /// The demo walkthrough card was dismissed.
+    pub demo_seen: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
             hotkey_enabled: true,
-            daily_goal: DEFAULT_GOAL,
             provider_base_url: DEFAULT_BASE_URL.into(),
             provider_model: DEFAULT_MODEL.into(),
             import_consent: false,
             pdf_capable: None,
+            island_hover_delay_ms: 150,
+            island_collapse_grace_ms: 400,
+            island_placement: "icon".into(),
+            island_show_status_title: true,
+            island_pinned: false,
+            agent_paused: false,
+            server_url: String::new(),
+            launch_at_login: false,
+            demo_seen: false,
         }
     }
 }
@@ -43,40 +73,59 @@ fn parse_bool(raw: Option<String>) -> Option<bool> {
     raw.and_then(|v| v.parse().ok())
 }
 
+fn parse_u32(raw: Option<String>) -> Option<u32> {
+    raw.and_then(|v| v.parse().ok())
+}
+
 impl Settings {
     /// Missing or unparsable values fall back to the defaults.
     pub fn load(store: &Store) -> Result<Settings, StoreError> {
         let d = Settings::default();
-        let goal = store.setting(GOAL)?.and_then(|v| v.parse::<u32>().ok());
         Ok(Settings {
             hotkey_enabled: parse_bool(store.setting(HOTKEY)?).unwrap_or(d.hotkey_enabled),
-            daily_goal: goal
-                .filter(|g| GOAL_RANGE.contains(g))
-                .unwrap_or(d.daily_goal),
             provider_base_url: store.setting(BASE_URL)?.unwrap_or(d.provider_base_url),
             provider_model: store.setting(MODEL)?.unwrap_or(d.provider_model),
             import_consent: parse_bool(store.setting(CONSENT)?).unwrap_or(d.import_consent),
             pdf_capable: parse_bool(store.setting(PDF)?),
+            island_hover_delay_ms: parse_u32(store.setting(HOVER_DELAY_MS)?)
+                .filter(|v| *v <= 2000)
+                .unwrap_or(d.island_hover_delay_ms),
+            island_collapse_grace_ms: parse_u32(store.setting(COLLAPSE_GRACE_MS)?)
+                .filter(|v| *v <= 5000)
+                .unwrap_or(d.island_collapse_grace_ms),
+            island_placement: store
+                .setting(PLACEMENT)?
+                .filter(|v| matches!(v.as_str(), "icon" | "top-center" | "top-right"))
+                .unwrap_or(d.island_placement),
+            island_show_status_title: parse_bool(store.setting(SHOW_TITLE)?)
+                .unwrap_or(d.island_show_status_title),
+            island_pinned: parse_bool(store.setting(PINNED)?).unwrap_or(d.island_pinned),
+            agent_paused: parse_bool(store.setting(AGENT_PAUSED)?).unwrap_or(d.agent_paused),
+            server_url: store.setting(SERVER_URL)?.unwrap_or(d.server_url),
+            launch_at_login: parse_bool(store.setting(LAUNCH_AT_LOGIN)?)
+                .unwrap_or(d.launch_at_login),
+            demo_seen: parse_bool(store.setting(DEMO_SEEN)?).unwrap_or(d.demo_seen),
         })
     }
 
     pub fn save(&self, store: &Store) -> Result<(), StoreError> {
         store.set_setting(HOTKEY, &self.hotkey_enabled.to_string())?;
-        store.set_setting(GOAL, &self.daily_goal.to_string())?;
         store.set_setting(BASE_URL, &self.provider_base_url)?;
         store.set_setting(MODEL, &self.provider_model)?;
         store.set_setting(CONSENT, &self.import_consent.to_string())?;
         match self.pdf_capable {
             Some(v) => store.set_setting(PDF, &v.to_string()),
             None => store.clear_setting(PDF),
-        }
-    }
-
-    pub fn with_goal(&self, goal: u32) -> Settings {
-        Settings {
-            daily_goal: goal.clamp(*GOAL_RANGE.start(), *GOAL_RANGE.end()),
-            ..self.clone()
-        }
+        }?;
+        store.set_setting(HOVER_DELAY_MS, &self.island_hover_delay_ms.to_string())?;
+        store.set_setting(COLLAPSE_GRACE_MS, &self.island_collapse_grace_ms.to_string())?;
+        store.set_setting(PLACEMENT, &self.island_placement)?;
+        store.set_setting(SHOW_TITLE, &self.island_show_status_title.to_string())?;
+        store.set_setting(PINNED, &self.island_pinned.to_string())?;
+        store.set_setting(AGENT_PAUSED, &self.agent_paused.to_string())?;
+        store.set_setting(SERVER_URL, &self.server_url)?;
+        store.set_setting(LAUNCH_AT_LOGIN, &self.launch_at_login.to_string())?;
+        store.set_setting(DEMO_SEEN, &self.demo_seen.to_string())
     }
 }
 
@@ -88,13 +137,17 @@ mod tests {
     fn settings_default_when_empty() {
         let s = Settings::load(&Store::open_in_memory().unwrap()).unwrap();
         assert!(s.hotkey_enabled);
-        assert_eq!(s.daily_goal, 17);
         assert_eq!(
             s.provider_base_url,
             "https://api.commandcode.ai/provider/v1"
         );
         assert!(!s.import_consent);
         assert_eq!(s.pdf_capable, None);
+        assert_eq!(s.island_hover_delay_ms, 150);
+        assert_eq!(s.island_placement, "icon");
+        assert!(s.island_show_status_title);
+        assert!(!s.agent_paused);
+        assert!(s.server_url.is_empty());
     }
 
     #[test]
@@ -102,11 +155,19 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let s = Settings {
             hotkey_enabled: false,
-            daily_goal: 5,
             provider_base_url: "http://localhost:1".into(),
             provider_model: "m".into(),
             import_consent: true,
             pdf_capable: Some(false),
+            island_hover_delay_ms: 300,
+            island_collapse_grace_ms: 900,
+            island_placement: "top-right".into(),
+            island_show_status_title: false,
+            island_pinned: true,
+            agent_paused: true,
+            server_url: "https://ci.example".into(),
+            launch_at_login: true,
+            demo_seen: true,
         };
         s.save(&store).unwrap();
         assert_eq!(Settings::load(&store).unwrap(), s);
@@ -119,19 +180,14 @@ mod tests {
     }
 
     #[test]
-    fn goal_is_clamped() {
-        let s = Settings::default();
-        assert_eq!(s.with_goal(0).daily_goal, 1);
-        assert_eq!(s.with_goal(500).daily_goal, 100);
-        assert_eq!(s.with_goal(20).daily_goal, 20);
-    }
-
-    #[test]
-    fn bad_goal_value_falls_back() {
+    fn bad_island_values_fall_back() {
         let store = Store::open_in_memory().unwrap();
-        for raw in ["abc", "0", "500"] {
-            store.set_setting("daily_goal", raw).unwrap();
-            assert_eq!(Settings::load(&store).unwrap().daily_goal, 17);
-        }
+        store.set_setting("island_hover_delay_ms", "99999").unwrap();
+        store.set_setting("island_placement", "bottom").unwrap();
+        store.set_setting("island_show_status_title", "maybe").unwrap();
+        let s = Settings::load(&store).unwrap();
+        assert_eq!(s.island_hover_delay_ms, 150);
+        assert_eq!(s.island_placement, "icon");
+        assert!(s.island_show_status_title);
     }
 }

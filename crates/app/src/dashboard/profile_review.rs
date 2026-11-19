@@ -5,7 +5,7 @@ use super::profile_page::ProfilePage;
 use super::profile_state::Panel;
 use super::profile_state::{Field, Task, ROLE_LABELS};
 use super::profile_view::{button, field_box};
-use crate::popover::theme;
+use crate::dashboard::theme;
 use crate::text_field::{self, TextEdit};
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, Window};
 

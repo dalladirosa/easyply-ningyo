@@ -6,7 +6,7 @@ use super::cvs_state::{day_label, removed_summary, requirement_marks};
 use super::cvs_view::{card, heading, label};
 use super::profile_view::button;
 use super::DashboardPage;
-use crate::popover::theme;
+use crate::dashboard::theme;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, Stateful, Window};
 use career_core::tailored::open_gaps;

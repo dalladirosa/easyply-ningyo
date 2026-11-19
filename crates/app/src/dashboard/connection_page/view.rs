@@ -1,8 +1,8 @@
 //! Drawing of the Connection page.
 
 use super::{ConnectionPage, Field, FIELD_COLS};
-use crate::popover::theme;
-use crate::popover::KeySource;
+use crate::dashboard::theme;
+use crate::dashboard::KeySource;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, Stateful, Window};
 

@@ -1,6 +1,6 @@
 //! A reusable text field: edit logic (pure, immutable) plus a GPUI render helper.
 
-use crate::popover::theme;
+use crate::dashboard::theme;
 use gpui::{div, prelude::*, px, rgb, Div, SharedString};
 
 const ROW_HEIGHT: f32 = 18.;
