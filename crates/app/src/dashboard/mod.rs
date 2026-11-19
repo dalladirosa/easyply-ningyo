@@ -56,6 +56,8 @@ pub(crate) struct Signals {
     pub open_dashboard: std::cell::Cell<Option<DashboardPage>>,
     /// The last answer of the background key check, so a page starts from it.
     pub key_known: std::cell::Cell<Option<bool>>,
+    /// Where the SQLite lives; threads open their own Store here (Store isn't Send).
+    pub db_path: std::path::PathBuf,
 }
 
 /// Where the model key comes from.

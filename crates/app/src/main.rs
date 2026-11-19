@@ -3,6 +3,7 @@
 
 
 mod assets;
+mod api;
 mod dashboard;
 mod db_path;
 mod hotkey;
@@ -100,6 +101,7 @@ fn main() {
             let signals = Rc::new(dashboard::Signals {
                 open_dashboard: std::cell::Cell::new(None),
                 key_known: std::cell::Cell::new(None),
+                db_path: path.clone(),
             });
             let controller = island::Controller::new(island::ControllerSettings {
                 hover_delay: Duration::from_millis(settings.island_hover_delay_ms as u64),

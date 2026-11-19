@@ -67,14 +67,10 @@ fn chip(text: &'static str, colour: u32) -> Div {
 impl ProfilePage {
     /// The page came into view: facts may have changed on the CVs page, the key on Connection.
     pub fn shown(&mut self, cx: &mut Context<Self>) {
-        self.reload();
+        self.reload(cx);
         cx.notify();
     }
 
-    /// `None` while the Keychain check runs; the Connection page updates it on save and remove.
-    pub(super) fn connected(&self) -> Option<bool> {
-        self.signals.key_known.get()
-    }
 
     /// Inline "Delete? / Cancel" for a fact waiting on its second click; stays visible without hover.
     fn confirm_controls(&self, n: usize, id: FactId, cx: &mut Context<Self>) -> Div {

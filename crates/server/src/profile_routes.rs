@@ -20,6 +20,7 @@ use uuid::Uuid;
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/profile/facts", get(list_facts).post(create_fact))
+        .route("/v1/profile/tombstones", post(create_tombstone))
         .route("/v1/profile/facts/{id}", patch(update_fact).delete(delete_fact))
         .route("/v1/documents", get(list_docs).post(upload_doc))
         .route("/v1/documents/{id}", delete(delete_doc))
@@ -47,7 +48,10 @@ async fn create_fact(
 
 #[derive(Deserialize)]
 struct UpdateFact {
-    text: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    role_meta: Option<career_protocol::facts::RoleMeta>,
 }
 
 async fn update_fact(
@@ -56,7 +60,23 @@ async fn update_fact(
     Path(id): Path<i64>,
     Json(body): Json<UpdateFact>,
 ) -> AppResult<Json<Value>> {
-    Ok(Json(json!({ "fact": facts::update_text(&s.db, auth.id, id, &body.text).await? })))
+    Ok(Json(json!({
+        "fact": facts::update(&s.db, auth.id, id, body.text.as_deref(), body.role_meta.as_ref()).await?
+    })))
+}
+
+/// POST /v1/profile/tombstones {key} — record a deleted fact key (client migration).
+async fn create_tombstone(
+    State(s): State<Arc<AppState>>,
+    auth: AuthUser,
+    Json(body): Json<Value>,
+) -> AppResult<StatusCode> {
+    let key = body.get("key").and_then(|v| v.as_str()).unwrap_or("");
+    if key.is_empty() {
+        return Err(AppError::Validation("key required".into()));
+    }
+    facts::tombstone_key(&s.db, auth.id, key).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_fact(
@@ -146,7 +166,7 @@ async fn start_import(
             let _ = imports::set_status(&st.db, batch, "failed", Some(&e.to_string())).await;
         }
     });
-    Ok((StatusCode::ACCEPTED, Json(json!({ "import": { "id": batch, "status": "extracting" } }))))
+    Ok((StatusCode::ACCEPTED, Json(json!({ "import": { "id": batch, "status": "extracting", "candidates": [] } }))))
 }
 
 async fn get_import(

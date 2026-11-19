@@ -168,6 +168,28 @@ impl Store {
     pub fn is_running(&self) -> Result<bool, StoreError> {
         Ok(self.setting("running")?.as_deref() != Some("0"))
     }
+
+    /// Whether the legacy profile tables still hold rows (pre-migration check).
+    /// Answers count too: they migrate into `told` facts' `answers` field.
+    pub fn has_legacy_profile(&self) -> Result<bool, StoreError> {
+        let count = |table: &str| -> i64 {
+            self.conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap_or(0)
+        };
+        Ok(count("facts") + count("tombstones") + count("answers") > 0)
+    }
+
+    /// Drop the legacy profile tables after a successful upload (M2.9). The
+    /// `settings` table stays — it is still the app's config store.
+    pub fn drop_legacy_profile(&self) -> Result<(), StoreError> {
+        self.conn.execute_batch(
+            "DROP TABLE IF EXISTS facts; \
+             DROP TABLE IF EXISTS tombstones; \
+             DROP TABLE IF EXISTS answers;",
+        )?;
+        Ok(())
+    }
 }
 
 /// `PRAGMA quick_check` answers `ok` for a healthy file and one row per problem otherwise.

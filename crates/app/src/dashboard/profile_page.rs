@@ -1,19 +1,22 @@
-//! The Profile page: facts you can correct, and CV / LinkedIn import with a review before saving.
+//! The Profile page: facts you can correct, and document import with a review
+//! before saving. All persistence is the career-server API (M2.9); the local
+//! SQLite keeps settings only and its legacy profile rows upload once.
 
-use super::connection::make_provider;
 use super::jobs;
 use super::profile_model::{
-    consent_text, delete_prompt, import_needs_consent_first, profile_sections, read_pdf,
-    review_lists, SectionVm,
+    candidate_lists, consent_text, content_type, delete_prompt, edited_meta, profile_sections,
+    read_document, SectionVm,
 };
 use super::profile_state::{Field, Panel, Task};
-use crate::dashboard::{key_source, KeySource, Signals};
+use crate::api::Api;
+use crate::dashboard::Signals;
+use crate::session::{self, Session};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
-use gpui::{Context, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Window};
-use career_agent::import::{extract_facts, ImportInput, MAX_TEXT_CHARS};
-use career_core::profile::{Fact, FactId, FactKind, NewFact, Source};
-use career_core::reimport::{apply_import, review_import};
+use career_agent::import::MAX_TEXT_CHARS;
+use career_core::profile::{FactKind as LocalKind, Source as LocalSource};
 use career_core::{Settings, Store};
+use career_protocol::facts::{CandidateDto, FactDto, FactKind, NewFactDto, RoleMeta};
+use gpui::{Context, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -21,11 +24,11 @@ pub struct ProfilePage {
     pub(super) store: Rc<Store>,
     pub(super) signals: Rc<Signals>,
     pub(super) font: SharedString,
-    pub(super) facts: Vec<Fact>,
+    pub(super) facts: Vec<FactDto>,
     pub(super) sections: Vec<SectionVm>,
     pub(super) panel: Panel,
     /// The fact whose Delete is waiting for a second click.
-    pub(super) confirm: Option<FactId>,
+    pub(super) confirm: Option<i64>,
     /// What the review on screen came from; only a pasted import empties the paste box.
     import_task: Task,
     pub(super) paste_open: bool,
@@ -34,16 +37,22 @@ pub struct ProfilePage {
     pub(super) edit_focus: FocusHandle,
     /// A file panel is open; they can outlive the window and stack, so allow one.
     pub(super) picking: bool,
+    /// Any server call is running (fetch, upload, extract, apply, save).
     pub(super) importing: bool,
     pub(super) status: Option<(bool, SharedString)>,
     /// Focus for the Consent and Review panels, so Enter and Esc reach them.
     pub(super) overlay_focus: FocusHandle,
     /// What the running import read; kept after a failure so Try again needs no second pick.
-    pending: Option<(Chosen, Source)>,
-    pub(super) retry: Option<(Chosen, Source)>,
+    pending: Option<(Chosen, Task)>,
+    pub(super) retry: Option<(Chosen, Task)>,
+    /// Resolved API session; `None` until a token exists (M2.8 fills it in).
+    session: Option<Session>,
+    /// One-shot legacy upload has been kicked (or already ran).
+    migrated: bool,
 }
 
-type Extracted = Result<Vec<NewFact>, String>;
+/// `get_import` result the page acts on.
+type Fetched = Result<(String, Vec<CandidateDto>), String>;
 
 impl ProfilePage {
     pub fn new(
@@ -52,10 +61,9 @@ impl ProfilePage {
         font: SharedString,
         cx: &mut Context<Self>,
     ) -> Self {
-        jobs::run(cx, key_source, |this, source, cx| {
-            this.signals.key_known.set(Some(source != KeySource::None));
-            cx.notify();
-        });
+        let settings = Settings::load(&store).unwrap_or_default();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let session = session::resolve(&settings, home.as_deref());
         let mut page = ProfilePage {
             store,
             signals,
@@ -75,9 +83,15 @@ impl ProfilePage {
             overlay_focus: cx.focus_handle(),
             pending: None,
             retry: None,
+            session,
+            migrated: false,
         };
-        page.reload();
+        page.migrate_then_reload(cx);
         page
+    }
+
+    fn api(&self) -> Option<Api> {
+        self.session.as_ref().map(Api::new)
     }
 
     pub(super) fn say(&mut self, good: bool, text: impl Into<SharedString>) {
@@ -85,18 +99,90 @@ impl ProfilePage {
         self.status = Some((good, text.into()));
     }
 
-    pub(super) fn reload(&mut self) {
-        let loaded = self.store.facts().and_then(|f| {
-            let a = self.store.answers()?;
-            Ok((f, a))
-        });
-        match loaded {
-            Ok((facts, answers)) => {
-                self.sections = profile_sections(&facts, &answers);
-                self.facts = facts;
-            }
-            Err(e) => self.say(false, format!("Could not read your profile: {e}")),
+    /// Signed in (session resolved). `Option` so the view's banner can show
+    /// "not connected" without a separate probe.
+    pub(super) fn connected(&self) -> Option<bool> {
+        Some(self.session.is_some())
+    }
+
+    /// Upload the legacy profile once, then always read facts from the server.
+    fn migrate_then_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api() else {
+            // No session: nothing to migrate yet; onboarding will revisit.
+            self.reload(cx);
+            return;
+        };
+        if self.migrated {
+            return self.reload(cx);
         }
+        self.migrated = true;
+        let db_path = self.signals.db_path.clone();
+        self.importing = true;
+        jobs::run(
+            cx,
+            move || -> Result<usize, String> {
+                let store = Store::open(&db_path).map_err(|e| e.to_string())?;
+                let legacy = store.has_legacy_profile().unwrap_or(false);
+                if !legacy {
+                    return Ok(0);
+                }
+                let mut posted = 0usize;
+                let local = store.facts().map_err(|e| e.to_string())?;
+                for f in &local {
+                    let dto = local_to_dto(f);
+                    api.create_fact(&dto).map_err(|e| {
+                        format!("migration: could not upload a fact: {e}")
+                    })?;
+                    posted += 1;
+                }
+                for (key, value) in store.answers().unwrap_or_default() {
+                    let dto = NewFactDto::new(FactKind::Told, value).answers(key);
+                    api.create_fact(&dto)
+                        .map_err(|e| format!("migration: could not upload an answer: {e}"))?;
+                    posted += 1;
+                }
+                for key in store.tombstones().unwrap_or_default() {
+                    api.tombstone(&key)
+                        .map_err(|e| format!("migration: could not upload a tombstone: {e}"))?;
+                }
+                store.drop_legacy_profile().map_err(|e| e.to_string())?;
+                Ok(posted)
+            },
+            |this, result, cx| {
+                this.importing = false;
+                match result {
+                    Ok(0) => {}
+                    Ok(n) => this.say(true, format!("Moved {n} facts to your account.")),
+                    Err(e) => this.say(false, e),
+                }
+                this.reload(cx);
+            },
+        );
+    }
+
+    /// Fetch the profile from the server and rebuild the sections.
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api() else {
+            self.sections = Vec::new();
+            self.facts = Vec::new();
+            return;
+        };
+        self.importing = true;
+        jobs::run(
+            cx,
+            move || api.list_facts(),
+            |this, result, cx| {
+                this.importing = false;
+                match result {
+                    Ok(facts) => {
+                        this.sections = profile_sections(&facts);
+                        this.facts = facts;
+                    }
+                    Err(e) => this.say(false, format!("Could not read your profile: {e}")),
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn can_import(&self) -> bool {
@@ -105,7 +191,7 @@ impl ProfilePage {
 
     /// Edit and Delete wait while an import runs, so its result cannot land on top of them.
     pub(super) fn can_change(&self) -> bool {
-        !self.importing
+        self.connected() == Some(true) && !self.importing
     }
 
     pub(super) fn paste_ready(&self) -> bool {
@@ -119,14 +205,18 @@ impl ProfilePage {
         {
             return;
         }
-        match Settings::load(&self.store) {
-            Ok(s) if import_needs_consent_first(&s) => {
-                self.panel = Panel::Consent(task, consent_text(task.source(), &s))
-            }
-            Ok(_) => return self.go(task, cx),
-            Err(e) => self.say(false, format!("Could not read settings: {e}")),
+        let settings = Settings::load(&self.store).unwrap_or_default();
+        if !settings.import_consent {
+            let url = self
+                .session
+                .as_ref()
+                .map(|s| s.api_url.clone())
+                .unwrap_or_else(|| "your career server".into());
+            self.panel = Panel::Consent(task, consent_text(&url));
+            cx.notify();
+            return;
         }
-        cx.notify();
+        self.go(task, cx);
     }
 
     pub(super) fn accept_consent(&mut self, task: Task, cx: &mut Context<Self>) {
@@ -151,7 +241,7 @@ impl ProfilePage {
         if task == Task::LinkedInText {
             let text = self.paste.text.clone();
             self.import_task = task;
-            return self.extract(Chosen::Text(text), task.source(), cx);
+            return self.extract(Chosen::Text(text), task, cx);
         }
         self.picking = true;
         self.status = None;
@@ -163,16 +253,14 @@ impl ProfilePage {
             prompt: None,
         });
         cx.spawn(async move |this, cx| {
-            // A cancelled, failed or dropped panel all mean "no file".
             let path = match asked.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 _ => None,
             };
-            // Err: the window closed while the panel was open.
             let _ = this.update(cx, |this, cx| match path {
                 Some(p) => {
                     this.picking = false;
-                    this.extract(Chosen::File(p), task.source(), cx)
+                    this.extract(Chosen::File(p), task, cx)
                 }
                 None => {
                     this.picking = false;
@@ -184,61 +272,104 @@ impl ProfilePage {
         cx.notify();
     }
 
-    /// Reads, calls the model and extracts on the background executor. Messages never hold the
-    /// path or the contents.
-    fn extract(&mut self, chosen: Chosen, source: Source, cx: &mut Context<Self>) {
-        let settings = match Settings::load(&self.store) {
-            Ok(s) => s,
-            Err(e) => {
-                self.say(false, format!("Could not read settings: {e}"));
-                return cx.notify();
-            }
+    /// Upload the document, kick the import, poll until extracted. Never holds
+    /// the path or contents in a message.
+    fn extract(&mut self, chosen: Chosen, task: Task, cx: &mut Context<Self>) {
+        let Some(api) = self.api() else {
+            self.say(false, "Not signed in yet.");
+            return cx.notify();
         };
         self.importing = true;
-        self.say(true, "Reading\u{2026}");
-        self.pending = Some((chosen.clone(), source));
+        self.say(true, "Uploading\u{2026}");
+        self.pending = Some((chosen.clone(), task));
         jobs::run(
             cx,
-            move || -> Extracted {
-                let input = match chosen {
-                    Chosen::File(p) => ImportInput::Pdf(read_pdf(&p)?),
-                    Chosen::Text(t) => ImportInput::Text(t),
+            move || -> Result<String, String> {
+                let (filename, ctype, bytes) = match &chosen {
+                    Chosen::File(p) => {
+                        let bytes = read_document(p)?;
+                        (
+                            p.file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("document")
+                                .to_string(),
+                            content_type(p),
+                            bytes,
+                        )
+                    }
+                    Chosen::Text(t) => (
+                        "paste.txt".to_string(),
+                        "text/plain",
+                        t.clone().into_bytes(),
+                    ),
                 };
-                let provider = make_provider(&settings).map_err(|e| e.to_string())?;
-                let pdf = settings.pdf_capable.unwrap_or(false);
-                extract_facts(&provider, &input, source, pdf)
-                    .map_err(|e| e.user_message().to_string())
+                let doc = api.upload_document(&filename, ctype, bytes)?;
+                let batch = api.start_import(&[doc])?;
+                // The extract worker is async; poll until the batch resolves.
+                for _ in 0..40 {
+                    let (b, _) = api.get_import(&batch.id)?;
+                    match b.status.as_str() {
+                        "extracted" | "reviewed" | "applied" => return Ok(batch.id),
+                        "failed" => {
+                            return Err(b.error.unwrap_or_else(|| "import failed".into()))
+                        }
+                        _ => std::thread::sleep(std::time::Duration::from_millis(500)),
+                    }
+                }
+                Err("The import is taking too long; open it later.".to_string())
             },
-            move |this, result, cx| this.extracted(result, source, cx),
+            move |this, result, cx| this.extracted(result, cx),
         );
         cx.notify();
     }
 
-    fn extracted(&mut self, result: Extracted, source: Source, cx: &mut Context<Self>) {
-        self.importing = false;
+    fn extracted(&mut self, batch: Result<String, String>, cx: &mut Context<Self>) {
+        let Some(api) = self.api() else {
+            self.importing = false;
+            return cx.notify();
+        };
         let last = self.pending.take();
-        let reviewed = result.and_then(|incoming| {
-            let tombs = self.store.tombstones().map_err(|e| e.to_string())?;
-            Ok(review_import(&self.facts, &tombs, &incoming, source))
-        });
-        let mut shown = None;
-        match reviewed {
-            Ok(r) => {
-                let lists = review_lists(&r, &self.facts);
-                if lists.is_empty() {
-                    self.say(true, "Nothing new in this import.");
-                } else {
-                    self.status = None;
-                    shown = Some((Box::new(r), lists));
-                }
+        match batch {
+            Ok(id) => {
+                // Fetch candidates for the review lists.
+                let id2 = id.clone();
+                jobs::run(
+                    cx,
+                    move || -> Fetched {
+                        let (_, cands) = api.get_import(&id2)?;
+                        Ok((id2, cands))
+                    },
+                    |this, fetched, cx| {
+                        this.importing = false;
+                        let mut shown = None;
+                        match fetched {
+                            Ok((id, cands)) => {
+                                let lists = candidate_lists(&cands, &this.facts);
+                                if cands.is_empty() {
+                                    this.say(true, "Nothing new in this import.");
+                                } else {
+                                    this.status = None;
+                                    shown = Some((id, lists));
+                                }
+                            }
+                            Err(e) => {
+                                this.say(false, format!("{e} Your profile was not changed."));
+                                this.retry = last;
+                            }
+                        }
+                        this.panel = std::mem::replace(&mut this.panel, Panel::Idle)
+                            .after_import(shown);
+                        cx.notify();
+                    },
+                );
             }
             Err(e) => {
+                self.importing = false;
                 self.say(false, format!("{e} Your profile was not changed."));
                 self.retry = last;
+                cx.notify();
             }
         }
-        self.panel = std::mem::replace(&mut self.panel, Panel::Idle).after_import(shown);
-        cx.notify();
     }
 
     /// Runs the failed import again on the same file or text.
@@ -246,8 +377,8 @@ impl ProfilePage {
         if !matches!(self.panel, Panel::Idle) || !self.can_import() {
             return;
         }
-        if let Some((chosen, source)) = self.retry.take() {
-            self.extract(chosen, source, cx);
+        if let Some((chosen, task)) = self.retry.take() {
+            self.extract(chosen, task, cx);
         }
     }
 
@@ -267,24 +398,41 @@ impl ProfilePage {
         cx.stop_propagation();
     }
 
+    /// Apply the batch: every pending candidate becomes a fact server-side.
     pub(super) fn save_review(&mut self, cx: &mut Context<Self>) {
-        let Panel::Review(review, _) = &self.panel else {
+        let Some(api) = self.api() else {
             return;
         };
-        let saved = apply_import(&self.store, review);
-        match &saved {
-            Ok(()) => {
-                if self.import_task == Task::LinkedInText {
-                    self.paste = TextEdit::new(true, MAX_TEXT_CHARS);
-                    self.paste_open = false;
+        let Panel::Review(batch, _) = &self.panel else {
+            return;
+        };
+        let batch = batch.clone();
+        self.importing = true;
+        jobs::run(
+            cx,
+            move || api.apply_import(&batch),
+            |this, applied, cx| {
+                this.importing = false;
+                let ok = applied.is_ok();
+                match applied {
+                    Ok(n) => {
+                        if this.import_task == Task::LinkedInText {
+                            this.paste = TextEdit::new(true, MAX_TEXT_CHARS);
+                            this.paste_open = false;
+                        }
+                        this.say(true, format!("{n} facts saved. Profile updated."));
+                    }
+                    Err(e) => {
+                        this.say(false, format!("Could not save the import: {e}"))
+                    }
                 }
-                self.reload();
-                self.say(true, "Profile updated.");
-            }
-            Err(e) => self.say(false, format!("Could not save the import: {e}")),
-        }
-        self.panel = std::mem::replace(&mut self.panel, Panel::Idle).after_apply(saved.is_ok());
-        cx.notify();
+                this.panel = std::mem::replace(&mut this.panel, Panel::Idle).after_apply(ok);
+                if ok {
+                    this.reload(cx);
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
@@ -293,7 +441,7 @@ impl ProfilePage {
         cx.notify();
     }
 
-    pub(super) fn open_edit(&mut self, id: FactId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_edit(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_change() {
             return;
         }
@@ -308,62 +456,89 @@ impl ProfilePage {
     }
 
     pub(super) fn save_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api() else {
+            return;
+        };
         let Panel::Edit { id, fields, .. } = &self.panel else {
             return;
         };
+        let id = *id;
         let t: Vec<String> = fields.iter().map(|e| e.text.trim().to_owned()).collect();
-        let is_role = matches!(
-            self.facts.iter().find(|f| f.id == *id).map(|f| &f.kind),
-            Some(FactKind::Role { .. })
-        );
-        let saved = match (is_role, t.as_slice()) {
-            (true, [title, org, _]) if title.is_empty() || org.is_empty() => {
-                Err("A role needs a title and an organisation.".to_string())
+        let fact = self.facts.iter().find(|f| f.id == id).cloned();
+        let is_role = matches!(fact.as_ref().map(|f| f.kind), Some(FactKind::Role));
+        let meta = match (is_role, fact.as_ref(), t.as_slice()) {
+            (true, Some(f), [title, org, dates]) => {
+                if title.is_empty() || org.is_empty() {
+                    self.say(false, "A role needs a title and an organisation.");
+                    return cx.notify();
+                }
+                Some(edited_meta(f, title, org, dates))
             }
-            (true, [title, org, dates]) => self
-                .store
-                .update_role(*id, org, title, dates)
-                .map_err(|e| format!("Could not save: {e}")),
-            (false, [text]) if text.is_empty() => {
-                Err("A fact cannot be empty. Delete it instead.".to_string())
-            }
-            (false, [text]) => self
-                .store
-                .update_fact_text(*id, text)
-                .map_err(|e| format!("Could not save: {e}")),
-            _ => return,
+            (true, ..) => return,
+            _ => None,
         };
-        match saved {
-            Ok(_) => {
-                self.panel = Panel::Idle;
-                self.status = None;
-                self.reload();
+        let text = match (is_role, t.as_slice()) {
+            (false, [text]) => {
+                if text.is_empty() {
+                    self.say(false, "A fact cannot be empty. Delete it instead.");
+                    return cx.notify();
+                }
+                Some(text.clone())
             }
-            Err(e) => self.say(false, e),
-        }
-        cx.notify();
+            (false, _) => return,
+            (true, _) => None,
+        };
+        self.importing = true;
+        jobs::run(
+            cx,
+            move || api.update_fact(id, text.as_deref(), meta.as_ref()),
+            |this, saved, cx| {
+                this.importing = false;
+                match saved {
+                    Ok(_) => {
+                        this.panel = Panel::Idle;
+                        this.status = None;
+                        this.reload(cx);
+                    }
+                    Err(e) => this.say(false, format!("Could not save: {e}")),
+                }
+                cx.notify();
+            },
+        );
     }
 
-    pub(super) fn ask_delete(&mut self, id: FactId, cx: &mut Context<Self>) {
+    pub(super) fn ask_delete(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.can_change() {
             self.confirm = Some(id);
             cx.notify();
         }
     }
 
-    pub(super) fn delete_prompt(&self, id: FactId) -> String {
+    pub(super) fn delete_prompt(&self, id: i64) -> String {
         delete_prompt(&self.facts, id)
     }
 
-    pub(super) fn delete(&mut self, id: FactId, cx: &mut Context<Self>) {
+    pub(super) fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
         self.confirm = None;
-        if self.can_change() {
-            match self.store.delete_fact(id) {
-                Ok(()) => self.reload(),
-                Err(e) => self.say(false, format!("Could not delete: {e}")),
-            }
+        let Some(api) = self.api() else {
+            return;
+        };
+        if !self.can_change() {
+            return;
         }
-        cx.notify();
+        self.importing = true;
+        jobs::run(
+            cx,
+            move || api.delete_fact(id),
+            |this, result, cx| {
+                this.importing = false;
+                match result {
+                    Ok(()) => this.reload(cx),
+                    Err(e) => this.say(false, format!("Could not delete: {e}")),
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn type_into(
@@ -425,6 +600,41 @@ impl ProfilePage {
         cx.stop_propagation();
         cx.notify();
     }
+}
+
+/// A local fact becomes a NewFactDto for upload (kind + role_meta + source string).
+fn local_to_dto(f: &career_core::profile::Fact) -> NewFactDto {
+    let (kind, meta) = match &f.kind {
+        LocalKind::Role { org, title, dates } => (
+            FactKind::Role,
+            Some(RoleMeta {
+                org: Some(org.clone()),
+                title: Some(title.clone()),
+                dates: Some(dates.clone()),
+                role_ref: None,
+            }),
+        ),
+        LocalKind::Bullet { role: _ } => (FactKind::Bullet, None),
+        LocalKind::Contact => (FactKind::Contact, None),
+        LocalKind::Summary => (FactKind::Summary, None),
+        LocalKind::Skill => (FactKind::Skill, None),
+        LocalKind::Education => (FactKind::Education, None),
+        LocalKind::Told => (FactKind::Told, None),
+        LocalKind::NotTrue => (FactKind::NotTrue, None),
+    };
+    let mut dto = NewFactDto::new(kind, f.text.clone()).with_meta(meta);
+    if let Some(a) = &f.answers {
+        dto = dto.answers(a.clone());
+    }
+    dto.source = Some(
+        match f.source {
+            LocalSource::Cv => "migration:cv",
+            LocalSource::LinkedIn => "migration:linkedin",
+            LocalSource::User => "migration:user",
+        }
+        .into(),
+    );
+    dto
 }
 
 /// What the user picked to import.

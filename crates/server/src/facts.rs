@@ -140,19 +140,52 @@ pub async fn delete(db: &Db, user: Uuid, id: i64) -> AppResult<()> {
     Ok(())
 }
 
-/// Update the text of an existing fact; marks it user_owned + differing from import.
-pub async fn update_text(db: &Db, user: Uuid, id: i64, text: &str) -> AppResult<FactDto> {
+/// Update a fact's text and/or role_meta; marks it user_owned + differing.
+pub async fn update(
+    db: &Db,
+    user: Uuid,
+    id: i64,
+    text: Option<&str>,
+    role_meta: Option<&RoleMeta>,
+) -> AppResult<FactDto> {
     let row = sqlx::query(
-        "UPDATE career_facts SET text = $3, user_owned = true, differs = true, \
-           updated_at = now() \
+        "UPDATE career_facts SET \
+           text = COALESCE($3, text), \
+           role_meta = COALESCE($4, role_meta), \
+           user_owned = true, differs = true, updated_at = now() \
          WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL \
          RETURNING id, section, kind, text, role_meta, source, user_owned, differs, answers",
     )
     .bind(user)
     .bind(id)
     .bind(text)
+    .bind(role_meta.map(|m| serde_json::to_value(m).unwrap_or_default()))
     .fetch_optional(db)
     .await?
     .ok_or(AppError::NotFound)?;
     Ok(row_to_dto(&row))
+}
+
+/// Update only the text of an existing fact (kept for call sites without meta).
+pub async fn update_text(db: &Db, user: Uuid, id: i64, text: &str) -> AppResult<FactDto> {
+    update(db, user, id, Some(text), None).await
+}
+
+/// Record a tombstone for an arbitrary match/tombstone key (client migration).
+/// The row uses a synthetic match_key (`migration|{key}`) so it can never collide
+/// with a live fact; tombstone_key is the caller's key verbatim. apply_import's
+/// tombstone check covers role keys via prefix match.
+pub async fn tombstone_key(db: &Db, user: Uuid, key: &str) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO career_facts \
+           (user_id, section, kind, text, role_meta, source, user_owned, match_key, tombstone_key, deleted_at) \
+         VALUES ($1,'told_user','told','','{}','migration',true,$2,$3, now()) \
+         ON CONFLICT (user_id, match_key) DO UPDATE SET deleted_at = now(), tombstone_key = $3",
+    )
+    .bind(user)
+    .bind(format!("migration|{key}"))
+    .bind(key)
+    .execute(db)
+    .await?;
+    Ok(())
 }

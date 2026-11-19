@@ -154,7 +154,10 @@ pub async fn apply(db: &Db, user: Uuid, batch: Uuid) -> AppResult<i64> {
            FROM import_candidates c \
            WHERE c.batch_id = $1 AND c.user_id = $2 AND c.decision = 'accept' \
              AND NOT EXISTS (SELECT 1 FROM career_facts f \
-                             WHERE f.user_id = $2 AND (f.match_key = c.match_key OR f.tombstone_key = c.match_key)) \
+                             WHERE f.user_id = $2 AND f.deleted_at IS NOT NULL \
+                               AND (f.tombstone_key = c.match_key \
+                                    OR f.tombstone_key LIKE c.match_key || '|%' \
+                                    OR c.match_key LIKE f.tombstone_key || '|%')) \
          ) \
          INSERT INTO career_facts \
            (user_id, section, kind, text, role_meta, source, user_owned, answers, match_key) \

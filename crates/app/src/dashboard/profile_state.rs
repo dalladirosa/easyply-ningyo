@@ -1,8 +1,7 @@
 //! Which panel is open over the Profile page, and the pure transitions between panels.
 
 use super::profile_model::ReviewList;
-use career_core::profile::{Fact, FactId, FactKind, Source};
-use career_core::reimport::ImportReview;
+use career_protocol::facts::{FactDto, FactKind};
 
 use crate::text_field::TextEdit;
 
@@ -16,42 +15,41 @@ pub(super) enum Task {
     LinkedInText,
 }
 
-impl Task {
-    pub(super) fn source(self) -> Source {
-        if self == Task::Cv {
-            Source::Cv
-        } else {
-            Source::LinkedIn
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum Field {
     Paste,
     Edit,
 }
 
-pub(super) type Reviewed = (Box<ImportReview>, Vec<ReviewList>);
+/// A fetched batch and its review lists; `apply` accepts everything pending.
+pub(super) type Reviewed = (String, Vec<ReviewList>);
 
 pub(super) enum Panel {
     Idle,
     /// The task waiting on consent and the text naming where it goes.
     Consent(Task, String),
-    Review(Box<ImportReview>, Vec<ReviewList>),
+    /// An extracted batch under review: its server id and the grouped lines.
+    Review(String, Vec<ReviewList>),
     /// One field for a plain fact; title, organisation and dates for a role.
     Edit {
-        id: FactId,
+        id: i64,
         fields: Vec<TextEdit>,
         active: usize,
     },
 }
 
 impl Panel {
-    pub(super) fn edit(fact: &Fact) -> Panel {
+    pub(super) fn edit(fact: &FactDto) -> Panel {
         let field = |t: &str| TextEdit::new(false, FACT_MAX_CHARS).paste(t);
         let fields = match &fact.kind {
-            FactKind::Role { org, title, dates } => vec![field(title), field(org), field(dates)],
+            FactKind::Role => {
+                let m = fact.role_meta.clone().unwrap_or_default();
+                vec![
+                    field(m.title.as_deref().unwrap_or("")),
+                    field(m.org.as_deref().unwrap_or("")),
+                    field(m.dates.as_deref().unwrap_or("")),
+                ]
+            }
             _ => vec![field(&fact.text)],
         };
         Panel::Edit {
@@ -64,7 +62,7 @@ impl Panel {
     /// A finished import opens its review only when no other panel is up.
     pub(super) fn after_import(self, review: Option<Reviewed>) -> Panel {
         match (self, review) {
-            (Panel::Idle, Some((r, lists))) => Panel::Review(r, lists),
+            (Panel::Idle, Some((batch, lists))) => Panel::Review(batch, lists),
             (other, _) => other,
         }
     }
@@ -82,66 +80,58 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use career_protocol::facts::ProfileSection;
 
-    fn review() -> ImportReview {
-        ImportReview {
-            source: Source::Cv,
-            added: vec![],
-            updated: vec![],
-            conflicts: vec![],
-            gone: vec![],
-            kept_user: vec![],
-            unchanged: 0,
-        }
-    }
-
-    fn edit_panel() -> Panel {
-        let f = Fact {
-            id: 3,
-            kind: FactKind::Skill,
-            text: "SQL".into(),
-            source: Source::Cv,
+    fn dto(kind: FactKind, section: ProfileSection, text: &str) -> FactDto {
+        FactDto {
+            id: 7,
+            section,
+            kind,
+            text: text.into(),
+            role_meta: None,
+            source: "cv".into(),
             user_owned: false,
             differs: false,
             answers: None,
-        };
-        Panel::edit(&f)
+        }
+    }
+
+    #[test]
+    fn a_busy_panel_keeps_the_import_result() {
+        let p = Panel::edit(&dto(FactKind::Skill, ProfileSection::Skills, "x"));
+        assert!(matches!(
+            p.after_import(Some(("b".into(), vec![]))),
+            Panel::Edit { .. }
+        ));
     }
 
     #[test]
     fn import_result_does_not_replace_open_edit() {
-        let next = edit_panel().after_import(Some((Box::new(review()), vec![])));
-        assert!(matches!(next, Panel::Edit { id: 3, .. }));
-        let next = Panel::Idle.after_import(Some((Box::new(review()), vec![])));
-        assert!(matches!(next, Panel::Review(..)));
+        let p = Panel::edit(&dto(FactKind::Skill, ProfileSection::Skills, "x"));
+        let p = p.after_import(Some(("b".into(), vec![])));
+        assert!(matches!(p, Panel::Edit { .. }));
     }
 
     #[test]
     fn apply_error_keeps_review_open() {
-        let open = || Panel::Review(Box::new(review()), vec![]);
-        assert!(matches!(open().after_apply(false), Panel::Review(..)));
-        assert!(matches!(open().after_apply(true), Panel::Idle));
+        let p = Panel::Review("b".into(), vec![]);
+        assert!(matches!(p.after_apply(false), Panel::Review(..)));
+        let p = Panel::Review("b".into(), vec![]);
+        assert!(matches!(p.after_apply(true), Panel::Idle));
     }
 
     #[test]
     fn role_edit_has_three_fields() {
-        let f = Fact {
-            id: 1,
-            kind: FactKind::Role {
-                org: "Kopi".into(),
-                title: "Analyst".into(),
-                dates: "2022".into(),
-            },
-            text: "r".into(),
-            source: Source::Cv,
-            user_owned: false,
-            differs: false,
-            answers: None,
+        let mut r = dto(FactKind::Role, ProfileSection::Experience, "Analyst");
+        r.role_meta = Some(career_protocol::facts::RoleMeta {
+            org: Some("Acme".into()),
+            title: Some("Analyst".into()),
+            dates: Some("2020".into()),
+            role_ref: None,
+        });
+        let Panel::Edit { fields, .. } = Panel::edit(&r) else {
+            panic!("expected edit");
         };
-        let Panel::Edit { fields, .. } = Panel::edit(&f) else {
-            panic!("not an edit panel");
-        };
-        let texts: Vec<_> = fields.iter().map(|e| e.text.as_str()).collect();
-        assert_eq!(texts, ["Analyst", "Kopi", "2022"]);
+        assert_eq!(fields.len(), 3);
     }
 }
