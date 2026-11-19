@@ -69,7 +69,14 @@ pub fn provider_from(
 
 /// Touches the Keychain: call it from a background job, never the main thread.
 pub fn make_provider(settings: &Settings) -> Result<OpenAiCompatible, ConnectionError> {
-    provider_from(settings, keychain::load(), key_from_env())
+    // An env-supplied key wins outright - skip the keychain read so demo sessions
+    // never pop a macOS prompt.
+    let keychain_result = if key_from_env().is_some() || std::env::var("CAREER_ISLAND_DEMO").is_ok() {
+        Ok(None)
+    } else {
+        keychain::load()
+    };
+    provider_from(settings, keychain_result, key_from_env())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -33,7 +33,11 @@ pub fn resolve(settings: &Settings, home: Option<&std::path::Path>) -> Option<Se
     let token = std::env::var("CAREER_ISLAND_TOKEN")
         .ok()
         .filter(|t| !t.is_empty())
-        .or_else(|| keychain_load())
+        .or_else(|| {
+            // Demo sessions never touch the legacy keychain - probing it pops a
+            // macOS prompt on unsigned dev binaries.
+            if std::env::var("CAREER_ISLAND_DEMO").is_ok() { None } else { keychain_load() }
+        })
         .or_else(|| file_load(home))?;
     let api_url = std::env::var("CAREER_ISLAND_API_URL")
         .ok()

@@ -18,6 +18,7 @@ mod profile_review;
 mod profile_state;
 mod profile_view;
 mod server_page;
+mod onboarding;
 
 use crate::island::font_name;
 use career_agent::secret::{key_from_env, keychain};
@@ -42,11 +43,12 @@ pub enum DashboardPage {
     Integrations,
     Agent,
     History,
+    Onboarding,
     Connection,
 }
 
 impl DashboardPage {
-    const ALL: [DashboardPage; 9] = [
+    const ALL: [DashboardPage; 10] = [
         DashboardPage::Overview,
         DashboardPage::Applications,
         DashboardPage::Approvals,
@@ -55,6 +57,7 @@ impl DashboardPage {
         DashboardPage::Integrations,
         DashboardPage::Agent,
         DashboardPage::History,
+        DashboardPage::Onboarding,
         DashboardPage::Connection,
     ];
 
@@ -68,6 +71,7 @@ impl DashboardPage {
             DashboardPage::Integrations => "Integrations",
             DashboardPage::Agent => "Agent",
             DashboardPage::History => "History",
+            DashboardPage::Onboarding => "Onboarding",
             DashboardPage::Connection => "Connection",
         }
     }
@@ -96,7 +100,7 @@ pub(crate) enum KeySource {
 pub(crate) fn key_source() -> KeySource {
     // A token session (env or file) never touches the legacy keychain — reading
     // it would pop a macOS prompt on unsigned dev binaries.
-    if std::env::var("CAREER_ISLAND_TOKEN").is_ok() {
+    if std::env::var("CAREER_ISLAND_TOKEN").is_ok() || std::env::var("CAREER_ISLAND_DEMO").is_ok() {
         return KeySource::Env;
     }
     match keychain::load() {
@@ -143,6 +147,7 @@ pub fn dev_page() -> Option<DashboardPage> {
         "integrations" => Some(DashboardPage::Integrations),
         "agent" => Some(DashboardPage::Agent),
         "history" => Some(DashboardPage::History),
+        "onboarding" => Some(DashboardPage::Onboarding),
         _ => None,
     }
 }
@@ -161,6 +166,7 @@ pub struct DashboardWindow {
     integrations: Entity<server_page::ServerPage>,
     agent: Entity<server_page::ServerPage>,
     history: Entity<server_page::ServerPage>,
+    onboarding: Entity<onboarding::OnboardingPage>,
     font: SharedString,
 }
 
@@ -218,6 +224,7 @@ pub fn open_or_focus(
                 let integrations = mk(server_page::ServerPageKind::Integrations, cx);
                 let agent = mk(server_page::ServerPageKind::Agent, cx);
                 let history = mk(server_page::ServerPageKind::History, cx);
+                let onboarding = cx.new(|cx| onboarding::OnboardingPage::new(store.clone(), signals.clone(), font.clone(), cx));
                 cx.new(|_| DashboardWindow {
                     page,
                     connection,
@@ -229,6 +236,7 @@ pub fn open_or_focus(
                     integrations,
                     agent,
                     history,
+                    onboarding,
                     font,
                 })
             },
@@ -254,6 +262,7 @@ impl DashboardWindow {
             DashboardPage::Integrations => self.integrations.update(cx, |p, cx| p.shown(cx)),
             DashboardPage::Agent => self.agent.update(cx, |p, cx| p.shown(cx)),
             DashboardPage::History => self.history.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Onboarding => self.onboarding.update(cx, |p, cx| p.shown(cx)),
             DashboardPage::Connection => {}
         }
         cx.notify();
@@ -284,6 +293,7 @@ impl Render for DashboardWindow {
             DashboardPage::Integrations => self.integrations.clone().into_any_element(),
             DashboardPage::Agent => self.agent.clone().into_any_element(),
             DashboardPage::History => self.history.clone().into_any_element(),
+            DashboardPage::Onboarding => self.onboarding.clone().into_any_element(),
             DashboardPage::Cvs => self.cvs.clone().into_any_element(),
         };
         div()

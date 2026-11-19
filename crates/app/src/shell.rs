@@ -157,7 +157,13 @@ impl Shell {
                         DashboardPage::Profile => DashboardDest::Page("profile"),
                         DashboardPage::Cvs => DashboardDest::Page("cvs"),
                         DashboardPage::Connection => DashboardDest::Page("connection"),
-                        _ => DashboardDest::Page("overview"),
+                        DashboardPage::Overview => DashboardDest::Page("overview"),
+                        DashboardPage::Applications => DashboardDest::Page("applications"),
+                        DashboardPage::Approvals => DashboardDest::Page("approvals"),
+                        DashboardPage::Integrations => DashboardDest::Page("integrations"),
+                        DashboardPage::Agent => DashboardDest::Agent,
+                        DashboardPage::History => DashboardDest::Page("history"),
+                        DashboardPage::Onboarding => DashboardDest::Page("onboarding"),
                     },
                     cx,
                 );
@@ -515,6 +521,7 @@ impl Shell {
             DashboardDest::Page("approvals") => DashboardPage::Approvals,
             DashboardDest::Page("integrations") => DashboardPage::Integrations,
             DashboardDest::Page("history") => DashboardPage::History,
+            DashboardDest::Page("onboarding") => DashboardPage::Onboarding,
             DashboardDest::Agent | DashboardDest::Page("agent") => DashboardPage::Agent,
             _ => DashboardPage::Profile,
         };
