@@ -212,7 +212,7 @@ async fn get_application(
 ) -> AppResult<Json<Value>> {
     let row = sqlx::query_as::<
         _,
-        (Uuid, String, String, Option<String>, String, String, Option<i32>, Option<serde_json::Value>, Option<String>),
+        (Uuid, String, String, Option<String>, String, String, Option<i16>, Option<serde_json::Value>, Option<String>),
     >(
         "SELECT a.id, j.title, j.company, j.location, j.url, a.status, a.score, a.package, a.updated_at::text \
          FROM applications a JOIN jobs j ON j.id = a.job_id \

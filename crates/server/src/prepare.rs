@@ -126,20 +126,19 @@ pub async fn run(state: &Arc<AppState>, user: Uuid, app: Uuid) -> AppResult<()> 
         json!({"status": status, "title": title, "company": company, "pending": pending}),
     )
     .await?;
-    // A fully-resolved package still needs the submit gate: one approval per app.
-    if pending == 0 {
-        sqlx::query(
-            "INSERT INTO approvals (user_id, application_id, kind, question, category, risk, proposed, answer_source, explanation, expires_at) \
-             VALUES ($1, $2, 'submit_application', $3, 'submit', 'low', 'submit', 'verified_fact', \
-                     'Review the package, then approve to open the form.', now() + interval '7 days') \
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(user)
-        .bind(app)
-        .bind(format!("Submit {title} at {company}?"))
-        .execute(&state.db)
-        .await?;
-    }
+    // The submit gate is always pending: approving it flips the app to
+    // `ready_to_submit` in approval_routes::resolve.
+    sqlx::query(
+        "INSERT INTO approvals (user_id, application_id, kind, question, category, risk, proposed, answer_source, explanation, expires_at) \
+         VALUES ($1, $2, 'submit_application', $3, 'submit', 'low', 'submit', 'verified_fact', \
+                 'Review the package, then approve to open the form.', now() + interval '7 days') \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(user)
+    .bind(app)
+    .bind(format!("Submit {title} at {company}?"))
+    .execute(&state.db)
+    .await?;
     Ok(())
 }
 

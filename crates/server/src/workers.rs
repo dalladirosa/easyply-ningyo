@@ -43,7 +43,7 @@ async fn run_loop(state: Arc<AppState>) {
     }
 }
 
-async fn run_task(state: &Arc<AppState>, task: Task) {
+pub async fn run_task(state: &Arc<AppState>, task: Task) {
     info!(kind = %task.kind, attempt = task.attempts, "task start");
     match handle(state, &task).await {
         Ok(()) => {

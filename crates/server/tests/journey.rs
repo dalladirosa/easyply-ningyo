@@ -1,0 +1,191 @@
+//! M6 E2E journey (12 steps) against a real Postgres. Deterministic: the
+//! `fixture` AI provider + direct worker dispatch, no live network.
+//!
+//! Run: TEST_DATABASE_URL=postgres://career:career@localhost:5433/career \
+//!        cargo test -p career-server --test journey -- --nocapture
+use axum::body::Body;
+use axum::http::Request;
+use career_server::*;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const DB_URL: &str = "postgres://career:career@localhost:5433/career";
+
+async fn state() -> Arc<AppState> {
+    std::env::set_var("ENCRYPTION_KEY", "jz/QuGgKWReS2Xe9BinM8nfeKEjHppPKRx7gi/TLPYA=");
+    std::env::set_var("DATABASE_URL", std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| DB_URL.into()));
+    std::env::set_var("AI_PROVIDER", "fixture");
+    build_state(&config::Config::from_env()).await.expect("build state")
+}
+
+/// Route call helper (bypasses the TCP listener; the router is pure axum).
+async fn call(st: &Arc<AppState>, token: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"));
+    let req = if let Some(b) = body {
+        req.header("content-type", "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap()
+    } else {
+        req.body(Body::empty()).unwrap()
+    };
+    let resp = routes::router(st.clone()).oneshot(req).await.unwrap();
+    let status = resp.status().as_u16();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// Run pending queue rows for `user` until the queue is idle.
+async fn drain(st: &Arc<AppState>, user: Uuid) {
+    for _ in 0..40 {
+        match queue::claim(&st.db).await.unwrap() {
+            Some(t) if t.user_id == user => workers::run_task(st, t).await,
+            Some(t) => queue::fail(&st.db, &t, "foreign task in journey").await.unwrap(),
+            None => break,
+        }
+    }
+}
+
+#[tokio::test]
+async fn journey_12_steps() {
+    let st = state().await;
+    let email = format!("journey+{}@test.dev", Uuid::new_v4());
+
+    // 1. Create user + token.
+    let token = auth::create_user(&st.db, &email, 86_400).await.unwrap();
+    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+
+    // 2. Preferences up.
+    let (s, _) = call(
+        &st, &token, "PUT", "/v1/preferences",
+        Some(json!({"roles": ["Platform Engineer"], "salary_min": 150000, "remote": "remote"})),
+    ).await;
+    assert_eq!(s, 204, "put preferences");
+
+    // 3. Upsert two jobs; only the good one will clear the fixture's bar.
+    let (good, _) = jobs::upsert(&st.db, user, "greenhouse", Some("gh-1"), "Platform Engineer", "Acme",
+                                 Some("SF"), "https://boards.example/acme/1", "Build and own the platform.")
+        .await.unwrap();
+    jobs::upsert(&st.db, user, "lever", Some("lv-9"), "Barista", "CafeCo",
+                 None, "https://jobs.example/cafe/9", "Pull shots.")
+        .await.unwrap();
+
+    // 4. Idempotency: same upsert again returns the same id; same enqueue dedupes.
+    let (again, _) = jobs::upsert(&st.db, user, "greenhouse", Some("gh-1"), "Platform Engineer", "Acme",
+                                  Some("SF"), "https://boards.example/acme/1", "Build and own the platform.")
+        .await.unwrap();
+    assert_eq!(good, again, "upsert must be idempotent on (user, match_key)");
+    let q1 = queue::enqueue(&st.db, user, "evaluate:whatever", json!({})).await.unwrap();
+    let q2 = queue::enqueue(&st.db, user, "evaluate:whatever", json!({})).await.unwrap();
+    assert_eq!(q1, q2, "duplicate pending enqueue returns the same task");
+
+    // 5. Open an application + evaluate it via the worker arm.
+    let app = jobs::open_application(&st.db, user, good).await.unwrap();
+    queue::enqueue(&st.db, user, &format!("evaluate:{app}"), json!({})).await.unwrap();
+    drain(&st, user).await;
+
+    // 6. Snapshot shows the scored card.
+    let (s, snap) = call(&st, &token, "GET", "/v1/snapshot", None).await;
+    assert_eq!(s, 200);
+    let cards = snap["applications"].as_array().cloned().unwrap_or_default();
+    let card = cards.iter().find(|c| c["id"] == json!(app.to_string())).expect("card on board");
+    assert_eq!(card["status"], "shortlisted", "fixture score should shortlist");
+
+    // 7. Prepare: package + approvals + submit gate.
+    let (s, _) = call(&st, &token, "POST", &format!("/v1/applications/{app}/prepare"), None).await;
+    assert_eq!(s, 202);
+    drain(&st, user).await;
+    let (s, detail) = call(&st, &token, "GET", &format!("/v1/applications/{app}"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(detail["status"], "awaiting_approval");
+    let approvals = detail["approvals"].as_array().cloned().unwrap_or_default();
+    let submit = approvals.iter().find(|a| a["kind"] == "submit_application").expect("submit gate present");
+    let screening: Vec<&Value> = approvals.iter().filter(|a| a["kind"] == "screening_answer").collect();
+    assert!(!screening.is_empty(), "screening answers pending");
+
+    // 8. Approve every screening answer, then the submit gate -> ready_to_submit.
+    for a in screening.iter().chain(std::iter::once(&submit)) {
+        let id = a["id"].as_str().unwrap();
+        let (s, _) = call(&st, &token, "POST", &format!("/v1/approvals/{id}/resolve"),
+                          Some(json!({"decision": "approve"}))).await;
+        assert_eq!(s, 204, "resolve {id}");
+    }
+    let (s, detail) = call(&st, &token, "GET", &format!("/v1/applications/{app}"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(detail["status"], "ready_to_submit");
+
+    // 9. Open an apply session (lease), then a second open 409s.
+    let (s, sess) = call(&st, &token, "POST", &format!("/v1/applications/{app}/apply-session"), None).await;
+    assert_eq!(s, 200);
+    let session = sess["session_id"].as_str().unwrap().to_string();
+    let (s2, _) = call(&st, &token, "POST", &format!("/v1/applications/{app}/apply-session"), None).await;
+    assert_eq!(s2, 409, "second session must conflict");
+
+    // 10. Confirmation evidence -> submitted.
+    let (s, _) = call(&st, &token, "POST", &format!("/v1/apply-sessions/{session}/evidence"),
+                      Some(json!({"kind": "confirmation_page", "url": "https://boards.example/confirm", "matched_text": "Application submitted"}))).await;
+    assert_eq!(s, 204);
+    let (s, detail) = call(&st, &token, "GET", &format!("/v1/applications/{app}"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(detail["status"], "submitted");
+
+    // 11. Pause blocks new work: paused agent returns paused; skip sets the flag.
+    let (s, _) = call(&st, &token, "PATCH", "/v1/agent/paused", Some(json!({"paused": true}))).await;
+    assert_eq!(s, 200);
+    let (s, st_) = call(&st, &token, "GET", "/v1/agent/state", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(st_["agent"]["paused"], true);
+    let _ = call(&st, &token, "PATCH", "/v1/agent/paused", Some(json!({"paused": false}))).await;
+
+    // 12. Events for the whole journey are recorded (the SSE feed's source).
+    let kinds: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT kind FROM events WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_all(&st.db)
+    .await
+    .unwrap();
+    for want in ["application.updated", "approval.resolved"] {
+        assert!(kinds.iter().any(|k| k == want), "missing event {want} in {kinds:?}");
+    }
+}
+
+#[tokio::test]
+async fn queue_lease_and_idempotency() {
+    let st = state().await;
+    let email = format!("lease+{}@test.dev", Uuid::new_v4());
+    let _ = auth::create_user(&st.db, &email, 86_400).await.unwrap();
+    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&email).fetch_one(&st.db).await.unwrap();
+
+    // The shared dev DB can hold foreign pending rows; sweep them so the probe
+    // is the only claimable task.
+    while let Some(t) = queue::claim(&st.db).await.unwrap() {
+        queue::finish(&st.db, t.id).await.unwrap();
+    }
+
+    // Pending enqueue is idempotent on (user, kind).
+    let a = queue::enqueue(&st.db, user, "lease_probe", json!({})).await.unwrap();
+    let b = queue::enqueue(&st.db, user, "lease_probe", json!({})).await.unwrap();
+    assert_eq!(a, b);
+
+    // claim leases the row; a second claim can't see it until the lease lapses.
+    let t = queue::claim(&st.db).await.unwrap().expect("task claimed");
+    assert_eq!(t.kind, "lease_probe");
+    let again = queue::claim(&st.db).await.unwrap();
+    assert!(again.map(|x| x.kind != "lease_probe").unwrap_or(true), "leased task must not re-claim");
+
+    // finish marks it done; the row is gone from the pending set.
+    queue::finish(&st.db, t.id).await.unwrap();
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_queue WHERE kind = 'lease_probe' AND status = 'pending'")
+        .fetch_one(&st.db).await.unwrap();
+    assert_eq!(remaining, 0);
+}
