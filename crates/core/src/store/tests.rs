@@ -150,6 +150,29 @@ impl Drop for TempDir {
 }
 
 #[test]
+fn concurrent_connections_wait_for_writer() {
+    let dir = TempDir::new("concurrent");
+    let path = dir.0.join("store.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let other = Store::open(&path).unwrap();
+        ready_tx.send(()).unwrap();
+        other.set_setting("worker", "done").unwrap();
+    });
+    let tx = store.conn.unchecked_transaction().unwrap();
+    tx.execute("INSERT INTO settings VALUES ('ui', 'done')", [])
+        .unwrap();
+    ready_rx.recv().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    tx.commit().unwrap();
+    writer.join().unwrap();
+    assert_eq!(store.setting("worker").unwrap().as_deref(), Some("done"));
+    assert_eq!(store.setting("ui").unwrap().as_deref(), Some("done"));
+    assert_eq!(store.setting("missing").unwrap(), None);
+}
+
+#[test]
 fn insert_then_list_round_trips() {
     let store = Store::open_in_memory().unwrap();
     let inserted = store.insert(&new_app(), 100).unwrap();
