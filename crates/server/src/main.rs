@@ -4,6 +4,7 @@
 // progressively as callers land.
 #![allow(dead_code)]
 
+mod agent_routes;
 mod ai;
 mod auth;
 mod config;
@@ -14,8 +15,10 @@ mod error;
 mod events;
 mod extract;
 mod facts;
-mod imports;
+mod jobs;
 mod profile_routes;
+mod queue;
+mod imports;
 mod snapshot;
 mod routes;
 mod telemetry;

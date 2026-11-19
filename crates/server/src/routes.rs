@@ -21,6 +21,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/snapshot", get(get_snapshot))
         .route("/v1/tokens", post(issue_token))
         .merge(crate::profile_routes::routes())
+        .merge(crate::agent_routes::routes())
         .with_state(state)
         .layer(tower_http::trace::TraceLayer::new_for_http())
 }

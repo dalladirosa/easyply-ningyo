@@ -22,19 +22,11 @@ pub async fn get(state: &Arc<AppState>, user: Uuid) -> AppResult<IslandSnapshot>
         .fetch_one(db)
         .await?;
 
-    let policy = agent_policy(db, user).await?;
-    let (paused, autonomy) = policy;
-
-    let agent = AgentSummary {
-        state: if paused { AgentState::Paused } else { AgentState::Idle },
-        paused,
-        autonomy,
-        current: None,
-    };
+    let agent = agent_summary(state, user).await?;
 
     let today = TodayCounts {
         approvals_pending: pending_approvals(db, user).await.unwrap_or(0),
-        ..Default::default()
+        ..day_counts(db, user).await.unwrap_or_default()
     };
 
     let activity = recent_activity(db, user).await?;
@@ -49,7 +41,58 @@ pub async fn get(state: &Arc<AppState>, user: Uuid) -> AppResult<IslandSnapshot>
         latest,
         activity,
         approvals: Vec::new(),
-        applications: Vec::new(),
+        applications: crate::jobs::list_applications(db, user, 50).await?,
+    })
+}
+
+/// `preferences.policy.paused` (or autonomy=off): workers drain but skip new work.
+pub async fn is_paused(db: &Db, user: Uuid) -> AppResult<bool> {
+    Ok(agent_policy(db, user).await?.0)
+}
+
+/// Agent line for `/v1/agent/state` and the snapshot: paused wins, then any
+/// running task names the state, else idle.
+pub async fn agent_summary(state: &Arc<AppState>, user: Uuid) -> AppResult<AgentSummary> {
+    let (paused, autonomy) = agent_policy(&state.db, user).await?;
+    let running = crate::queue::running_kinds(&state.db, user).await.unwrap_or_default();
+    let state_of = |kind: &str| match kind {
+        k if k.starts_with("discovery") || k.starts_with("fetch_job") => AgentState::Searching,
+        k if k.starts_with("evaluate") => AgentState::Evaluating,
+        k if k.starts_with("prepare") => AgentState::Preparing,
+        k if k.starts_with("submit") => AgentState::Submitting,
+        _ => AgentState::Monitoring,
+    };
+    let (state, current) = if paused {
+        (AgentState::Paused, None)
+    } else if let Some(kind) = running.first() {
+        (state_of(kind), Some(kind.clone()))
+    } else {
+        (AgentState::Idle, None)
+    };
+    Ok(AgentSummary { state, paused, autonomy, current })
+}
+
+/// Board counts for the island line: discovered/evaluated today, pending
+/// approvals, submitted-and-confirmed today.
+async fn day_counts(db: &Db, user: Uuid) -> AppResult<TodayCounts> {
+    let discovered: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM applications a JOIN jobs j ON j.id = a.job_id \
+         WHERE a.user_id = $1 AND a.status IN ('discovered','evaluated','shortlisted')",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await?;
+    let submitted: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM applications WHERE user_id = $1 AND status = 'submitted' \
+         AND updated_at::date = now()::date",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await?;
+    Ok(TodayCounts {
+        discovered: discovered.max(0) as u32,
+        submitted_confirmed: submitted.max(0) as u32,
+        ..Default::default()
     })
 }
 

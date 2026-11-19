@@ -1,0 +1,172 @@
+//! Job + application domain rows: what source adapters (M3.2) and the queue
+//! workers write, what the snapshot and board endpoints read.
+
+use crate::db::Db;
+use crate::error::AppResult;
+use career_protocol::{ApplicationStatus, ApplicationSummary, BoardColumn};
+use sqlx::Row;
+use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub struct JobRow {
+    pub id: Uuid,
+    pub source: String,
+    pub title: String,
+    pub company: String,
+    pub location: Option<String>,
+    pub url: String,
+    pub description: String,
+}
+
+/// Upsert a discovered posting; `(user, match_key)` is the dedupe key so a
+/// second discovery run doesn't double the board. Returns existing rows too.
+pub async fn upsert(
+    db: &Db,
+    user: Uuid,
+    source: &str,
+    external_id: Option<&str>,
+    title: &str,
+    company: &str,
+    location: Option<&str>,
+    url: &str,
+    description: &str,
+) -> AppResult<(Uuid, bool /*inserted*/)> {
+    let key = match_key(title, company, url);
+    let row = sqlx::query(
+        "INSERT INTO jobs (user_id, source, external_id, title, company, location, url, description, match_key) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) \
+         ON CONFLICT (user_id, match_key) DO UPDATE SET seen_at = now() \
+         RETURNING id, (xmax = 0) AS inserted",
+    )
+    .bind(user)
+    .bind(source)
+    .bind(external_id)
+    .bind(title)
+    .bind(company)
+    .bind(location)
+    .bind(url)
+    .bind(description)
+    .bind(&key)
+    .fetch_one(db)
+    .await?;
+    Ok((row.get::<Uuid, _>("id"), row.get::<bool, _>("inserted")))
+}
+
+/// Stable dedupe string: normalised url when present, title|company fallback.
+fn match_key(title: &str, company: &str, url: &str) -> String {
+    let norm = |s: &str| {
+        s.to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    if !url.is_empty() {
+        let u = url.trim_end_matches('/').to_lowercase();
+        if !u.is_empty() {
+            return format!("url:{u}");
+        }
+    }
+    format!("tc:{}|{}", norm(company), norm(title))
+}
+
+/// Open (or find) the board card for a job; idempotent on `(user, job)`.
+pub async fn open_application(db: &Db, user: Uuid, job: Uuid) -> AppResult<Uuid> {
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO applications (user_id, job_id) VALUES ($1,$2) \
+         ON CONFLICT (user_id, job_id) DO UPDATE SET updated_at = applications.updated_at \
+         RETURNING id",
+    )
+    .bind(user)
+    .bind(job)
+    .fetch_one(db)
+    .await?;
+    Ok(id)
+}
+
+pub async fn set_status(
+    db: &Db,
+    user: Uuid,
+    app: Uuid,
+    status: &str,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE applications SET status = $3, updated_at = now() \
+         WHERE id = $1 AND user_id = $2",
+    )
+    .bind(app)
+    .bind(user)
+    .bind(status)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The most recently touched cards for the island snapshot (top 50).
+pub async fn list_applications(
+    db: &Db,
+    user: Uuid,
+    limit: i64,
+) -> AppResult<Vec<ApplicationSummary>> {
+    let rows = sqlx::query(
+        "SELECT a.id, a.status, a.score, a.updated_at, j.company, j.title, j.location \
+         FROM applications a JOIN jobs j ON j.id = a.job_id \
+         WHERE a.user_id = $1 \
+         ORDER BY a.updated_at DESC LIMIT $2",
+    )
+    .bind(user)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let status = parse_status(&r.get::<String, _>("status"));
+            ApplicationSummary {
+                id: r.get("id"),
+                company: r.get("company"),
+                role: r.get("title"),
+                location: r.get("location"),
+                status,
+                column: BoardColumn::of(status),
+                score: r.get::<Option<i16>, _>("score").and_then(|s| u8::try_from(s).ok()),
+                updated_at: r.get("updated_at"),
+            }
+        })
+        .collect())
+}
+
+/// DB text → wire enum; unknown strings degrade to `NeedsReview`.
+fn parse_status(s: &str) -> ApplicationStatus {
+    use ApplicationStatus as A;
+    match s {
+        "discovered" => A::Discovered,
+        "evaluated" => A::Evaluated,
+        "shortlisted" => A::Shortlisted,
+        "preparing" => A::Preparing,
+        "awaiting_approval" => A::AwaitingApproval,
+        "prepared" => A::Prepared,
+        "ready_to_submit" => A::ReadyToSubmit,
+        "submitting" => A::Submitting,
+        "submitted" => A::Submitted,
+        "unconfirmed" => A::Unconfirmed,
+        "manual_handoff" => A::ManualHandoff,
+        "assessment" => A::Assessment,
+        "interview" => A::Interview,
+        "offer" => A::Offer,
+        "rejected" => A::Rejected,
+        "skipped" => A::Skipped,
+        "failed" => A::Failed,
+        "withdrawn" => A::Withdrawn,
+        "closed" => A::Closed,
+        _ => A::NeedsReview,
+    }
+}
+
+/// A url the user pasted on the "Add job" page: queued for a fetch task.
+pub async fn add_by_url(db: &Db, user: Uuid, url: &str) -> AppResult<Uuid> {
+    let (job, _) = upsert(db, user, "url", None, "(fetching…)", "", None, url, "").await?;
+    Ok(job)
+}

@@ -1,23 +1,88 @@
-//! Background workers: spawned alongside the HTTP API in `serve` mode.
-//! M3+ turns these into a real job queue; the skeleton shows the shape.
+//! Background workers: poll `task_queue`, run handlers under a lease, retry
+//! with backoff. `claim` reaps stale leases first so a crash never loses work.
 
+use crate::queue::{self, Task};
 use crate::AppState;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::info;
+use tracing::{info, warn};
 
-/// Spawn every long-running background task.
+/// Spawn the task loop plus the daily pruner.
 pub fn spawn_all(state: Arc<AppState>) {
-    // Heartbeat proves the loop works; real workers (discovery, sync, expiry) land
-    // in M3–M6 and are gated on the job queue.
-    let _ = state;
+    let runner = state.clone();
+    tokio::spawn(async move { run_loop(runner).await });
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            info!("worker heartbeat");
+            if let Err(e) = queue::prune(&state.db).await {
+                warn!("queue prune: {e}");
+            }
         }
     });
+}
+
+/// Poll → claim → handle → finish/fail. Empty polls back off to keep the DB quiet.
+async fn run_loop(state: Arc<AppState>) {
+    let mut idle = Duration::from_millis(500);
+    loop {
+        match queue::claim(&state.db).await {
+            Ok(Some(task)) => {
+                idle = Duration::from_millis(500);
+                run_task(&state, task).await;
+            }
+            Ok(None) => {
+                tokio::time::sleep(idle).await;
+                idle = (idle * 2).min(Duration::from_secs(30));
+            }
+            Err(e) => {
+                warn!("queue claim: {e}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    }
+}
+
+async fn run_task(state: &Arc<AppState>, task: Task) {
+    info!(kind = %task.kind, attempt = task.attempts, "task start");
+    match handle(state, &task).await {
+        Ok(()) => {
+            if let Err(e) = queue::finish(&state.db, task.id).await {
+                warn!("task finish: {e}");
+            }
+        }
+        Err(e) => {
+            warn!(kind = %task.kind, "task failed: {e}");
+            if let Err(e2) = queue::fail(&state.db, &task, &e.to_string()).await {
+                warn!("task fail record: {e2}");
+            }
+        }
+    }
+}
+
+/// Kind dispatch. Source adapters land in M3.2; today a discovery run and a
+/// url fetch are placeholders that still emit events so the island refreshes.
+async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
+    match task.kind.as_str() {
+        "discovery" => {
+            crate::events::emit(state, task.user_id, "discovery.finished",
+                Some("agent"), None).await?;
+            Ok(())
+        }
+        "fetch_job" => {
+            // M3.2 fetches the url and fills the stub row `add_by_url` wrote.
+            let job = task
+                .payload
+                .get("job")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            crate::events::emit(state, task.user_id, "job.fetched",
+                Some("job"), Some(job)).await?;
+            Ok(())
+        }
+        other => anyhow::bail!("no handler for task kind '{other}'"),
+    }
 }
 
 /// `seed-demo` mode: idempotent demo profile for M2.6. Inserts a demo user, a

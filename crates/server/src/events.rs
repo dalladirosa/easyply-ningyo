@@ -2,7 +2,6 @@
 
 use career_protocol::EventEnvelope;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -12,14 +11,12 @@ const CAP: usize = 512;
 /// Subscribes users to their event stream; events also persist in `events`.
 pub struct Bus {
     inner: Mutex<HashMap<Uuid, broadcast::Sender<Arc<EventEnvelope>>>>,
-    seq: AtomicU64,
 }
 
 impl Bus {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(HashMap::new()),
-            seq: AtomicU64::new(0),
         }
     }
 
@@ -32,18 +29,43 @@ impl Bus {
             .clone()
     }
 
-    /// In-memory seq only; the authoritative seq is the DB `events.seq`. For SSE
-    /// replay the client sends `Last-Event-ID` and the handler back-fills from the DB.
-    pub fn publish(&self, user: Uuid, kind: &str, entity_id: Option<String>) {
+    /// The seq comes from the DB row `emit` just wrote — same number the SSE
+    /// client's `Last-Event-ID` refers to.
+    pub fn publish(&self, user: Uuid, seq: i64, kind: &str, entity_id: Option<String>) {
         let env = Arc::new(EventEnvelope {
-            seq: self.seq.fetch_add(1, Ordering::SeqCst) as i64,
+            seq,
             kind: kind.to_string(),
             entity_id,
         });
         let _ = self.channel(user).send(env);
     }
 
+
     pub fn subscribe(&self, user: Uuid) -> broadcast::Receiver<Arc<EventEnvelope>> {
         self.channel(user).subscribe()
     }
+}
+
+/// Append a domain event to `events` and fan it out to live SSE subscribers.
+/// `entity_kind`/`entity_id` are free-text so both uuid ids and match keys work.
+pub async fn emit(
+    state: &crate::AppState,
+    user: Uuid,
+    kind: &str,
+    entity_kind: Option<&str>,
+    entity_id: Option<String>,
+) -> crate::error::AppResult<i64> {
+    let seq: i64 = sqlx::query_scalar(
+        "INSERT INTO events (user_id, kind, entity_kind, entity_id, payload) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING seq",
+    )
+    .bind(user)
+    .bind(kind)
+    .bind(entity_kind)
+    .bind(&entity_id)
+    .bind(serde_json::json!({}))
+    .fetch_one(&state.db)
+    .await?;
+    state.events.publish(user, seq, kind, entity_id);
+    Ok(seq)
 }
