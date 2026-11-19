@@ -51,7 +51,13 @@ Stop a dev instance with `pkill -x ningyo-app`.
 applies your rules deterministically, and saves matching jobs as **Found** applications.
 These rows appear in the popover when it reads the same database. It never submits applications.
 This is an explicit, one-shot pass, not a background scheduler; a paused Pip does no fetching.
-The aggregator/LinkedIn source and Rules tab UI come later (no LinkedIn scraping).
+The aggregator/LinkedIn source comes later (no LinkedIn scraping).
+
+Use the macOS popover's **Rules** tab to save job filters and manage the company watch list.
+Separate multiple role keywords, locations, or skipped companies with semicolons. Leave both
+salary fields blank to disable that filter. To add a company, choose Greenhouse or Lever and
+enter the board slug (for example, `airbnb` in `https://job-boards.greenhouse.io/airbnb`).
+These settings apply when `ningyo-discover run` uses the same database.
 
 ```
 cargo build -p ningyo-discovery

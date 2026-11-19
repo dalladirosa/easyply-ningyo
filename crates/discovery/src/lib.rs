@@ -251,12 +251,7 @@ impl Fetch for HttpFetch {
 }
 
 pub fn feed_url(watch: &Watch) -> Result<String, String> {
-    if watch.token.is_empty()
-        || !watch
-            .token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if !watch.has_valid_token() {
         return Err("board token must contain only letters, digits, hyphens or underscores".into());
     }
     Ok(match watch.source {

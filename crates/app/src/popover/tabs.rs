@@ -209,8 +209,12 @@ impl PopoverView {
                 .text_size(px(13.))
                 .text_color(colour)
                 .when(on, |t| t.font_weight(FontWeight::MEDIUM))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if this.tab != tab {
+                        this.stop_editing(window);
+                        if tab == Tab::Rules {
+                            this.rules.load(&this.store);
+                        }
                         this.prev_tab = this.tab;
                         this.tab = tab;
                         this.switches += 1;
