@@ -142,6 +142,18 @@ pub struct NewApplication {
 mod tests {
     use super::*;
 
+    const ALL_STAGES: [Stage; 9] = [
+        Stage::Found,
+        Stage::Matched,
+        Stage::Tailoring,
+        Stage::Ready,
+        Stage::Submitted,
+        Stage::Waiting,
+        Stage::Interview,
+        Stage::Rejected,
+        Stage::Skipped,
+    ];
+
     fn q() -> Question {
         Question {
             key: "salary".into(),
@@ -237,5 +249,137 @@ mod tests {
     fn error_displays() {
         assert!(!ModelError::InvalidTransition.to_string().is_empty());
         assert!(!ModelError::AlreadySubmitted.to_string().is_empty());
+    }
+
+    #[test]
+    fn stage_next_and_advance_cover_every_stage() {
+        let expected = [
+            Some(Stage::Matched),
+            Some(Stage::Tailoring),
+            Some(Stage::Ready),
+            Some(Stage::Submitted),
+            Some(Stage::Waiting),
+            None,
+            None,
+            None,
+            None,
+        ];
+        for (stage, next) in ALL_STAGES.into_iter().zip(expected) {
+            assert_eq!(stage.next(), next, "{stage:?}");
+            assert_eq!(
+                Status::InStage(stage).advance(),
+                next.map(Status::InStage)
+                    .ok_or(ModelError::InvalidTransition),
+                "{stage:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ask_pauses_every_pre_submit_stage() {
+        for stage in [Stage::Found, Stage::Matched, Stage::Tailoring, Stage::Ready] {
+            let status = Status::InStage(stage);
+            let asked = status.ask(q()).unwrap();
+            assert_eq!(
+                asked,
+                Status::NeedsYou {
+                    resume_at: stage,
+                    question: q(),
+                }
+            );
+            assert_eq!(asked.answered(), Ok(status.clone()));
+            assert_eq!(status, Status::InStage(stage));
+        }
+    }
+
+    #[test]
+    fn ask_rejects_every_post_submit_stage() {
+        for stage in [
+            Stage::Submitted,
+            Stage::Waiting,
+            Stage::Interview,
+            Stage::Rejected,
+            Stage::Skipped,
+        ] {
+            assert_eq!(
+                Status::InStage(stage).ask(q()),
+                Err(ModelError::AlreadySubmitted),
+                "{stage:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn answered_rejects_every_in_stage_status() {
+        for stage in ALL_STAGES {
+            assert_eq!(
+                Status::InStage(stage).answered(),
+                Err(ModelError::InvalidTransition),
+                "{stage:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn needs_you_only_allows_answering_for_every_resume_stage() {
+        for stage in ALL_STAGES {
+            let status = Status::NeedsYou {
+                resume_at: stage,
+                question: q(),
+            };
+            let original = status.clone();
+            assert_eq!(status.advance(), Err(ModelError::InvalidTransition));
+            let replacement = Question {
+                key: "location".into(),
+                prompt: "Preferred location?".into(),
+            };
+            assert_eq!(status.ask(replacement), Err(ModelError::InvalidTransition));
+            for outcome in ALL_STAGES {
+                assert_eq!(
+                    status.with_outcome(outcome),
+                    Err(ModelError::InvalidTransition),
+                    "{stage:?} -> {outcome:?}"
+                );
+            }
+            assert_eq!(status.answered(), Ok(Status::InStage(stage)));
+            assert_eq!(status, original);
+        }
+    }
+
+    #[test]
+    fn with_outcome_checks_every_source_and_destination() {
+        for stage in ALL_STAGES {
+            let status = Status::InStage(stage);
+            for outcome in ALL_STAGES {
+                let expected = match (stage, outcome) {
+                    (Stage::Waiting, Stage::Interview | Stage::Rejected) => {
+                        Ok(Status::InStage(outcome))
+                    }
+                    _ => Err(ModelError::InvalidTransition),
+                };
+                assert_eq!(
+                    status.with_outcome(outcome),
+                    expected,
+                    "{stage:?} -> {outcome:?}"
+                );
+            }
+            assert_eq!(status, Status::InStage(stage));
+        }
+    }
+
+    #[test]
+    fn model_errors_have_exact_messages_and_no_source() {
+        use std::error::Error;
+
+        for (error, message) in [
+            (ModelError::InvalidTransition, "invalid status transition"),
+            (
+                ModelError::AlreadySubmitted,
+                "application already submitted",
+            ),
+        ] {
+            assert_eq!(error.to_string(), message);
+            assert!(error.source().is_none());
+        }
     }
 }
