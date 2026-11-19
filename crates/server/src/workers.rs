@@ -60,26 +60,19 @@ async fn run_task(state: &Arc<AppState>, task: Task) {
     }
 }
 
-/// Kind dispatch. Source adapters land in M3.2; today a discovery run and a
-/// url fetch are placeholders that still emit events so the island refreshes.
+/// Kind dispatch.
 async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
     match task.kind.as_str() {
         "discovery" => {
-            crate::events::emit(state, task.user_id, "discovery.finished",
-                Some("agent"), None, serde_json::json!({})).await?;
+            crate::sources::run_discovery(state, task.user_id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
             Ok(())
         }
         "fetch_job" => {
-            // M3.2 fetches the url and fills the stub row `add_by_url` wrote.
-            let job = task
-                .payload
-                .get("job")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            crate::events::emit(state, task.user_id, "job.fetched",
-                Some("job"), Some(job), serde_json::json!({})).await?;
-            Ok(())
+            crate::sources::run_fetch_job(state, task.user_id, &task.payload)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))
         }
         k if k.starts_with("evaluate:") => {
             let app: uuid::Uuid = k

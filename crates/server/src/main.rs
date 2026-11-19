@@ -23,6 +23,7 @@ mod mail_routes;
 mod mailmatch;
 mod profile_routes;
 mod queue;
+mod sources;
 mod requirements;
 mod imports;
 mod snapshot;
