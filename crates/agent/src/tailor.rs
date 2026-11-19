@@ -1,8 +1,8 @@
 //! Tailors the profile to a job post: one tailor call, the "never invent" check, one verifier call.
 
 use crate::provider::{Provider, ProviderError};
-use ningyo_core::profile::{Fact, FactId, FactKind};
-use ningyo_core::tailored::{
+use career_core::profile::{Fact, FactId, FactKind};
+use career_core::tailored::{
     check_cv, check_placement, remove_lines, CvLine, CvSection, RemovedLine, Requirement,
     TailoredCv,
 };

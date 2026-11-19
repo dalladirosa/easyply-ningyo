@@ -8,10 +8,10 @@ use crate::popover::snapshot::now_secs;
 use crate::popover::{key_source, KeySource, Signals};
 use crate::text_field::TextEdit;
 use gpui::{Context, FocusHandle, SharedString, Subscription, Window};
-use ningyo_agent::tailor::{tailor, TailorResult, MAX_POST_CHARS};
-use ningyo_core::profile::Fact;
-use ningyo_core::tailoring_store::{answer_gap, GapAnswer, Tailoring};
-use ningyo_core::{Settings, Store};
+use career_agent::tailor::{tailor, TailorResult, MAX_POST_CHARS};
+use career_core::profile::Fact;
+use career_core::tailoring_store::{answer_gap, GapAnswer, Tailoring};
+use career_core::{Settings, Store};
 use std::rc::Rc;
 
 const NAME_MAX_CHARS: usize = 120;
@@ -192,7 +192,7 @@ impl CvsPage {
             cx,
             move || -> Result<TailorResult, String> {
                 let done = |r: Result<TailorResult, _>| {
-                    r.map_err(|e: ningyo_agent::tailor::TailorError| e.user_message().to_string())
+                    r.map_err(|e: career_agent::tailor::TailorError| e.user_message().to_string())
                 };
                 match cvs_fake::provider(&facts) {
                     Some(fake) => done(tailor(&fake, &post, &facts)),
@@ -240,7 +240,7 @@ impl CvsPage {
 
     /// Nothing is left half-saved: a record whose CV could not be written is removed again.
     fn save_result(&self, target: &Target, r: TailorResult) -> Result<i64, String> {
-        let fail = |e: ningyo_core::StoreError| format!("Could not save: {e}");
+        let fail = |e: career_core::StoreError| format!("Could not save: {e}");
         match target {
             Target::New { post } => {
                 let t = self

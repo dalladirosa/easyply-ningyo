@@ -1,7 +1,7 @@
 //! The pure parts of the CVs page: busy state, requirement marks, file names, removed-line words.
 
-use ningyo_core::profile::Fact;
-use ningyo_core::tailored::{RemovedLine, RemovedReason, Requirement};
+use career_core::profile::Fact;
+use career_core::tailored::{RemovedLine, RemovedReason, Requirement};
 
 /// What the page is doing with the model right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ pub(super) fn export_file_name(role: &str, company: &str) -> String {
     )
 }
 
-/// One line per removed CV line: its text and why Pip left it out.
+/// One line per removed CV line: its text and why Career Island left it out.
 pub(super) fn removed_summary(removed: &[RemovedLine]) -> Vec<String> {
     removed
         .iter()
@@ -140,7 +140,7 @@ pub(super) fn day_label(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ningyo_core::profile::{FactKind, Source};
+    use career_core::profile::{FactKind, Source};
 
     fn fact(id: i64) -> Fact {
         Fact {

@@ -1,7 +1,7 @@
 //! Turns a CV PDF or pasted LinkedIn text into profile facts via the model.
 
 use crate::provider::{ChatRequest, Provider, ProviderError};
-use ningyo_core::profile::{pending_role, FactKind, NewFact, Source};
+use career_core::profile::{pending_role, FactKind, NewFact, Source};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ pub enum ImportError {
 impl ImportError {
     pub fn user_message(&self) -> &'static str {
         match self {
-            ImportError::NoText => "This PDF has no text Pip can read.",
+            ImportError::NoText => "This PDF has no text Career Island can read.",
             ImportError::TooLarge => "This file is too big to import. Try a shorter CV.",
             ImportError::Provider(e) => e.user_message(),
             ImportError::BadOutput => "The model's answer was not usable. Try again.",
@@ -254,7 +254,7 @@ mod tests {
         extract_facts(&p, &ImportInput::Pdf(HELLO.to_vec()), Source::Cv, false).unwrap();
         let req = &p.requests()[0];
         assert!(req.pdf.is_none());
-        assert!(req.user.contains("Hello Pip"), "{}", req.user.len());
+        assert!(req.user.contains("Hello Bay"), "{}", req.user.len());
     }
 
     #[test]

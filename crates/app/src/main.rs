@@ -12,19 +12,19 @@ mod db_path;
 mod hotkey;
 mod hover;
 mod instance;
-mod pip;
+mod dashboard;
 mod popover;
-mod seed;
+
 mod shell_settings;
 mod text_field;
 mod tray;
 mod tray_icon_art;
 
-use db_path::{db_path, seed_allowed, DbSource};
+use db_path::{db_path, DbSource};
 use gpui::{App, Application, AsyncApp, WindowHandle};
 use hotkey::{peek_over, Peek};
 use hover::{needs_pointer, HoverAction, HoverTracker, Zone};
-use ningyo_core::{icon_state, open_or_reset, IconState, Store};
+use career_core::{icon_state, open_or_reset, IconState, Store};
 use popover::snapshot::{now_secs, Snapshot};
 use popover::{PopoverView, Signals};
 use std::path::Path;
@@ -36,7 +36,7 @@ const POLL: Duration = Duration::from_millis(30);
 const HOVER_GRACE: Duration = Duration::from_millis(400);
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
 const FRAME_EVERY: Duration = Duration::from_millis(100);
-/// Icon rect used by `NINGYO_AUTO_OPEN`, as a real icon left of the notch would report it.
+/// Icon rect used by `CAREER_ISLAND_AUTO_OPEN`, as a real icon left of the notch would report it.
 const DEV_ICON: Zone = Zone {
     x0: 880.0,
     y0: 0.0,
@@ -44,15 +44,17 @@ const DEV_ICON: Zone = Zone {
     y1: 33.0,
 };
 
-/// Dev only: `NINGYO_AUTO_OPEN=1` opens the popover at start-up under `DEV_ICON` and never
-/// closes it on pointer movement, for when the real icon is hidden behind the notch.
+/// Dev only: `CAREER_ISLAND_AUTO_OPEN=compact|expanded` opens the island at start-up under
+/// `DEV_ICON` and never closes it on pointer movement, for when the real icon is hidden
+/// behind the notch.
 fn auto_open() -> bool {
-    std::env::var("NINGYO_AUTO_OPEN").as_deref() == Ok("1")
+    matches!(std::env::var("CAREER_ISLAND_AUTO_OPEN").as_deref(), Ok("compact" | "expanded"))
 }
 
-/// Dev only: `NINGYO_ICON_STATE=idle|working|needs|good` overrides the state derived from the store.
+/// Dev only: `CAREER_ISLAND_TRAY_STATE=idle|working|needs|good|error` overrides the state
+/// derived from the store.
 fn icon_override() -> Option<IconState> {
-    let v = std::env::var("NINGYO_ICON_STATE").ok()?;
+    let v = std::env::var("CAREER_ISLAND_TRAY_STATE").ok()?;
     Some(match v.as_str() {
         "working" => IconState::Working,
         "needs" => IconState::NeedsYou(1),
@@ -67,7 +69,7 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
     // Only the default app directory may be tightened; a dev override may sit in any directory.
     let tighten = source == DbSource::Default;
     let lock = instance::acquire_instance_lock(dir, tighten).unwrap_or_else(|e| {
-        eprintln!("ningyo: {e} (lock in {}); exiting", dir.display());
+        eprintln!("career-island: {e} (lock in {}); exiting", dir.display());
         std::process::exit(1);
     });
     let now = now_secs();
@@ -75,22 +77,6 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
         eprintln!("cannot open {}: {e}", path.display());
         std::process::exit(1);
     });
-    let seed_env = std::env::var("NINGYO_SEED").ok();
-    if seed_allowed(source, seed_env.as_deref()) {
-        if let Err(e) = seed::seed_if_empty(&store, now) {
-            eprintln!("seed failed: {e}");
-        }
-        if cfg!(debug_assertions) {
-            if let Err(e) = seed::seed_profile_if_empty(&store) {
-                eprintln!("profile seed failed: {e}");
-            }
-            if let Err(e) = seed::seed_tailoring_if_empty(&store, now) {
-                eprintln!("tailoring seed failed: {e}");
-            }
-        }
-    } else if seed_env.is_some() {
-        eprintln!("ningyo: NINGYO_SEED ignored: sample data needs an explicit NINGYO_DB file");
-    }
     (Rc::new(store), lock)
 }
 
@@ -148,7 +134,7 @@ struct Shell {
     opened_icon: Option<Zone>,
     /// Set while a hotkey-opened popover has not yet been entered by the pointer.
     peek: Option<Peek>,
-    pending_pip: Option<pip::PipPage>, // waits for the popover to close
+    pending_dashboard: Option<dashboard::DashboardPage>, // waits for the popover to close
 }
 
 impl Shell {
@@ -281,13 +267,13 @@ fn main() {
                 signals: Rc::new(Signals::default()),
                 opened_icon: None,
                 peek: None,
-                pending_pip: None,
+                pending_dashboard: None,
             };
             let mut hotkey = shell_settings::sync_hotkey(&shell.store, None);
             cx.spawn(async move |cx| {
                 let _lock = lock; // held for the process lifetime: this loop never returns
                 let auto = auto_open();
-                shell.signals.open_pip.set(pip::dev_page());
+                shell.signals.open_dashboard.set(dashboard::dev_page());
                 let mut icon: Option<Zone> = None;
                 if auto {
                     shell.open(cx, &DEV_ICON);
@@ -303,17 +289,17 @@ fn main() {
                     }
                     // Deferred a tick: a new key window synchronously resigns the PopUp, whose
                     // window_did_change_key_status re-locks the MacWindowState already locked here.
-                    let (close, open_now, pending) = shell_settings::pip_step(
+                    let (close, open_now, pending) = shell_settings::dashboard_step(
                         shell.window.is_some(),
-                        shell.pending_pip,
-                        shell.signals.open_pip.take(),
+                        shell.pending_dashboard,
+                        shell.signals.open_dashboard.take(),
                     );
-                    shell.pending_pip = pending;
+                    shell.pending_dashboard = pending;
                     if close {
                         shell.close(cx);
                     }
                     if let Some(page) = open_now {
-                        shell_settings::open_pip(cx, page, &shell.store, &shell.signals);
+                        shell_settings::open_dashboard(cx, page, &shell.store, &shell.signals);
                     }
                     if shell.signals.hotkey_changed.take() {
                         hotkey = shell_settings::sync_hotkey(&shell.store, hotkey.take());

@@ -4,7 +4,7 @@ use super::cvs_page::{CvsPage, Field};
 use super::cvs_state::{name_save, NameSave};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use gpui::{Context, KeyDownEvent, Window};
-use ningyo_core::tailoring_store::Tailoring;
+use career_core::tailoring_store::Tailoring;
 
 impl CvsPage {
     pub(super) fn edit_of(&self, field: Field) -> Option<&TextEdit> {

@@ -2,7 +2,7 @@
 
 use crate::hover::Zone;
 use crate::tray_icon_art::render_icon;
-use ningyo_core::IconState;
+use career_core::IconState;
 use tray_icon::{Icon, Rect, TrayIcon, TrayIconBuilder};
 
 /// Rendered at 2x so it stays sharp on Retina menu bars.
@@ -24,12 +24,12 @@ pub fn build_tray(state: IconState) -> TrayIcon {
             builder.with_icon(first)
         };
         builder
-            .with_tooltip("Ningyo")
+            .with_tooltip("Career Island")
             .build()
             .map_err(|e| e.to_string())
     });
     built.unwrap_or_else(|e| {
-        eprintln!("ningyo: cannot create the menu bar icon: {e}");
+        eprintln!("career-island: cannot create the menu bar icon: {e}");
         std::process::exit(1);
     })
 }

@@ -1,9 +1,9 @@
 //! The pure parts of the Profile page: what to show, the import review text, file checks.
 
-use ningyo_agent::import::MAX_PDF_BYTES;
-use ningyo_core::profile::{Fact, FactId, FactKind, ProfileSection, Source};
-use ningyo_core::reimport::ImportReview;
-use ningyo_core::Settings;
+use career_agent::import::MAX_PDF_BYTES;
+use career_core::profile::{Fact, FactId, FactKind, ProfileSection, Source};
+use career_core::reimport::ImportReview;
+use career_core::Settings;
 use std::io::Read;
 use std::path::Path;
 
@@ -44,7 +44,7 @@ const SECTIONS: [(ProfileSection, &str); 6] = [
     (ProfileSection::Experience, "Experience"),
     (ProfileSection::Skills, "Skills"),
     (ProfileSection::Education, "Education"),
-    (ProfileSection::ToldPip, "Things you told Pip"),
+    (ProfileSection::ToldUser, "Things you told Career Island"),
 ];
 
 fn tag(s: Source) -> &'static str {
@@ -98,7 +98,7 @@ pub fn profile_sections(facts: &[Fact], answers: &[(String, String)]) -> Vec<Sec
         } else {
             in_section().map(row).collect()
         };
-        if section == ProfileSection::ToldPip {
+        if section == ProfileSection::ToldUser {
             rows.extend(answers.iter().map(|(k, v)| RowVm {
                 id: None,
                 kind: RowKind::Answer,
@@ -128,7 +128,7 @@ pub fn review_lists(r: &ImportReview, facts: &[Fact]) -> Vec<ReviewList> {
             .filter_map(|id| facts.iter().find(|f| f.id == *id).map(|f| row(f).text))
             .collect()
     };
-    let new = |t: &ningyo_core::profile::NewFact| t.text.clone();
+    let new = |t: &career_core::profile::NewFact| t.text.clone();
     let groups = [
         (
             r.added.len(),
@@ -200,8 +200,8 @@ pub fn consent_text(source: Source, settings: &Settings) -> String {
         _ => "your CV",
     };
     format!(
-        "Pip sends {what} to {host} ({}) to read it. Nothing is saved until you review the result, \
-         and nothing is sent anywhere else.",
+        "Career Island sends {what} to {host} ({}) to read it. Nothing is saved until you review \
+         the result, and nothing is sent anywhere else.",
         settings.provider_model
     )
 }
@@ -213,13 +213,13 @@ pub fn is_pdf_path(p: &Path) -> bool {
 /// Reads a chosen PDF. Refuses a big file by its size before reading it. Messages never hold the path.
 pub fn read_pdf(path: &Path) -> Result<Vec<u8>, String> {
     if !is_pdf_path(path) {
-        return Err("Pip reads PDF files only.".into());
+        return Err("Career Island reads PDF files only.".into());
     }
-    let unreadable = |_| "Pip could not read that file.".to_string();
+    let unreadable = |_| "Career Island could not read that file.".to_string();
     let file = std::fs::File::open(path).map_err(unreadable)?;
     let len = file.metadata().map_err(unreadable)?.len();
     if len > MAX_PDF_BYTES as u64 {
-        return Err(ningyo_agent::import::ImportError::TooLarge
+        return Err(career_agent::import::ImportError::TooLarge
             .user_message()
             .into());
     }
@@ -229,7 +229,7 @@ pub fn read_pdf(path: &Path) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
     if bytes.len() > MAX_PDF_BYTES {
-        return Err(ningyo_agent::import::ImportError::TooLarge
+        return Err(career_agent::import::ImportError::TooLarge
             .user_message()
             .into());
     }

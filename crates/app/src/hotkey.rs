@@ -18,12 +18,12 @@ impl Hotkey {
     /// Must run on the main thread.
     pub fn register() -> Option<Hotkey> {
         let manager = GlobalHotKeyManager::new()
-            .map_err(|e| eprintln!("ningyo: hotkey unavailable: {e}"))
+            .map_err(|e| eprintln!("career-island: hotkey unavailable: {e}"))
             .ok()?;
         let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP);
         manager
             .register(key)
-            .map_err(|e| eprintln!("ningyo: cannot register {LABEL}: {e}"))
+            .map_err(|e| eprintln!("career-island: cannot register {LABEL}: {e}"))
             .ok()?;
         Some(Hotkey {
             _manager: manager,

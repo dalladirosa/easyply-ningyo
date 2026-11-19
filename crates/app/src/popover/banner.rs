@@ -261,7 +261,7 @@ fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div>
         .child(label)
 }
 
-/// Orange tile with Pip's paper-plane glyph (mockup path, viewBox 92x64).
+/// Orange tile with the paper-plane glyph (mockup path, viewBox 92x64).
 fn tile() -> Div {
     const GLYPH: [(f32, f32); 4] = [(8., 34.), (82., 8.), (58., 56.), (46., 38.)];
     let glyph = canvas(

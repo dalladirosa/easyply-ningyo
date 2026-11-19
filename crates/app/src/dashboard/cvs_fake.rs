@@ -1,12 +1,13 @@
-//! Debug builds only: `NINGYO_FAKE_PROVIDER=1` answers the CVs page with canned, made-up replies
+//! Debug builds only: `CAREER_ISLAND_FAKE_PROVIDER=1` answers the CVs page with canned, made-up
+//! replies
 //! so the page can be tried without a key or a real call. Release builds have no such path.
 
-use ningyo_agent::provider::FakeProvider;
-use ningyo_core::profile::Fact;
+use career_agent::provider::FakeProvider;
+use career_core::profile::Fact;
 
 #[cfg(debug_assertions)]
 pub(super) fn enabled() -> bool {
-    std::env::var("NINGYO_FAKE_PROVIDER").as_deref() == Ok("1")
+    std::env::var("CAREER_ISLAND_FAKE_PROVIDER").as_deref() == Ok("1")
 }
 
 #[cfg(not(debug_assertions))]
@@ -17,7 +18,7 @@ pub(super) fn enabled() -> bool {
 /// Two replies (tailor, then verifier) built from the facts in hand, so the ids are real.
 #[cfg(debug_assertions)]
 pub(super) fn provider(facts: &[Fact]) -> Option<FakeProvider> {
-    use ningyo_core::profile::FactKind;
+    use career_core::profile::FactKind;
     use serde_json::json;
     if !enabled() {
         return None;

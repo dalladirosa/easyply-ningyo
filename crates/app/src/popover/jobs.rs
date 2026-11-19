@@ -4,7 +4,7 @@ use super::pipeline::{card, logo};
 use super::snapshot::{relative_time, Snapshot};
 use super::theme::{self, tone_bg, tone_text};
 use gpui::{div, prelude::*, px, rgb, Div};
-use ningyo_core::{Application, JobRow};
+use career_core::{Application, JobRow};
 
 pub(super) fn job_list(snap: &Snapshot) -> Div {
     let rows: Vec<Div> = snap
@@ -20,7 +20,7 @@ pub(super) fn job_list(snap: &Snapshot) -> Div {
             .py(px(24.))
             .text_color(rgb(theme::MUTED))
             .text_size(px(13.))
-            .child("No jobs yet. Pip will list what it finds here.")
+            .child("No jobs yet. Career Island will list what it finds here.")
             .into_any_element()
     } else {
         div()

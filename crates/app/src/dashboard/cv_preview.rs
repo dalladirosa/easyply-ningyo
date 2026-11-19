@@ -1,8 +1,8 @@
 //! The CV preview: header from the Contact facts, then the sections, with changed lines marked.
 
 use gpui::{div, prelude::*, px, rgb, rgba, Div, FontWeight};
-use ningyo_core::profile::{Fact, FactKind};
-use ningyo_core::tailored::{line_changes, LineChange, TailoredCv};
+use career_core::profile::{Fact, FactKind};
+use career_core::tailored::{line_changes, LineChange, TailoredCv};
 
 const PAPER: u32 = 0xf4f4f5;
 const INK: u32 = 0x18181b;
@@ -131,8 +131,8 @@ pub(super) fn document(p: &Preview) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ningyo_core::profile::Source;
-    use ningyo_core::tailored::{CvLine, CvSection};
+    use career_core::profile::Source;
+    use career_core::tailored::{CvLine, CvSection};
 
     fn fact(id: i64, kind: FactKind, text: &str) -> Fact {
         Fact {

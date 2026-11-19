@@ -1,6 +1,6 @@
 //! Needs-you banner logic: answer or skip the oldest open question.
 
-use ningyo_core::{truncate, NeedsYouItem, Stage, Status, Store, StoreError};
+use career_core::{truncate, NeedsYouItem, Stage, Status, Store, StoreError};
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -107,7 +107,7 @@ pub fn editing_expired(e: Editing, now: Instant, window_active: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ningyo_core::{icon_state, IconState, NeedsYouVm, NewApplication, Question};
+    use career_core::{icon_state, IconState, NeedsYouVm, NewApplication, Question};
 
     fn store_with(company: &str, n: usize) -> (Store, Vec<i64>) {
         let store = Store::open_in_memory().unwrap();

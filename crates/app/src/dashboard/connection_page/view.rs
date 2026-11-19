@@ -194,7 +194,7 @@ impl Render for ConnectionPage {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(theme::MUTED))
-                    .child("Your CV is sent to this provider to be read and tailored. Pip never logs its contents."),
+                    .child("Your CV is sent to this provider to be read and tailored. Career Island never logs its contents."),
             )
     }
 }

@@ -1,11 +1,11 @@
 [package]
-name = "ningyo-app"
+name = "career-island"
 version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-ningyo-core = { path = "../core" }
-ningyo-agent = { path = "../agent" }
+career-core = { path = "../core" }
+career-agent = { path = "../agent" }
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 tray-icon = "=0.26.1"
 global-hotkey = "=0.10.0"
@@ -15,3 +15,6 @@ serde_json = "=1.0.154"
 
 [dev-dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+[[bin]]
+name = "career-island"

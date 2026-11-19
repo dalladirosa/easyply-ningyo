@@ -5,7 +5,7 @@ Usage: click_at.py X Y --within RX RY RW RH
        click_at.py --selftest
 
 The click goes through the HID event tap (CGEventPost), so it lands on whatever window is
-under the point. The caller MUST have just confirmed with a screenshot that the ningyo popover
+under the point. The caller MUST have just confirmed with a screenshot that the island panel
 covers the rectangle RX RY RW RH; the script refuses any point outside that rectangle.
 """
 import math

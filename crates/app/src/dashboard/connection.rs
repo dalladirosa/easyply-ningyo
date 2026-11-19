@@ -1,9 +1,9 @@
 //! Connection logic: building the provider and the Test connection checks. No UI here.
 
-use ningyo_agent::openai::OpenAiCompatible;
-use ningyo_agent::provider::{ChatRequest, Provider, ProviderError};
-use ningyo_agent::secret::{key_from_env, keychain, Secret, SecretError};
-use ningyo_core::Settings;
+use career_agent::openai::OpenAiCompatible;
+use career_agent::provider::{ChatRequest, Provider, ProviderError};
+use career_agent::secret::{key_from_env, keychain, Secret, SecretError};
+use career_core::Settings;
 use std::time::Duration;
 
 /// A tiny one-page PDF whose only text is `PROBE_TOKEN`: the model can only say it by reading the PDF.
@@ -88,7 +88,7 @@ fn probe(user: &str, pdf: Option<Vec<u8>>) -> ChatRequest {
         system: "You are a connection check. Answer with JSON only.".into(),
         user: user.into(),
         pdf,
-        schema_name: "pip_probe",
+        schema_name: "ci_probe",
         schema: serde_json::json!({
             "type": "object",
             "properties": { "text": { "type": "string" } },
@@ -137,7 +137,7 @@ fn run_probes(p: &dyn Provider, models: Vec<String>, model: &str) -> TestReport 
     match p.complete(&text).map(|raw| answer_text(&raw)) {
         Err(e) => return failed(e.user_message()),
         Ok(None) => {
-            return failed("The model answered, but not in the structured format Pip needs.")
+            return failed("The model answered, but not in the structured format Career Island needs.")
         }
         Ok(Some(_)) => {}
     }
@@ -154,7 +154,7 @@ fn run_probes(p: &dyn Provider, models: Vec<String>, model: &str) -> TestReport 
         }
         Ok(_) | Err(ProviderError::PdfUnsupported) => (
             Some(false),
-            "it cannot read PDFs, so Pip will use pasted text",
+            "it cannot read PDFs, so Career Island will use pasted text",
         ),
         Err(_) => (None, "I could not check PDF support"),
     };
@@ -183,7 +183,7 @@ pub fn run_test(settings: &Settings) -> TestReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ningyo_agent::provider::FakeProvider;
+    use career_agent::provider::FakeProvider;
 
     fn models() -> Vec<String> {
         vec!["a".into(), "glm".into()]
@@ -318,7 +318,7 @@ mod tests {
         assert!(PROBE_PDF
             .windows(PROBE_TOKEN.len())
             .any(|w| w == PROBE_TOKEN.as_bytes()));
-        let fake = FakeProvider::new(vec![ok("ok"), ok("Hello Pip")]);
+        let fake = FakeProvider::new(vec![ok("ok"), ok("Hello Bay")]);
         assert_eq!(
             test_connection(&fake, models(), "glm").pdf_capable,
             Some(false)

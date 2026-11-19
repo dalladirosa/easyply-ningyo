@@ -1,7 +1,7 @@
 //! Menu bar icon art: per-pixel signed-distance drawing, no image crates.
 //! Everything is computed in unit space (0..1, y down) and scaled by `size_px`.
 
-use ningyo_core::IconState;
+use career_core::IconState;
 use std::f32::consts::TAU;
 
 const ORANGE: [f32; 3] = [255.0, 154.0, 60.0];

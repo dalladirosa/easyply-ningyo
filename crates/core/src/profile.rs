@@ -29,7 +29,7 @@ pub enum ProfileSection {
     Experience,
     Skills,
     Education,
-    ToldPip,
+    ToldUser,
 }
 
 impl ProfileSection {
@@ -40,7 +40,7 @@ impl ProfileSection {
             ProfileSection::Experience => "experience",
             ProfileSection::Skills => "skills",
             ProfileSection::Education => "education",
-            ProfileSection::ToldPip => "told_pip",
+            ProfileSection::ToldUser => "told_pip",
         }
     }
 }
@@ -53,7 +53,7 @@ impl FactKind {
             FactKind::Role { .. } | FactKind::Bullet { .. } => ProfileSection::Experience,
             FactKind::Skill => ProfileSection::Skills,
             FactKind::Education => ProfileSection::Education,
-            FactKind::Told | FactKind::NotTrue => ProfileSection::ToldPip,
+            FactKind::Told | FactKind::NotTrue => ProfileSection::ToldUser,
         }
     }
 }
@@ -180,8 +180,8 @@ mod tests {
     }
 
     #[test]
-    fn not_true_belongs_to_told_pip() {
-        assert_eq!(FactKind::NotTrue.section(), ProfileSection::ToldPip);
-        assert_eq!(FactKind::Told.section(), ProfileSection::ToldPip);
+    fn not_true_belongs_to_told_user() {
+        assert_eq!(FactKind::NotTrue.section(), ProfileSection::ToldUser);
+        assert_eq!(FactKind::Told.section(), ProfileSection::ToldUser);
     }
 }

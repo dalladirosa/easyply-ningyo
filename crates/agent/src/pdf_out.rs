@@ -1,8 +1,8 @@
 //! Renders a tailored CV as a single-column, text-only A4 PDF.
 
 use layout::Measure;
-use ningyo_core::profile::Fact;
-use ningyo_core::tailored::TailoredCv;
+use career_core::profile::Fact;
+use career_core::tailored::TailoredCv;
 use printpdf::{IndirectFontRef, Mm, PdfDocument, PdfLayerReference};
 
 mod layout;

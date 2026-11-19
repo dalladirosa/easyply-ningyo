@@ -1,11 +1,11 @@
 [package]
-name = "ningyo-agent"
+name = "career-agent"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
 base64 = "=0.22.1"
-ningyo-core = { path = "../core" }
+career-core = { path = "../core" }
 pdf-extract = "=0.12.1"
 printpdf = { version = "=0.7.0", default-features = false }
 security-framework = "=3.7.0"

@@ -4,7 +4,7 @@ use super::jobs::job_list;
 use super::snapshot::{week_letters, Snapshot};
 use super::theme;
 use gpui::{canvas, div, point, prelude::*, px, rgb, Div, PathBuilder, Pixels, Point, Window};
-use ningyo_core::Application;
+use career_core::Application;
 
 const BAR_AREA: f32 = 30.0;
 const LEFT_WIDTH: f32 = 180.0;
@@ -49,7 +49,7 @@ fn live_section(snap: &Snapshot) -> Div {
             .py(px(20.))
             .text_size(px(13.))
             .text_color(rgb(theme::MUTED))
-            .child("Nothing in progress. Pip will show the job it is working on here."),
+            .child("Nothing in progress. Career Island will show the job it is working on here."),
     }
 }
 

@@ -5,8 +5,8 @@ use super::jobs;
 use crate::popover::{key_source, KeySource, Signals};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, SharedString, Window};
-use ningyo_agent::secret::{auth_json_path, keychain, read_auth_json, Secret};
-use ningyo_core::{Settings, Store};
+use career_agent::secret::{auth_json_path, keychain, read_auth_json, Secret};
+use career_core::{Settings, Store};
 use std::rc::Rc;
 
 const FIELD_COLS: usize = 48;

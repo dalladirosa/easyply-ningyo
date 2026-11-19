@@ -1,11 +1,12 @@
-//! The Settings tab: hotkey switch, daily goal stepper, model connection and links to the Pip window.
+//! The Settings tab: hotkey switch, daily goal stepper, model connection and links to the
+//! dashboard window.
 
 use super::tabs::Tab;
 use super::{theme, PopoverView};
-use crate::pip::PipPage;
+use crate::dashboard::DashboardPage;
 use gpui::{div, prelude::*, px, rgb, Context, Div, Stateful};
-use ningyo_agent::secret::{key_from_env, keychain};
-use ningyo_core::{Settings, GOAL_RANGE};
+use career_agent::secret::{key_from_env, keychain};
+use career_core::{Settings, GOAL_RANGE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Connection {
@@ -123,8 +124,8 @@ impl PopoverView {
         cx.notify();
     }
 
-    fn request_pip(&self, page: PipPage) {
-        self.signals.open_pip.set(Some(page));
+    fn request_dashboard(&self, page: DashboardPage) {
+        self.signals.open_dashboard.set(Some(page));
     }
 
     pub(super) fn settings_section(&self, cx: &mut Context<Self>) -> Div {
@@ -176,7 +177,7 @@ impl PopoverView {
             action,
             self.connection == Connection::NotConnected,
         )
-        .on_click(cx.listener(|this, _, _, _| this.request_pip(PipPage::Connection)));
+        .on_click(cx.listener(|this, _, _, _| this.request_dashboard(DashboardPage::Connection)));
         let card = super::pipeline::card()
             .py(px(4.))
             .text_size(px(13.))
@@ -205,13 +206,13 @@ impl PopoverView {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        small_button("open-pip", "Open Pip window", true).on_click(
-                            cx.listener(|this, _, _, _| this.request_pip(PipPage::Profile)),
+                        small_button("open-dashboard", "Open Dashboard", true).on_click(
+                            cx.listener(|this, _, _, _| this.request_dashboard(DashboardPage::Profile)),
                         ),
                     )
                     .child(
                         small_button("advanced", "Advanced settings\u{2026}", false).on_click(
-                            cx.listener(|this, _, _, _| this.request_pip(PipPage::Connection)),
+                            cx.listener(|this, _, _, _| this.request_dashboard(DashboardPage::Connection)),
                         ),
                     ),
             )
@@ -222,7 +223,7 @@ impl PopoverView {
 mod tests {
     use super::*;
     use crate::popover::tabs::Tab;
-    use ningyo_core::{Settings, GOAL_RANGE};
+    use career_core::{Settings, GOAL_RANGE};
 
     #[test]
     fn not_connected_without_key() {

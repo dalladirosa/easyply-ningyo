@@ -10,14 +10,14 @@ mod tabs;
 pub(crate) mod theme;
 
 use crate::hover::Zone;
-use crate::pip::{jobs::run as run_job, PipPage};
+use crate::dashboard::{jobs::run as run_job, DashboardPage};
 use crate::text_field::TextEdit;
 use gpui::{
     div, point, prelude::*, px, rgb, size, AnimationExt, App, Bounds, Context, FocusHandle,
     IntoElement, Render, SharedString, Subscription, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use ningyo_core::{Settings, Store};
+use career_core::{Settings, Store};
 use settings::{connection, Connection};
 pub(crate) use settings::{key_present, key_source, KeySource};
 use snapshot::Snapshot;
@@ -67,8 +67,8 @@ pub struct Signals {
     pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
     pub refresh: Cell<bool>,
-    /// The user asked for this Pip window page; the shell opens it.
-    pub open_pip: Cell<Option<PipPage>>,
+    /// The user asked for this dashboard page; the shell opens it.
+    pub open_dashboard: Cell<Option<DashboardPage>>,
     /// The last answer of the background key check, so a new popover starts from it.
     pub key_known: Cell<Option<bool>>,
     /// The hotkey setting changed: the shell registers or drops the hotkey.
@@ -236,9 +236,9 @@ impl PopoverView {
             .text_size(px(12.))
             .text_color(rgb(0xd4d4d8))
             .child(match (&self.snap.error, on) {
-                (Some(_), _) => "Pip cannot read its data",
-                (None, true) => "Pip is running",
-                (None, false) => "Pip is paused",
+                (Some(_), _) => "Career Island cannot read its data",
+                (None, true) => "Career Island is running",
+                (None, false) => "Career Island is paused",
             })
             .child(track)
     }

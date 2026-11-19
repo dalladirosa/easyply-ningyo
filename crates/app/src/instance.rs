@@ -1,4 +1,5 @@
-//! Single-instance guard: an advisory exclusive `flock` on `ningyo.lock` next to the database.
+//! Single-instance guard: an advisory exclusive `flock` on `career-island.lock` next to the
+//! database.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -6,7 +7,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-const LOCK_FILE: &str = "ningyo.lock";
+const LOCK_FILE: &str = "career-island.lock";
 
 #[derive(Debug)]
 pub enum LockError {
@@ -17,8 +18,8 @@ pub enum LockError {
 impl fmt::Display for LockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LockError::AlreadyRunning => f.write_str("another Ningyo is already running"),
-            LockError::Io(e) => write!(f, "cannot take the instance lock: {e}"),
+            LockError::AlreadyRunning => f.write_str("another Career Island is already running"),
+            LockError::Io(e) => write!(f, "{e}"),
         }
     }
 }
@@ -27,12 +28,12 @@ impl fmt::Display for LockError {
 #[derive(Debug)]
 pub struct InstanceLock(#[allow(dead_code)] File);
 
-/// `tighten_existing`: see `ningyo_core::ensure_private_dir`; true only for the default app directory.
+/// `tighten_existing`: see `career_core::ensure_private_dir`; true only for the default app directory.
 pub fn acquire_instance_lock(
     dir: &Path,
     tighten_existing: bool,
 ) -> Result<InstanceLock, LockError> {
-    ningyo_core::ensure_private_dir(dir, tighten_existing).map_err(LockError::Io)?;
+    career_core::ensure_private_dir(dir, tighten_existing).map_err(LockError::Io)?;
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -57,7 +58,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("ningyo-lock-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ci-lock-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

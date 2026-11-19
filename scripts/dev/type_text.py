@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Dev only: type TEXT into the running ningyo-app, then optionally press Return.
+"""Dev only: type TEXT into the running career-island binary, then optionally press Return.
 
 Usage: type_text.py PID TEXT [--return]
        type_text.py --selftest
 
 Events go to PID only (CGEventPostToPid), never to the frontmost app, and the script refuses
-any PID whose process is not `ningyo-app`.
+any PID whose process is not `career-island`.
 """
 import os
 import subprocess
 import sys
 
-TARGET = "ningyo-app"
+TARGET = "career-island"
 # US layout virtual key codes; the unicode string is set too, so the layout cannot change the text.
 DIGITS = {"0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, ".": 47}
 RETURN = 36
@@ -84,14 +84,14 @@ def selftest():
         ["4242", ""],
         ["4242", "1a"],
         ["4242", "1", "--enter"],
-        ["4343", "1"],  # not ningyo-app
+        ["4343", "1"],  # not career-island
     ):
         try:
             parse(bad, fake)
         except Refused:
             continue
         raise AssertionError(f"accepted {bad}")
-    # The real lookup: this python process is not ningyo-app.
+    # The real lookup: this python process is not career-island.
     try:
         parse([str(os.getpid()), "1"])
         raise AssertionError("accepted own pid")

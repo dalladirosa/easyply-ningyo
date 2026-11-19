@@ -16,16 +16,16 @@ fn set_mode(path: &Path, mode: u32) {
 #[test]
 fn private_dir_is_created_0700() {
     let dir = TempDir::new("private");
-    let nested = dir.0.join("ningyo").join("deeper");
+    let nested = dir.0.join("app").join("deeper");
     ensure_private_dir(&nested, false).unwrap();
     assert_eq!(mode(&nested), 0o700);
-    assert_eq!(mode(&dir.0.join("ningyo")), 0o700);
+    assert_eq!(mode(&dir.0.join("app")), 0o700);
 }
 
 #[test]
 fn existing_dir_is_tightened_only_when_asked() {
     let dir = TempDir::new("tighten");
-    let (own, strict) = (dir.0.join("ningyo"), dir.0.join("x").join("strict"));
+    let (own, strict) = (dir.0.join("app"), dir.0.join("x").join("strict"));
     std::fs::create_dir_all(&own).unwrap();
     std::fs::create_dir_all(&strict).unwrap();
     set_mode(&own, 0o755);
@@ -41,7 +41,7 @@ fn existing_dir_is_tightened_only_when_asked() {
 #[test]
 fn existing_dir_not_tightened_when_not_default() {
     let dir = TempDir::new("keep");
-    let own = dir.0.join("ningyo");
+    let own = dir.0.join("app");
     std::fs::create_dir_all(&own).unwrap();
     set_mode(&own, 0o755);
     ensure_private_dir(&own, false).unwrap();
@@ -51,7 +51,7 @@ fn existing_dir_not_tightened_when_not_default() {
 #[test]
 fn symlinked_dir_is_not_tightened() {
     let dir = TempDir::new("symlink");
-    let (real, link) = (dir.0.join("real"), dir.0.join("ningyo"));
+    let (real, link) = (dir.0.join("real"), dir.0.join("app-link"));
     std::fs::create_dir_all(&real).unwrap();
     set_mode(&real, 0o755);
     std::os::unix::fs::symlink(&real, &link).unwrap();

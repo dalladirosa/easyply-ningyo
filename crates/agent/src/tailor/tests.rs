@@ -1,7 +1,7 @@
 use super::*;
 use crate::provider::FakeProvider;
-use ningyo_core::profile::{FactKind, Source};
-use ningyo_core::tailored::RemovedReason;
+use career_core::profile::{FactKind, Source};
+use career_core::tailored::RemovedReason;
 use serde_json::{json, Value};
 use std::time::Duration;
 

@@ -1,4 +1,4 @@
-//! The Pip window: a normal window with a side menu (Profile, CVs, Connection).
+//! The dashboard window: a normal window with a side menu (Profile, CVs, Connection).
 
 mod connection;
 mod connection_page;
@@ -24,67 +24,68 @@ use gpui::{
     div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, Global, IntoElement, Render,
     SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use ningyo_core::Store;
+use career_core::Store;
 use profile_page::ProfilePage;
 use std::rc::Rc;
 
-/// A page of the Pip window.
+/// A page of the dashboard window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PipPage {
+pub enum DashboardPage {
     Profile,
     Cvs,
     Connection,
 }
 
-impl PipPage {
-    const ALL: [PipPage; 3] = [PipPage::Profile, PipPage::Cvs, PipPage::Connection];
+impl DashboardPage {
+    const ALL: [DashboardPage; 3] = [DashboardPage::Profile, DashboardPage::Cvs, DashboardPage::Connection];
 
     fn label(self) -> &'static str {
         match self {
-            PipPage::Profile => "Profile",
-            PipPage::Cvs => "CVs",
-            PipPage::Connection => "Connection",
+            DashboardPage::Profile => "Profile",
+            DashboardPage::Cvs => "CVs",
+            DashboardPage::Connection => "Connection",
         }
     }
 }
 
 /// The page to show when `asked` for it: always the one asked for.
-pub fn next_page(_current: Option<PipPage>, asked: PipPage) -> PipPage {
+pub fn next_page(_current: Option<DashboardPage>, asked: DashboardPage) -> DashboardPage {
     asked
 }
 
-/// Dev only (debug builds): `NINGYO_OPEN_PIP=profile|cvs|connection` opens the window at start-up.
-pub fn dev_page() -> Option<PipPage> {
+/// Dev only (debug builds): `CAREER_ISLAND_OPEN_PAGE=profile|cvs|connection` opens the window
+/// at start-up.
+pub fn dev_page() -> Option<DashboardPage> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    match std::env::var("NINGYO_OPEN_PIP").ok()?.as_str() {
-        "profile" => Some(PipPage::Profile),
-        "cvs" => Some(PipPage::Cvs),
-        "connection" => Some(PipPage::Connection),
+    match std::env::var("CAREER_ISLAND_OPEN_PAGE").ok()?.as_str() {
+        "profile" => Some(DashboardPage::Profile),
+        "cvs" => Some(DashboardPage::Cvs),
+        "connection" => Some(DashboardPage::Connection),
         _ => None,
     }
 }
 
-struct OpenWindow(WindowHandle<PipWindow>);
+struct OpenWindow(WindowHandle<DashboardWindow>);
 impl Global for OpenWindow {}
 
-pub struct PipWindow {
-    page: PipPage,
+pub struct DashboardWindow {
+    page: DashboardPage,
     connection: Entity<ConnectionPage>,
     profile: Entity<ProfilePage>,
     cvs: Entity<CvsPage>,
     font: SharedString,
 }
 
-/// Opens the Pip window on `page`, or focuses the open one and switches its page.
+/// Opens the dashboard window on `page`, or focuses the open one and switches its page.
 /// Must run on the main thread. Closing the window does not quit the app.
 pub fn open_or_focus(
     cx: &mut App,
-    page: PipPage,
+    page: DashboardPage,
     store: Rc<Store>,
     signals: Rc<Signals>,
-) -> Result<WindowHandle<PipWindow>, String> {
+) -> Result<WindowHandle<DashboardWindow>, String> {
     if let Some(OpenWindow(handle)) = cx.try_global::<OpenWindow>() {
         let handle = *handle;
         let shown = handle.update(cx, |w, window, cx| {
@@ -102,7 +103,7 @@ pub fn open_or_focus(
         .open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Pip".into()),
+                    title: Some("Career Island".into()),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -121,7 +122,7 @@ pub fn open_or_focus(
                     CvsPage::new(store.clone(), signals.clone(), font.clone(), window, cx)
                 });
                 let connection = cx.new(|cx| ConnectionPage::new(store, signals, font.clone(), cx));
-                cx.new(|_| PipWindow {
+                cx.new(|_| DashboardWindow {
                     page,
                     connection,
                     profile,
@@ -138,22 +139,22 @@ pub fn open_or_focus(
     Ok(opened)
 }
 
-impl PipWindow {
+impl DashboardWindow {
     /// Switches to `page` and has it re-read what other pages may have changed.
-    fn show(&mut self, page: PipPage, cx: &mut Context<Self>) {
+    fn show(&mut self, page: DashboardPage, cx: &mut Context<Self>) {
         self.page = page;
         match page {
-            PipPage::Profile => self.profile.update(cx, |p, cx| p.shown(cx)),
-            PipPage::Cvs => self.cvs.update(cx, |p, cx| p.shown(cx)),
-            PipPage::Connection => {}
+            DashboardPage::Profile => self.profile.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Cvs => self.cvs.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Connection => {}
         }
         cx.notify();
     }
 }
 
-impl Render for PipWindow {
+impl Render for DashboardWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let menu = PipPage::ALL.into_iter().map(|page| {
+        let menu = DashboardPage::ALL.into_iter().map(|page| {
             let on = page == self.page;
             div()
                 .id(page.label())
@@ -167,9 +168,9 @@ impl Render for PipWindow {
                 .on_click(cx.listener(move |this, _, _, cx| this.show(page, cx)))
         });
         let body = match self.page {
-            PipPage::Profile => self.profile.clone().into_any_element(),
-            PipPage::Connection => self.connection.clone().into_any_element(),
-            PipPage::Cvs => self.cvs.clone().into_any_element(),
+            DashboardPage::Profile => self.profile.clone().into_any_element(),
+            DashboardPage::Connection => self.connection.clone().into_any_element(),
+            DashboardPage::Cvs => self.cvs.clone().into_any_element(),
         };
         div()
             .size_full()
@@ -199,7 +200,7 @@ mod tests {
 
     #[test]
     fn next_page_always_shows_the_page_asked_for() {
-        use PipPage::*;
+        use DashboardPage::*;
         assert_eq!(next_page(None, Profile), Profile);
         assert_eq!(next_page(None, Connection), Connection);
         assert_eq!(next_page(Some(Cvs), Connection), Connection);

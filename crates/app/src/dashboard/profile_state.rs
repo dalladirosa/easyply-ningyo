@@ -1,8 +1,8 @@
 //! Which panel is open over the Profile page, and the pure transitions between panels.
 
 use super::profile_model::ReviewList;
-use ningyo_core::profile::{Fact, FactId, FactKind, Source};
-use ningyo_core::reimport::ImportReview;
+use career_core::profile::{Fact, FactId, FactKind, Source};
+use career_core::reimport::ImportReview;
 
 use crate::text_field::TextEdit;
 

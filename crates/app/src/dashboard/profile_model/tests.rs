@@ -1,6 +1,6 @@
 use super::*;
-use ningyo_core::profile::NewFact;
-use ningyo_core::reimport::Conflict;
+use career_core::profile::NewFact;
+use career_core::reimport::Conflict;
 
 fn fact(id: FactId, kind: FactKind, text: &str) -> Fact {
     Fact {
@@ -85,13 +85,13 @@ fn bullets_sit_under_their_role() {
 }
 
 #[test]
-fn told_pip_holds_told_not_true_and_answers() {
+fn told_user_holds_told_not_true_and_answers() {
     let mut conflicting = fact(2, FactKind::Told, "Used Tableau");
     conflicting.differs = true;
     let facts = vec![fact(1, FactKind::NotTrue, "I know Java"), conflicting];
     let answers = vec![("salary".to_string(), "15 jt".to_string())];
     let s = &profile_sections(&facts, &answers)[0];
-    assert_eq!(s.title, "Things you told Pip");
+    assert_eq!(s.title, "Things you told Career Island");
     assert_eq!(s.rows[0].text, "Not true: I know Java");
     assert!(s.rows[1].differs);
     assert_eq!(s.rows[2].text, "salary: 15 jt");
@@ -158,7 +158,7 @@ fn only_pdf_paths_are_accepted() {
 
 #[test]
 fn read_pdf_refuses_wrong_type_and_big_files_without_reading() {
-    let dir = std::env::temp_dir().join(format!("pip-profile-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ci-profile-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let small = dir.join("small.pdf");
     std::fs::write(&small, b"%PDF-1.4").unwrap();

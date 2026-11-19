@@ -10,10 +10,10 @@ use super::profile_state::{Field, Panel, Task};
 use crate::popover::{key_source, KeySource, Signals};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use gpui::{Context, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Window};
-use ningyo_agent::import::{extract_facts, ImportInput, MAX_TEXT_CHARS};
-use ningyo_core::profile::{Fact, FactId, FactKind, NewFact, Source};
-use ningyo_core::reimport::{apply_import, review_import};
-use ningyo_core::{Settings, Store};
+use career_agent::import::{extract_facts, ImportInput, MAX_TEXT_CHARS};
+use career_core::profile::{Fact, FactId, FactKind, NewFact, Source};
+use career_core::reimport::{apply_import, review_import};
+use career_core::{Settings, Store};
 use std::path::PathBuf;
 use std::rc::Rc;
 

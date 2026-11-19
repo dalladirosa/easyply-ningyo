@@ -4,9 +4,9 @@ use super::cvs_page::CvsPage;
 use super::cvs_state::export_file_name;
 use super::jobs;
 use gpui::Context;
-use ningyo_agent::pdf_out::{render_cv, PdfError};
-use ningyo_core::profile::{Fact, FactKind};
-use ningyo_core::tailoring_store::recheck;
+use career_agent::pdf_out::{render_cv, PdfError};
+use career_core::profile::{Fact, FactKind};
+use career_core::tailoring_store::recheck;
 use std::path::{Path, PathBuf};
 
 pub(super) const UNSUPPORTED_CHARS: &str = "This CV has characters the PDF font cannot show (for example emoji). Edit those facts and export again.";
@@ -61,7 +61,7 @@ impl CvsPage {
 
     fn write_pdf(
         &mut self,
-        cv: ningyo_core::tailored::TailoredCv,
+        cv: career_core::tailored::TailoredCv,
         contact: Vec<Fact>,
         path: PathBuf,
         cx: &mut Context<Self>,

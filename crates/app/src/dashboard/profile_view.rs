@@ -3,11 +3,11 @@
 use super::profile_model::{RowKind, RowVm};
 use super::profile_page::ProfilePage;
 use super::profile_state::{Field, Panel, Task};
-use super::PipPage;
+use super::DashboardPage;
 use crate::popover::theme;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, Stateful, Window};
-use ningyo_core::profile::FactId;
+use career_core::profile::FactId;
 
 const PASTE_COLS: usize = 70;
 const PASTE_ROWS: usize = 6;
@@ -242,7 +242,7 @@ impl ProfilePage {
             button("go-tailor", "Tailor a CV for a job \u{2192}", true, true)
                 .ml_auto()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.signals.open_pip.set(Some(PipPage::Cvs));
+                    this.signals.open_dashboard.set(Some(DashboardPage::Cvs));
                     cx.notify();
                 }))
         });
@@ -253,7 +253,7 @@ impl ProfilePage {
                 .text_color(rgb(theme::ACCENT))
                 .child("Connect a model first")
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.signals.open_pip.set(Some(PipPage::Connection));
+                    this.signals.open_dashboard.set(Some(DashboardPage::Connection));
                     cx.notify();
                 }))
         });

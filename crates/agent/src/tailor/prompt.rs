@@ -1,8 +1,8 @@
 //! The two requests the tailor pipeline sends, and their JSON schemas.
 
 use crate::provider::ChatRequest;
-use ningyo_core::profile::{Fact, FactKind};
-use ningyo_core::tailored::{CvLine, TailoredCv};
+use career_core::profile::{Fact, FactKind};
+use career_core::tailored::{CvLine, TailoredCv};
 use serde_json::{json, Value};
 use std::time::Duration;
 

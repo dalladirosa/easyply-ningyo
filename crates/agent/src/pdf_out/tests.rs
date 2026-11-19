@@ -1,6 +1,6 @@
 use super::*;
-use ningyo_core::profile::{FactKind, Source};
-use ningyo_core::tailored::{CvLine, CvSection};
+use career_core::profile::{FactKind, Source};
+use career_core::tailored::{CvLine, CvSection};
 
 fn contact(id: i64, text: &str) -> Fact {
     Fact {

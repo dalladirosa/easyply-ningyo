@@ -1,6 +1,6 @@
 //! Colours from the design spec, as 0xRRGGBB.
 
-use ningyo_core::Tone;
+use career_core::Tone;
 
 pub const ACCENT: u32 = 0xff9a3c;
 pub const GOOD: u32 = 0x34d399;

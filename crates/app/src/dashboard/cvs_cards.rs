@@ -5,12 +5,12 @@ use super::cvs_page::{CvsPage, Field};
 use super::cvs_state::{day_label, removed_summary, requirement_marks};
 use super::cvs_view::{card, heading, label};
 use super::profile_view::button;
-use super::PipPage;
+use super::DashboardPage;
 use crate::popover::theme;
 use crate::text_field;
 use gpui::{div, prelude::*, px, rgb, Context, Div, Stateful, Window};
-use ningyo_core::tailored::open_gaps;
-use ningyo_core::tailoring_store::{recheck, GapAnswer};
+use career_core::tailored::open_gaps;
+use career_core::tailoring_store::{recheck, GapAnswer};
 
 impl CvsPage {
     pub(super) fn new_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -21,7 +21,7 @@ impl CvsPage {
                 .text_color(rgb(theme::ACCENT))
                 .child("Connect a model first")
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.signals.open_pip.set(Some(PipPage::Connection));
+                    this.signals.open_dashboard.set(Some(DashboardPage::Connection));
                     cx.notify();
                 }))
         });
@@ -138,7 +138,7 @@ impl CvsPage {
             .children(empty)
     }
 
-    pub(super) fn requirements_card(&self, t: &ningyo_core::tailoring_store::Tailoring) -> Div {
+    pub(super) fn requirements_card(&self, t: &career_core::tailoring_store::Tailoring) -> Div {
         let rows = requirement_marks(&t.requirements, &self.facts)
             .into_iter()
             .map(|(text, covered)| {
@@ -160,7 +160,7 @@ impl CvsPage {
 
     pub(super) fn gap_card(
         &self,
-        t: &ningyo_core::tailoring_store::Tailoring,
+        t: &career_core::tailoring_store::Tailoring,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -173,7 +173,7 @@ impl CvsPage {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(theme::MUTED))
-                .child("Pip leaves these out. Tell Pip if you have one and it goes in."),
+                .child("Career Island leaves these out. Tell Career Island if you have one and it goes in."),
         );
         for (n, g) in gaps.into_iter().enumerate() {
             let text = g.text.clone();
@@ -214,7 +214,7 @@ impl CvsPage {
 
     pub(super) fn preview_card(
         &self,
-        t: &ningyo_core::tailoring_store::Tailoring,
+        t: &career_core::tailoring_store::Tailoring,
         cx: &mut Context<Self>,
     ) -> Div {
         let again = (self.state.retry() == Some(t.id)).then(|| {
@@ -237,7 +237,7 @@ impl CvsPage {
                     .text_size(px(12.))
                     .text_color(rgb(theme::ACCENT))
                     .child(format!(
-                        "Pip removed {} {} it could not back up {}",
+                        "Career Island removed {} {} it could not back up {}",
                         lines.len(),
                         if lines.len() == 1 { "line" } else { "lines" },
                         if open { "(hide)" } else { "(show)" }

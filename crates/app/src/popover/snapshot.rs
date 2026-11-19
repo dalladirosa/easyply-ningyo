@@ -1,6 +1,6 @@
 //! Everything the popover shows, read from the store in one go.
 
-use ningyo_core::{Application, NeedsYouVm, PipelineVm, Settings, Stage, Status, Store};
+use career_core::{Application, NeedsYouVm, PipelineVm, Settings, Stage, Status, Store};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DAY_SECS: i64 = 86_400;
@@ -22,9 +22,9 @@ impl Snapshot {
     /// A store error is logged and kept in `error`, never swallowed silently.
     pub fn load(store: &Store) -> Snapshot {
         let mut error = None;
-        let mut note = |what: &str, e: ningyo_core::StoreError| {
+        let mut note = |what: &str, e: career_core::StoreError| {
             eprintln!("popover: cannot read {what}: {e}");
-            error = Some(format!("Pip cannot read its data ({what})"));
+            error = Some(format!("Career Island cannot read its data ({what})"));
         };
         let apps = store.list().unwrap_or_else(|e| {
             note("applications", e);
@@ -121,7 +121,7 @@ pub fn week_letters(now: i64, tz_offset_secs: i32) -> [char; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ningyo_core::{NewApplication, Question};
+    use career_core::{NewApplication, Question};
 
     #[test]
     fn relative_time_buckets() {
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn store_error_is_reported_not_paused() {
-        let path = std::env::temp_dir().join(format!("ningyo-snap-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ci-snap-{}.db", std::process::id()));
         let store = Store::open(&path).unwrap();
         rusqlite::Connection::open(&path)
             .unwrap()

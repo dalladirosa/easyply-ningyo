@@ -796,6 +796,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "career-agent"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "career-core",
+ "pdf-extract",
+ "printpdf",
+ "security-framework",
+ "serde_json",
+ "ttf-parser 0.20.0",
+ "ureq",
+]
+
+[[package]]
+name = "career-core"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "career-island"
+version = "0.0.0"
+dependencies = [
+ "career-agent",
+ "career-core",
+ "core-graphics 0.24.0",
+ "global-hotkey",
+ "gpui",
+ "libc",
+ "rusqlite",
+ "serde_json",
+ "tray-icon",
+]
+
+[[package]]
 name = "cbc"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3772,44 +3810,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "ningyo-agent"
-version = "0.1.0"
-dependencies = [
- "base64",
- "ningyo-core",
- "pdf-extract",
- "printpdf",
- "security-framework",
- "serde_json",
- "ttf-parser 0.20.0",
- "ureq",
-]
-
-[[package]]
-name = "ningyo-app"
-version = "0.0.0"
-dependencies = [
- "core-graphics 0.24.0",
- "global-hotkey",
- "gpui",
- "libc",
- "ningyo-agent",
- "ningyo-core",
- "rusqlite",
- "serde_json",
- "tray-icon",
-]
-
-[[package]]
-name = "ningyo-core"
-version = "0.1.0"
-dependencies = [
- "rusqlite",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "nix"

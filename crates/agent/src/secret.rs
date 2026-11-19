@@ -161,7 +161,7 @@ mod tests {
     use super::*;
 
     fn temp_file(name: &str, contents: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("ningyo-agent-{}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("career-agent-{}-{name}", std::process::id()));
         std::fs::write(&path, contents).unwrap();
         path
     }
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn auth_json_missing_is_none() {
-        let p = std::env::temp_dir().join("ningyo-agent-does-not-exist.json");
+        let p = std::env::temp_dir().join("career-agent-does-not-exist.json");
         assert!(read_auth_json(&p).unwrap().is_none());
     }
 
