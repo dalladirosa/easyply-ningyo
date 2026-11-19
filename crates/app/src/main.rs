@@ -129,10 +129,11 @@ fn main() {
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
             sync::start(
                 shell.input_sender(),
-                sync_settings,
+                sync_settings.clone(),
                 path.clone(),
-                home,
+                home.clone(),
             );
+            shell.attach_session_source(sync_settings, home);
 
             // First snapshot before the first tick so the tray + panel paint
             // immediately: cached server state when present, else the demo.

@@ -56,21 +56,46 @@ async fn issue_token(
     let token = crate::auth::issue_token(&state.db, auth.id, name.as_deref(), state.config.token_ttl_secs).await?;
     Ok(Json(serde_json::json!({ "token": token })))
 }
-/// GET /v1/events — SSE stream of the caller's domain events.
+/// GET /v1/events — SSE stream of the caller's domain events. `Last-Event-ID`
+/// back-fills anything missed since that seq before live events arrive.
 async fn events_sse(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let after: i64 = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    // Subscribe first, then back-fill: events published during the query are
+    // buffered on the receiver, so nothing between the two is missed (dupes by
+    // seq are harmless — the client refetches on any event).
     let rx = state.events.subscribe(auth.id);
-    let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|r| async move {
+    let backfill: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT seq, kind, entity_id FROM events WHERE user_id = $1 AND seq > $2 \
+         ORDER BY seq LIMIT 500",
+    )
+    .bind(auth.id)
+    .bind(after)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    let replay = tokio_stream::iter(backfill.into_iter().map(|(seq, kind, entity_id)| {
+        let env = EventEnvelope { seq, kind, entity_id };
+        Ok(Event::default().id(seq.to_string()).data(
+            serde_json::to_string(&env).unwrap_or_default(),
+        ))
+    }));
+    let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|r| async move {
         match r {
             Ok(env) => {
                 let env: &EventEnvelope = &env;
                 let data = serde_json::to_string(env).unwrap_or_default();
                 Some(Ok(Event::default().id(env.seq.to_string()).data(data)))
             }
-            Err(_) => None, // lagged: M3.6 back-fills from the DB by Last-Event-ID
+            Err(_) => None,
         }
     });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+    Sse::new(replay.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }

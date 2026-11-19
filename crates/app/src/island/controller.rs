@@ -85,6 +85,8 @@ pub enum Input {
     /// Server-driven "open the dashboard" (M3 events route here).
     #[allow(dead_code)]
     OpenDashboard(DashboardDest),
+    /// An API effect finished; `ok=false` marks the client offline.
+    ApiDone { ok: bool },
     /// Local toggle used before the server exists: pause/resume the agent flag.
     ToggleAgent,
 }
@@ -395,6 +397,12 @@ impl Controller {
                 let mut fx = self.close();
                 fx.push(Effect::OpenDashboard(dest));
                 fx
+            }
+            I::ApiDone { ok } => {
+                if !ok {
+                    self.online = false;
+                }
+                self.title_effects()
             }
             I::ToggleAgent => {
                 self.agent_paused = !self.agent_paused;

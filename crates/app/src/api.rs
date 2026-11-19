@@ -169,6 +169,23 @@ impl Api {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    // ---- agent ---------------------------------------------------------------
+
+    /// PATCH /v1/agent/paused {paused}.
+    pub fn set_agent_paused(&self, paused: bool) -> Result<(), String> {
+        self.req("PATCH", "/v1/agent/paused")
+            .send_json(json!({ "paused": paused }))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// POST /v1/agent/discovery — queue a sweep. 409 while paused.
+    pub fn run_discovery(&self) -> Result<(), String> {
+        self.req("POST", "/v1/agent/discovery")
+            .call()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 
     // ---- session ------------------------------------------------------------
 

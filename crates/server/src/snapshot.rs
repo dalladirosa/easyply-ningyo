@@ -72,21 +72,28 @@ pub async fn agent_summary(state: &Arc<AppState>, user: Uuid) -> AppResult<Agent
     Ok(AgentSummary { state, paused, autonomy, current })
 }
 
-/// Board counts for the island line: discovered/evaluated today, pending
-/// approvals, submitted-and-confirmed today.
+/// Board counts for the island line, bucketed in the user's timezone.
 async fn day_counts(db: &Db, user: Uuid) -> AppResult<TodayCounts> {
+    let tz: String = sqlx::query_scalar("SELECT tz FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or_else(|| "UTC".into());
     let discovered: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM applications a JOIN jobs j ON j.id = a.job_id \
-         WHERE a.user_id = $1 AND a.status IN ('discovered','evaluated','shortlisted')",
+         WHERE a.user_id = $1 AND a.status IN ('discovered','evaluated','shortlisted') \
+         AND a.created_at AT TIME ZONE $2 >= (now() AT TIME ZONE $2)::date",
     )
     .bind(user)
+    .bind(&tz)
     .fetch_one(db)
     .await?;
     let submitted: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM applications WHERE user_id = $1 AND status = 'submitted' \
-         AND updated_at::date = now()::date",
+         AND updated_at AT TIME ZONE $2 >= (now() AT TIME ZONE $2)::date",
     )
     .bind(user)
+    .bind(&tz)
     .fetch_one(db)
     .await?;
     Ok(TodayCounts {

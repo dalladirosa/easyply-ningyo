@@ -66,7 +66,9 @@ pub struct Shell {
     pub(crate) snapshot: Option<IslandSnapshot>,
     /// Debug flag: CAREER_ISLAND_OPEN_PAGE already consumed.
     dev_opened: bool,
-
+    /// How to reach the server (shared with the background sync).
+    sync_settings: Option<std::sync::Arc<std::sync::RwLock<Settings>>>,
+    home: Option<std::path::PathBuf>,
 }
 
 impl Shell {
@@ -102,7 +104,36 @@ impl Shell {
             snapshot: None,
             last_frame: Instant::now(),
             dev_opened: false,
+            sync_settings: None,
+            home: None,
         }
+    }
+
+    /// Where API effects resolve their session; called once from main.
+    pub fn attach_session_source(
+        &mut self,
+        sync_settings: std::sync::Arc<std::sync::RwLock<Settings>>,
+        home: Option<std::path::PathBuf>,
+    ) {
+        self.sync_settings = Some(sync_settings);
+        self.home = home;
+    }
+
+    /// Run `call(api)` on a background thread; the answer posts `ApiDone`.
+    fn call_api(&self, call: impl FnOnce(&crate::api::Api) -> Result<(), String> + Send + 'static) {
+        let (Some(arc), home) = (self.sync_settings.clone(), self.home.clone()) else {
+            return;
+        };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let settings = arc.read().map(|s| s.clone()).unwrap_or_default();
+            let ok = crate::session::resolve(&settings, home.as_deref())
+                .map(|sess| crate::api::Api::new(&sess))
+                .map(|api| call(&api))
+                .map(|r| r.is_ok())
+                .unwrap_or(false);
+            let _ = tx.send(Input::ApiDone { ok });
+        });
     }
 
     pub(crate) fn send(&self, input: Input) {
@@ -254,10 +285,10 @@ impl Shell {
                 if let Err(e) = self.store.set_setting("agent_paused", &paused.to_string()) {
                     eprintln!("shell: cannot persist agent_paused: {e}");
                 }
+                self.call_api(move |api| api.set_agent_paused(paused));
             }
             Effect::RunDiscovery => {
-                // M3 wires the server call; until then the item only logs.
-                eprintln!("shell: run discovery requested");
+                self.call_api(|api| api.run_discovery());
             }
             Effect::SettingsChanged => {
                 let mut s = Settings::load(&self.store).unwrap_or_default();

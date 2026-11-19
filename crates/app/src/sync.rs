@@ -60,12 +60,14 @@ fn run(tx: &Sender<Input>, sess: &Session, db_path: &Path) {
     }
 
     // SSE: every event invalidates the snapshot; refetch (cheap, keeps one
-    // code path until per-kind merging lands in M3.6).
+    // code path until per-kind merging lands). `last_id` rides Last-Event-ID
+    // on reconnect so server-side backfill covers the gap.
+    let mut last_id: i64 = 0;
     let mut backoff = Duration::from_secs(1);
     loop {
-        match sse(sess) {
-            SseEnd::Event => {
-                // Something changed; refresh immediately.
+        match sse(sess, last_id) {
+            SseEnd::Event(id) => {
+                last_id = last_id.max(id);
             }
             SseEnd::Closed(reason) => {
                 eprintln!("sync: sse ended: {reason}");
@@ -90,12 +92,11 @@ fn run(tx: &Sender<Input>, sess: &Session, db_path: &Path) {
 }
 
 enum SseEnd {
-    /// An event arrived; the snapshot is stale.
-    Event,
+    /// An event arrived; the snapshot is stale. Carries its id.
+    Event(i64),
     /// The stream closed or errored.
     Closed(String),
 }
-
 fn send(tx: &Sender<Input>, i: Input) {
     let _ = tx.send(i);
 }
@@ -112,14 +113,15 @@ fn get_snapshot(sess: &Session) -> Result<IslandSnapshot, String> {
         .map_err(|e| format!("snapshot decode: {e}"))
 }
 
-/// `GET /v1/events` as a blocking SSE reader. Each completed `data:` block is
-/// an event (today we only need to know one arrived). Returns on stream end or
-/// the first event; the caller refetches the snapshot either way.
-fn sse(sess: &Session) -> SseEnd {
+/// `GET /v1/events` as a blocking SSE reader. Sends `Last-Event-ID` so the
+/// server back-fills the gap since `last_id`. Each completed `data:` block is
+/// an event; returns its `id:` (or the envelope's seq) on the first one.
+fn sse(sess: &Session, last_id: i64) -> SseEnd {
     let url = format!("{}/v1/events", sess.api_url);
     let resp = match ureq::get(&url)
         .set("Authorization", &format!("Bearer {}", sess.token))
         .set("Accept", "text/event-stream")
+        .set("Last-Event-ID", &last_id.to_string())
         .call()
     {
         Ok(r) => r,
@@ -127,6 +129,7 @@ fn sse(sess: &Session) -> SseEnd {
     };
     let mut lines = BufReader::new(resp.into_reader());
     let mut data = String::new();
+    let mut id: i64 = 0;
     loop {
         let mut line = String::new();
         match lines.read_line(&mut line) {
@@ -135,11 +138,13 @@ fn sse(sess: &Session) -> SseEnd {
                 let line = line.trim_end();
                 if let Some(rest) = line.strip_prefix("data:") {
                     data.push_str(rest.trim_start());
+                } else if let Some(rest) = line.strip_prefix("id:") {
+                    id = rest.trim().parse().unwrap_or(id);
                 } else if line.is_empty() {
                     if data.is_empty() {
                         continue; // comment/heartbeat blank line
                     }
-                    return SseEnd::Event;
+                    return SseEnd::Event(id.max(last_id));
                 }
             }
             Err(e) => return SseEnd::Closed(e.to_string()),
