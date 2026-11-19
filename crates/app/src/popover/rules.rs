@@ -4,7 +4,7 @@ use super::rules_form::{BoardForm, Filters};
 use super::{theme, PopoverView};
 use gpui::{
     div, prelude::*, px, rgb, ClipboardItem, Context, Div, ElementId, FontWeight, KeyDownEvent,
-    SharedString, Stateful, Window,
+    Length, SharedString, Stateful, Window,
 };
 use ningyo_core::{Source, Store, Watch, WorkMode};
 use std::time::Instant;
@@ -191,11 +191,13 @@ impl PopoverView {
                 )
                 .child(
                     self.rule_field(Field::Name, &form.name, window, cx)
-                        .flex_none(),
+                        .flex_none()
+                        .flex_basis(Length::Auto),
                 )
                 .child(
                     self.rule_field(Field::Slug, &form.token, window, cx)
-                        .flex_none(),
+                        .flex_none()
+                        .flex_basis(Length::Auto),
                 )
                 .child(
                     row()
@@ -231,7 +233,11 @@ impl PopoverView {
                     .children(boards.iter().map(|watch| self.board_row(watch, cx))),
             )
             .when(self.rules.board_feedback.is_some(), |panel| {
-                panel.child(feedback(self.rules.board_feedback).flex_none())
+                panel.child(
+                    feedback(self.rules.board_feedback)
+                        .flex_none()
+                        .flex_basis(Length::Auto),
+                )
             })
     }
 
@@ -481,7 +487,7 @@ fn row() -> Div {
 }
 
 fn right_column(col: Div) -> Div {
-    col.w(px(174.)).flex_none()
+    col.flex_none().flex_basis(px(174.))
 }
 
 fn heading(text: &'static str) -> Div {
