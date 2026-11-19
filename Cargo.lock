@@ -3770,6 +3770,7 @@ dependencies = [
  "gpui",
  "libc",
  "ningyo-core",
+ "ningyo-discovery",
  "tray-icon",
 ]
 

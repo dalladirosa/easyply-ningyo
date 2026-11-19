@@ -81,15 +81,63 @@ impl PopoverView {
     pub(super) fn rules_section(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
-            .gap(px(10.))
-            .child(self.filters_card(window, cx))
-            .child(self.boards_card(window, cx))
+            .gap(px(4.))
+            .child(self.discovery_status(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(10.))
+                    .child(self.filters_card(window, cx))
+                    .child(self.boards_card(window, cx)),
+            )
+    }
+
+    fn discovery_status(&self, cx: &mut Context<Self>) -> Div {
+        let checking = self
+            .signals
+            .discovery
+            .as_ref()
+            .is_some_and(|w| w.checking.load(std::sync::atomic::Ordering::Relaxed));
+        let result = self.store.setting(crate::discovery::RESULT).ok().flatten();
+        let values: Vec<u64> = result
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        let (text, errors) = match values.as_slice() {
+            [finished, new, matched, errors] => (
+                format!(
+                    "Checked {} min ago · {new} new, {matched} matched",
+                    (super::snapshot::now_secs().max(0) as u64).saturating_sub(*finished) / 60
+                ),
+                *errors,
+            ),
+            _ => ("Not checked yet".into(), 0),
+        };
+        row()
+            .flex_none()
+            .child(muted(if checking { "Checking…".into() } else { text }))
+            .when(errors > 0 && !checking, |r| {
+                r.child(muted(format!("{errors} companies failed")).text_color(rgb(theme::BAD)))
+            })
+            .child(
+                button("check-now", "Check now", false).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(worker) = &this.signals.discovery {
+                        worker.wake(true);
+                    }
+                    cx.notify();
+                })),
+            )
     }
 
     fn filters_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let panel = settings_card().w(px(342.)).flex_none();
+        let panel = settings_card().gap(px(1.)).w(px(342.)).flex_none();
         let Some(form) = &self.rules.filters else {
             return panel
                 .child(heading("Job filters"))
@@ -275,6 +323,9 @@ impl PopoverView {
                     this.rules.board_feedback =
                         Some(match this.store.remove_watch(source, &token) {
                             Ok(()) => {
+                                if let Some(worker) = &this.signals.discovery {
+                                    worker.wake(true);
+                                }
                                 if let Some(boards) = &mut this.rules.boards {
                                     boards.retain(|watch| {
                                         watch.source != source || watch.token != token
@@ -314,6 +365,9 @@ impl PopoverView {
             self.rules.board_feedback = Some(match self.store.watch_list() {
                 Ok(mut boards) => match form.add(&self.store, &boards) {
                     Ok(watch) => {
+                        if let Some(worker) = &self.signals.discovery {
+                            worker.wake(true);
+                        }
                         boards.push(watch);
                         self.rules.boards = Some(boards);
                         self.rules.board_form = None;

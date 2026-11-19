@@ -9,6 +9,7 @@ macro_rules! dev_log {
 
 mod assets;
 mod db_path;
+mod discovery;
 mod hover;
 mod instance;
 mod popover;
@@ -222,6 +223,7 @@ fn main() {
             popover::register_fonts(cx);
             let (path, source) = db_path();
             let (store, lock) = open_store(&path, source);
+            let discovery = discovery::Discovery::start(path);
             let first = Snapshot::load(&store);
             let override_state = icon_override();
             let state = override_state.unwrap_or_else(|| icon_state(&first.apps, first.running));
@@ -233,7 +235,10 @@ fn main() {
                 frame: 0,
                 window: None,
                 tracker: HoverTracker::new(HOVER_GRACE),
-                signals: Rc::new(Signals::default()),
+                signals: Rc::new(Signals {
+                    discovery: Some(discovery),
+                    ..Signals::default()
+                }),
             };
             cx.spawn(async move |cx| {
                 let _lock = lock; // held for the process lifetime: this loop never returns
