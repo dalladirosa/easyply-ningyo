@@ -5,6 +5,7 @@ use crate::profile::{
     match_key, normalise, pending_index, pending_role, tombstone_key, Fact, FactId, FactKind,
     NewFact, Source,
 };
+#[cfg(feature = "sqlite")]
 use crate::{Store, StoreError};
 use std::collections::{HashMap, HashSet};
 
@@ -236,6 +237,7 @@ pub fn review_import(
     b.out
 }
 
+#[cfg(feature = "sqlite")]
 fn resolve_role(f: &NewFact, inserted: &[Option<FactId>]) -> Result<NewFact, StoreError> {
     match f.kind {
         FactKind::Bullet { role } if role < 0 => {
@@ -251,6 +253,7 @@ fn resolve_role(f: &NewFact, inserted: &[Option<FactId>]) -> Result<NewFact, Sto
     }
 }
 
+#[cfg(feature = "sqlite")]
 pub fn apply_import(store: &Store, review: &ImportReview) -> Result<(), StoreError> {
     // Dropped without commit on any error, which rolls everything back.
     let tx = store.conn.unchecked_transaction()?;
