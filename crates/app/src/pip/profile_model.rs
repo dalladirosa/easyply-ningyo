@@ -190,6 +190,22 @@ pub fn import_needs_consent_first(settings: &Settings) -> bool {
     !settings.import_consent
 }
 
+/// The consent body: names what is sent and to which host and model, taken from the settings.
+pub fn consent_text(source: Source, settings: &Settings) -> String {
+    let url = settings.provider_base_url.trim();
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or(host);
+    let what = match source {
+        Source::LinkedIn => "your LinkedIn profile",
+        _ => "your CV",
+    };
+    format!(
+        "Pip sends {what} to {host} ({}) to read it. Nothing is saved until you review the result, \
+         and nothing is sent anywhere else.",
+        settings.provider_model
+    )
+}
+
 pub fn is_pdf_path(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }

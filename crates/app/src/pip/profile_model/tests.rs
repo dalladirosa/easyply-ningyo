@@ -209,3 +209,24 @@ fn told_answer_shows_the_requirement_it_answers() {
     assert_eq!(s.rows[0].text, "Scheduled nightly DAGs (answers: Airflow)");
     assert_eq!(s.rows[1].text, "Used Tableau");
 }
+
+#[test]
+fn consent_names_the_connected_host_model_and_source() {
+    let s = Settings {
+        provider_base_url: "https://openrouter.ai/api/v1".into(),
+        provider_model: "glm-5.3".into(),
+        ..Settings::default()
+    };
+    let cv = consent_text(Source::Cv, &s);
+    assert!(cv.contains("your CV to openrouter.ai (glm-5.3)"), "{cv}");
+    let li = consent_text(Source::LinkedIn, &s);
+    assert!(
+        li.contains("your LinkedIn profile to openrouter.ai"),
+        "{li}"
+    );
+    let local = Settings {
+        provider_base_url: "http://localhost:8080/v1".into(),
+        ..s
+    };
+    assert!(consent_text(Source::Cv, &local).contains("to localhost:8080 ("));
+}

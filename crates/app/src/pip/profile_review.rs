@@ -34,19 +34,24 @@ fn title(text: &str) -> Div {
 }
 
 impl ProfilePage {
-    pub(super) fn consent_card(&self, task: Task, cx: &mut Context<Self>) -> Div {
+    pub(super) fn consent_card(&self, task: Task, text: &str, cx: &mut Context<Self>) -> Div {
+        // A paste is sent at once; a PDF import opens the picker next.
+        let go = if task == Task::LinkedInText {
+            "Send and import"
+        } else {
+            "Choose PDF\u{2026}"
+        };
         panel()
             .child(title("Before the first import"))
-            .child(div().text_color(rgb(theme::MUTED)).child(
-                "Pip sends your CV to Command Code (the connected provider) to read it. Nothing is sent anywhere else.",
-            ))
+            .child(div().text_color(rgb(theme::MUTED)).child(text.to_string()))
             .child(
                 div()
                     .flex()
                     .gap(px(10.))
                     .child(
-                        button("consent-ok", "Send and import", true, true)
-                            .on_click(cx.listener(move |this, _, _, cx| this.accept_consent(task, cx))),
+                        button("consent-ok", go, true, true).on_click(
+                            cx.listener(move |this, _, _, cx| this.accept_consent(task, cx)),
+                        ),
                     )
                     .child(
                         button("consent-no", "Cancel", false, true)

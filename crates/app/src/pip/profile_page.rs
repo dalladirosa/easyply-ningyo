@@ -3,7 +3,8 @@
 use super::connection::make_provider;
 use super::jobs;
 use super::profile_model::{
-    delete_prompt, import_needs_consent_first, profile_sections, read_pdf, review_lists, SectionVm,
+    consent_text, delete_prompt, import_needs_consent_first, profile_sections, read_pdf,
+    review_lists, SectionVm,
 };
 use super::profile_state::{Field, Panel, Task};
 use crate::popover::{key_source, KeySource, Signals};
@@ -35,6 +36,11 @@ pub struct ProfilePage {
     pub(super) picking: bool,
     pub(super) importing: bool,
     pub(super) status: Option<(bool, SharedString)>,
+    /// Focus for the Consent and Review panels, so Enter and Esc reach them.
+    pub(super) overlay_focus: FocusHandle,
+    /// What the running import read; kept after a failure so Try again needs no second pick.
+    pending: Option<(Chosen, Source)>,
+    pub(super) retry: Option<(Chosen, Source)>,
 }
 
 type Extracted = Result<Vec<NewFact>, String>;
@@ -66,12 +72,16 @@ impl ProfilePage {
             picking: false,
             importing: false,
             status: None,
+            overlay_focus: cx.focus_handle(),
+            pending: None,
+            retry: None,
         };
         page.reload();
         page
     }
 
     pub(super) fn say(&mut self, good: bool, text: impl Into<SharedString>) {
+        self.retry = None;
         self.status = Some((good, text.into()));
     }
 
@@ -110,7 +120,9 @@ impl ProfilePage {
             return;
         }
         match Settings::load(&self.store) {
-            Ok(s) if import_needs_consent_first(&s) => self.panel = Panel::Consent(task),
+            Ok(s) if import_needs_consent_first(&s) => {
+                self.panel = Panel::Consent(task, consent_text(task.source(), &s))
+            }
             Ok(_) => return self.go(task, cx),
             Err(e) => self.say(false, format!("Could not read settings: {e}")),
         }
@@ -184,6 +196,7 @@ impl ProfilePage {
         };
         self.importing = true;
         self.say(true, "Reading\u{2026}");
+        self.pending = Some((chosen.clone(), source));
         jobs::run(
             cx,
             move || -> Extracted {
@@ -203,6 +216,7 @@ impl ProfilePage {
 
     fn extracted(&mut self, result: Extracted, source: Source, cx: &mut Context<Self>) {
         self.importing = false;
+        let last = self.pending.take();
         let reviewed = result.and_then(|incoming| {
             let tombs = self.store.tombstones().map_err(|e| e.to_string())?;
             Ok(review_import(&self.facts, &tombs, &incoming, source))
@@ -218,10 +232,39 @@ impl ProfilePage {
                     shown = Some((Box::new(r), lists));
                 }
             }
-            Err(e) => self.say(false, e),
+            Err(e) => {
+                self.say(false, format!("{e} Your profile was not changed."));
+                self.retry = last;
+            }
         }
         self.panel = std::mem::replace(&mut self.panel, Panel::Idle).after_import(shown);
         cx.notify();
+    }
+
+    /// Runs the failed import again on the same file or text.
+    pub(super) fn try_again(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.panel, Panel::Idle) || !self.can_import() {
+            return;
+        }
+        if let Some((chosen, source)) = self.retry.take() {
+            self.extract(chosen, source, cx);
+        }
+    }
+
+    /// Enter accepts consent, Cmd+Enter saves a review, Esc closes either.
+    pub(super) fn overlay_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let (enter, esc) = (k.key == "enter", k.key == "escape");
+        match &self.panel {
+            Panel::Consent(task, _) if enter => {
+                let task = *task;
+                self.accept_consent(task, cx)
+            }
+            Panel::Review(..) if enter && k.modifiers.platform => self.save_review(cx),
+            Panel::Consent(..) | Panel::Review(..) if esc => self.close_panel(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     pub(super) fn save_review(&mut self, cx: &mut Context<Self>) {
@@ -385,7 +428,8 @@ impl ProfilePage {
 }
 
 /// What the user picked to import.
-enum Chosen {
+#[derive(Clone)]
+pub(super) enum Chosen {
     File(PathBuf),
     Text(String),
 }

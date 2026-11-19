@@ -36,7 +36,8 @@ pub(super) type Reviewed = (Box<ImportReview>, Vec<ReviewList>);
 
 pub(super) enum Panel {
     Idle,
-    Consent(Task),
+    /// The task waiting on consent and the text naming where it goes.
+    Consent(Task, String),
     Review(Box<ImportReview>, Vec<ReviewList>),
     /// One field for a plain fact; title, organisation and dates for a role.
     Edit {
