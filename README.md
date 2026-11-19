@@ -53,6 +53,7 @@ applies your rules deterministically, and saves matching jobs as **Found** appli
 These rows appear in the popover when it reads the same database. It never submits applications.
 The app checks hourly while awake, remembering the last finished pass across restarts.
 A fresh database is checked shortly after launch; a paused Pip does no fetching.
+In-app discovery waits until at least one job filter is saved; the CLI can still run with empty rules.
 The Rules tab shows the last result and offers **Check now**. Saving a board wakes discovery.
 The CLI remains an explicit, one-shot pass.
 The aggregator/LinkedIn source comes later (no LinkedIn scraping).

@@ -46,6 +46,61 @@ pub struct Rules {
     pub skipped_companies: Vec<String>,
 }
 
+impl Rules {
+    pub fn has_filter(&self) -> bool {
+        !self.roles.is_empty()
+            || !self.locations.is_empty()
+            || self.mode != WorkMode::Any
+            || self.min_salary.is_some()
+            || !self.skipped_companies.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_saved_filter_enables_discovery() {
+        assert!(!Rules::default().has_filter());
+        for rules in [
+            Rules {
+                roles: vec!["engineer".into()],
+                ..Rules::default()
+            },
+            Rules {
+                locations: vec!["Jakarta".into()],
+                ..Rules::default()
+            },
+            Rules {
+                mode: WorkMode::Remote,
+                ..Rules::default()
+            },
+            Rules {
+                mode: WorkMode::Onsite,
+                ..Rules::default()
+            },
+            Rules {
+                mode: WorkMode::Hybrid,
+                ..Rules::default()
+            },
+            Rules {
+                min_salary: Some(Salary {
+                    amount: 0.0,
+                    currency: "USD".into(),
+                }),
+                ..Rules::default()
+            },
+            Rules {
+                skipped_companies: vec!["Example".into()],
+                ..Rules::default()
+            },
+        ] {
+            assert!(rules.has_filter());
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Greenhouse,

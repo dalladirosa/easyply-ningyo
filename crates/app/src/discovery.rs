@@ -34,7 +34,10 @@ fn wait_for(running: bool, failed: bool, due: Duration, every: Duration) -> Opti
     }
 }
 
-fn pass_decision(running: bool, due: Duration, pending: bool) -> (bool, bool) {
+fn pass_decision(running: bool, due: Duration, pending: bool, has_filter: bool) -> (bool, bool) {
+    if !has_filter {
+        return (false, false);
+    }
     let run = running && (pending || due.is_zero());
     (run, pending && !run)
 }
@@ -75,7 +78,12 @@ impl Discovery {
                         .setting(RESULT)?
                         .and_then(|s| s.split(',').next()?.parse().ok());
                     let delay = due_in(last, crate::popover::snapshot::now_secs(), every);
-                    let (run, pending) = pass_decision(store.is_running()?, delay, force);
+                    let (run, pending) = pass_decision(
+                        store.is_running()?,
+                        delay,
+                        force,
+                        store.rules()?.has_filter(),
+                    );
                     force = pending;
                     if run {
                         state.store(true, Ordering::Relaxed);
@@ -113,7 +121,7 @@ impl Discovery {
                         .setting(RESULT)?
                         .and_then(|s| s.split(',').next()?.parse().ok());
                     let wait = wait_for(
-                        store.is_running()?,
+                        store.is_running()? && store.rules()?.has_filter(),
                         failed,
                         due_in(last, crate::popover::snapshot::now_secs(), every),
                         every,
@@ -143,18 +151,39 @@ mod tests {
     #[test]
     fn paused_force_is_preserved_until_resume_and_then_consumed() {
         let hour = Duration::from_secs(3600);
-        let (run, pending) = pass_decision(false, hour, true);
+        let (run, pending) = pass_decision(false, hour, true, true);
         assert!(!run);
         assert!(pending);
-        let (run, pending) = pass_decision(false, hour, pending);
+        let (run, pending) = pass_decision(false, hour, pending, true);
         assert!(!run);
         assert!(pending);
-        let (run, pending) = pass_decision(true, hour, pending);
+        let (run, pending) = pass_decision(true, hour, pending, true);
         assert!(run);
         assert!(!pending);
-        assert_eq!(pass_decision(true, hour, pending), (false, false));
-        assert_eq!(pass_decision(true, Duration::ZERO, false), (true, false));
-        assert_eq!(pass_decision(false, Duration::ZERO, false), (false, false));
+        assert_eq!(pass_decision(true, hour, pending, true), (false, false));
+        assert_eq!(
+            pass_decision(true, Duration::ZERO, false, true),
+            (true, false)
+        );
+        assert_eq!(
+            pass_decision(false, Duration::ZERO, false, true),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn missing_filters_block_all_passes_and_discard_forced_requests() {
+        let hour = Duration::from_secs(3600);
+        for running in [false, true] {
+            for due in [Duration::ZERO, hour] {
+                for pending in [false, true] {
+                    assert_eq!(pass_decision(running, due, pending, false), (false, false));
+                }
+            }
+        }
+        let (_, pending) = pass_decision(false, hour, true, false);
+        assert_eq!(pass_decision(true, hour, pending, true), (false, false));
+        assert_eq!(pass_decision(true, hour, true, true), (true, false));
     }
 
     #[test]

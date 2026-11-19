@@ -98,6 +98,12 @@ impl PopoverView {
     }
 
     fn discovery_status(&self, cx: &mut Context<Self>) -> Div {
+        if !self.store.rules().is_ok_and(|rules| rules.has_filter()) {
+            return row()
+                .h(px(21.))
+                .flex_none()
+                .child(muted("Not checking: set a job filter first"));
+        }
         let checking = self
             .signals
             .discovery
@@ -356,7 +362,12 @@ impl PopoverView {
     fn save_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_editing(window);
         if let Some(form) = &mut self.rules.filters {
-            self.rules.filter_feedback = Some(form.save(&self.store).map(|()| "Filters saved"));
+            self.rules.filter_feedback = Some(form.save(&self.store).map(|()| {
+                if let Some(worker) = &self.signals.discovery {
+                    worker.wake(true);
+                }
+                "Filters saved"
+            }));
         }
         cx.notify();
     }
