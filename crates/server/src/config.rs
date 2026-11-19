@@ -31,6 +31,11 @@ pub struct Config {
     pub log_format: String,
     /// `RUST_LOG` — tracing filter (read by telemetry::init).
     pub rust_log: String,
+
+    /// `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` — Gmail OAuth (M4). Both optional;
+    /// the integrations endpoints 400 `validation` when unset.
+    pub google_client_id: Option<String>,
+    pub google_client_secret: Option<String>,
 }
 
 fn req(key: &str) -> String {
@@ -60,6 +65,8 @@ impl Config {
             cors_origins: opt("CORS_ORIGINS").unwrap_or_else(|| "*".into()),
             log_format: opt("LOG_FORMAT").unwrap_or_else(|| "pretty".into()),
             rust_log: opt("RUST_LOG").unwrap_or_else(|| "info,career_server=debug".into()),
+            google_client_id: opt("GOOGLE_CLIENT_ID"),
+            google_client_secret: opt("GOOGLE_CLIENT_SECRET"),
         }
     }
 }

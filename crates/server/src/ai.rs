@@ -71,6 +71,9 @@ impl Provider for FixtureProvider {
         } else if system.contains("0-100") || system.contains("Score how well") {
             // M3.4 evaluation: deterministic good-but-not-perfect fit.
             r#"{"score":72,"eligible":true,"reasons":["rust and postgres match the stack","staff seniority fits"]}"#.to_string()
+        } else if system.contains("Classify an email") {
+            // M4.3 email classification: a confident interview invite.
+            r#"{"intent":"interview_invitation","confidence":0.9,"company":"Fixture Co","role":"Senior Engineer","summary":"They want to schedule an interview."}"#.to_string()
         } else {
             format!("fixture(system={}b user={}b)", system.len(), user.len())
         };

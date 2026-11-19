@@ -88,6 +88,17 @@ async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("bad evaluate task kind {k}"))?;
             crate::evaluate::run(state, task.user_id, app).await.map_err(|e| anyhow::anyhow!(e))
         }
+        "sync_gmail" => {
+            crate::mail::run(state, task.user_id, &task.payload)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            Ok(())
+        }
+        "email_classify" => {
+            crate::mailmatch::run(state, task.user_id, &task.payload)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))
+        }
         other => anyhow::bail!("no handler for task kind '{other}'"),
     }
 }
