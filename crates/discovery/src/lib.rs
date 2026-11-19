@@ -1,0 +1,322 @@
+use ningyo_core::{Posting, Rules, Source, Store, StoreError, Watch, WorkMode};
+use serde::Deserialize;
+use std::time::Duration;
+
+#[derive(Deserialize)]
+struct GreenhouseFeed {
+    jobs: Vec<GreenhouseJob>,
+}
+
+#[derive(Deserialize)]
+struct GreenhouseJob {
+    id: u64,
+    title: String,
+    absolute_url: String,
+    location: GreenhouseLocation,
+    #[serde(default)]
+    metadata: Vec<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct GreenhouseLocation {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    name: String,
+    value: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LeverJob {
+    id: String,
+    text: String,
+    hosted_url: String,
+    categories: LeverCategories,
+    #[serde(default)]
+    workplace_type: Option<String>,
+    salary_range: Option<LeverSalary>,
+}
+
+#[derive(Deserialize)]
+struct LeverCategories {
+    #[serde(default)]
+    location: String,
+}
+
+#[derive(Deserialize)]
+struct LeverSalary {
+    min: Option<f64>,
+    max: Option<f64>,
+    currency: Option<String>,
+}
+
+fn work_mode(location: &str, workplace: &str) -> WorkMode {
+    let text = format!("{workplace} {location}").to_lowercase();
+    if text.contains("hybrid") {
+        WorkMode::Hybrid
+    } else if text.contains("remote") {
+        WorkMode::Remote
+    } else if text.contains("onsite") || text.contains("on-site") || text.contains("on site") {
+        WorkMode::Onsite
+    } else {
+        WorkMode::Any
+    }
+}
+
+pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String> {
+    match watch.source {
+        Source::Greenhouse => {
+            let feed: GreenhouseFeed = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            Ok(feed
+                .jobs
+                .into_iter()
+                .map(|job| {
+                    let workplace = job
+                        .metadata
+                        .iter()
+                        .filter(|m| m.name.to_lowercase().contains("workplace"))
+                        .filter_map(|m| m.value.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let mode = work_mode(&job.location.name, &workplace);
+                    Posting {
+                        source: watch.source,
+                        external_id: job.id.to_string(),
+                        company: watch.name.clone(),
+                        title: job.title,
+                        location: job.location.name,
+                        url: job.absolute_url,
+                        remote: mode == WorkMode::Remote,
+                        mode,
+                        salary_min: None,
+                        salary_max: None,
+                        salary_currency: None,
+                    }
+                })
+                .collect())
+        }
+        Source::Lever => {
+            let jobs: Vec<LeverJob> = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            Ok(jobs
+                .into_iter()
+                .map(|job| {
+                    let mode = work_mode(
+                        &job.categories.location,
+                        job.workplace_type.as_deref().unwrap_or(""),
+                    );
+                    let (salary_min, salary_max, salary_currency) = job
+                        .salary_range
+                        .map(|s| (s.min, s.max, s.currency))
+                        .unwrap_or_default();
+                    Posting {
+                        source: watch.source,
+                        external_id: job.id,
+                        company: watch.name.clone(),
+                        title: job.text,
+                        location: job.categories.location,
+                        url: job.hosted_url,
+                        remote: mode == WorkMode::Remote,
+                        mode,
+                        salary_min,
+                        salary_max,
+                        salary_currency,
+                    }
+                })
+                .collect())
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchResult {
+    pub matched: bool,
+    pub pct: u8,
+    pub reasons: Vec<String>,
+}
+
+pub fn match_job(rules: &Rules, job: &Posting) -> MatchResult {
+    let mut criteria = Vec::new();
+    let mut reasons = Vec::new();
+    let mut matched = true;
+    let mut check = |name: &str, result: Option<bool>| {
+        criteria.push(result == Some(true));
+        match result {
+            Some(true) => reasons.push(format!("{name}: confirmed")),
+            Some(false) => {
+                matched = false;
+                reasons.push(format!("{name}: does not match"));
+            }
+            None => reasons.push(format!("{name}: unknown")),
+        }
+    };
+    if !rules.skipped_companies.is_empty() {
+        check(
+            "company",
+            Some(
+                !rules
+                    .skipped_companies
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&job.company)),
+            ),
+        );
+    }
+    if !rules.roles.is_empty() {
+        check(
+            "role",
+            Some(
+                rules
+                    .roles
+                    .iter()
+                    .any(|s| job.title.to_lowercase().contains(&s.to_lowercase())),
+            ),
+        );
+    }
+    if !rules.locations.is_empty() {
+        let remote_allowed = matches!(rules.mode, WorkMode::Any | WorkMode::Remote);
+        check(
+            "location",
+            Some(if job.remote {
+                remote_allowed
+            } else {
+                rules
+                    .locations
+                    .iter()
+                    .any(|s| job.location.to_lowercase().contains(&s.to_lowercase()))
+            }),
+        );
+    }
+    if rules.mode != WorkMode::Any {
+        check("work mode", Some(job.mode == rules.mode));
+    }
+    if let Some(min) = &rules.min_salary {
+        let salary = if job
+            .salary_currency
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&min.currency))
+        {
+            job.salary_min
+                .or(job.salary_max)
+                .map(|amount| amount >= min.amount)
+        } else {
+            None
+        };
+        check("salary", salary);
+    }
+    let pct = if criteria.is_empty() {
+        100
+    } else {
+        (criteria.iter().filter(|&&v| v).count() * 100 / criteria.len()) as u8
+    };
+    MatchResult {
+        matched,
+        pct,
+        reasons,
+    }
+}
+
+pub trait Fetch {
+    fn get(&self, url: &str) -> Result<String, String>;
+}
+
+pub struct HttpFetch {
+    agent: ureq::Agent,
+}
+
+impl Default for HttpFetch {
+    fn default() -> Self {
+        Self {
+            agent: ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build(),
+        }
+    }
+}
+
+impl Fetch for HttpFetch {
+    fn get(&self, url: &str) -> Result<String, String> {
+        self.agent
+            .get(url)
+            .call()
+            .map_err(|e| e.to_string())?
+            .into_string()
+            .map_err(|e| e.to_string())
+    }
+}
+
+pub fn feed_url(watch: &Watch) -> Result<String, String> {
+    if watch.token.is_empty()
+        || !watch
+            .token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("board token must contain only letters, digits, hyphens or underscores".into());
+    }
+    Ok(match watch.source {
+        Source::Greenhouse => format!(
+            "https://boards-api.greenhouse.io/v1/boards/{}/jobs?content=true",
+            watch.token
+        ),
+        Source::Lever => format!("https://api.lever.co/v0/postings/{}?mode=json", watch.token),
+    })
+}
+
+#[derive(Debug, Default)]
+pub struct CompanyReport {
+    pub company: String,
+    pub fetched: usize,
+    pub new: usize,
+    pub matched: usize,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct PassReport {
+    pub fetched: usize,
+    pub new: usize,
+    pub matched: usize,
+    pub companies: Vec<CompanyReport>,
+}
+
+pub fn run_pass(store: &Store, fetcher: &impl Fetch, now: i64) -> Result<PassReport, StoreError> {
+    let mut report = PassReport::default();
+    if !store.is_running()? {
+        return Ok(report);
+    }
+    let rules = store.rules()?;
+    for watch in store.watch_list()? {
+        let mut company = CompanyReport {
+            company: watch.name.clone(),
+            ..CompanyReport::default()
+        };
+        let jobs = feed_url(&watch)
+            .and_then(|url| fetcher.get(&url))
+            .and_then(|body| parse_postings(&watch, &body));
+        match jobs {
+            Err(error) => company.errors.push(error),
+            Ok(jobs) => {
+                company.fetched = jobs.len();
+                for job in jobs {
+                    let result = match_job(&rules, &job);
+                    match store.record_job(&job, result.matched.then_some(result.pct), now) {
+                        Ok(Some(_)) => {
+                            company.new += 1;
+                            company.matched += usize::from(result.matched);
+                        }
+                        Ok(None) => {}
+                        Err(error) => company.errors.push(error.to_string()),
+                    }
+                }
+            }
+        }
+        report.fetched += company.fetched;
+        report.new += company.new;
+        report.matched += company.matched;
+        report.companies.push(company);
+    }
+    Ok(report)
+}
