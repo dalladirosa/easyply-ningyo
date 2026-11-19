@@ -61,3 +61,20 @@ Stop a dev instance with `pkill -x career-island`.
   directory).
 - `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN` and `CAREER_ISLAND_OPEN_PAGE` are for
   development.
+
+## Deploy (fly.io)
+
+`Dockerfile` builds `career-server`; `fly.toml` runs it behind fly's TLS with a
+`/health` check. One-time setup:
+
+```sh
+fly apps create career-island
+fly postgres create --name career-island-db
+fly postgres attach career-island-db   # sets DATABASE_URL
+fly secrets set ENCRYPTION_KEY="$(openssl rand -base64 32)" AI_API_KEY="sk-…"
+fly deploy
+```
+
+Create the first user from a shell: `fly ssh console -C "career-server create-user --email you@x.com"`.
+`BIND_ADDR` defaults to `0.0.0.0:8080` in the image; `AI_PROVIDER=fixture` works for a
+cost-free smoke deploy (deterministic extraction/scores).

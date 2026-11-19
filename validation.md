@@ -28,3 +28,46 @@
   host.
 - `screencapture` cannot read windows while the screen is locked; the panel was verified
   before the screen locked.
+
+## M2 — server + accounts + profile
+
+### Server skeleton + domain
+- `cargo check -p career-server` clean; `career-server migrate/create-user/serve` all run
+  against docker-compose Postgres 16 (db `career` on `127.0.0.1:5433`).
+- `POST /v1/tokens` issues a working token; unauthenticated requests get `{error}`.
+- `GET /v1/events` SSE streams auth-scoped events.
+
+### Profile domain (M2.3–M2.6)
+- `POST /v1/documents` stores encrypted source docs; `POST /v1/imports` runs
+  `profile_extract` → candidates → apply. Verified with the FixtureProvider end-to-end:
+  batch extract → review → apply wrote `career_facts` rows.
+- `PATCH /v1/profile/facts/{id}` accepts `text` and/or `role_meta`; `POST
+  /v1/profile/tombstones` records deleted keys (`tombstone_key` set, `match_key` synthetic).
+- `apply_import` skips candidates whose `tombstone_key` covers the row (incl. role prefix
+  keys); `GET/PUT /v1/preferences` round-trips the flat prefs JSON.
+- `seed-demo` is idempotent and fills demo@career-island.local with facts/preferences/an
+  applied import.
+
+### Client session + migration (M2.7, M2.9)
+- `sync.rs` resolves a session from `CAREER_ISLAND_TOKEN` → keychain → file, fetches
+  `/v1/snapshot`, writes the on-disk cache, and holds `/v1/events` open.
+- Verified live: `CAREER_ISLAND_DB=/tmp/mig.sqlite3 CAREER_ISLAND_TOKEN=…` app run on a
+  seeded legacy DB uploaded 2 facts + 1 tombstone, then dropped `facts`/`tombstones`/
+  `answers` locally (`Moved 2 facts to your account.` in log).
+- `cargo test -p career-island`: 96 passed, 0 failed.
+
+## M3 — discovery + matching + realtime (partial: queue, eval, SSE)
+
+- `POST /v1/agent/discovery` queues `discovery`; `task_queue` one-pending-per-kind upsert
+  verified (second POST returns the same task id).
+- `PATCH /v1/agent/paused` upserts `preferences.policy.paused` (jsonb bool); paused →
+  `POST /v1/agent/discovery` returns 409 `conflict`.
+- `POST /v1/applications` validates http(s) url, upserts `jobs` (url match_key), opens an
+  application card, queues `fetch_job`. `GET /v1/applications` lists board cards.
+- Workers claim via `FOR UPDATE SKIP LOCKED` + 5-min lease; a seeded
+  `evaluate:{app}` task ran `evaluate::run`: score 72 → `shortlisted`,
+  `application.evaluated` explain event emitted with reasons.
+- SSE `Last-Event-ID`: reconnecting with `Last-Event-ID: 1` replayed events seq 2–5
+  before live streaming (verified with curl -N).
+- `GET /internal/metrics` returns queue/users/events counts.
+- `cargo test -p career-server`: 6 passed (requirements/evaluate units).

@@ -20,6 +20,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/events", get(events_sse))
         .route("/v1/snapshot", get(get_snapshot))
         .route("/v1/tokens", post(issue_token))
+        .route("/internal/metrics", get(metrics))
         .merge(crate::profile_routes::routes())
         .merge(crate::agent_routes::routes())
         .with_state(state)
@@ -98,4 +99,32 @@ async fn events_sse(
         }
     });
     Sse::new(replay.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+/// GET /internal/metrics — unauthenticated ops probe (bind it inside, never public).
+/// Queue depth + per-kind counts, nothing sensitive.
+async fn metrics(State(state): State<Arc<AppState>>) -> AppResult<Json<serde_json::Value>> {
+    let (pending, running, dead): (i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+           COUNT(*) FILTER (WHERE status = 'pending'), \
+           COUNT(*) FILTER (WHERE status = 'running'), \
+           COUNT(*) FILTER (WHERE status = 'dead') \
+         FROM task_queue",
+    )
+    .fetch_one(&state.db)
+    .await?;
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.db)
+        .await?;
+    let events_today: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM events WHERE created_at > now() - interval '24 hours'",
+    )
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(serde_json::json!({
+        "queue": { "pending": pending, "running": running, "dead": dead },
+        "users": users,
+        "events_24h": events_today,
+        "version": env!("CARGO_PKG_VERSION"),
+    })))
 }
