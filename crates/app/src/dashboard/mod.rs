@@ -17,6 +17,7 @@ mod profile_page;
 mod profile_review;
 mod profile_state;
 mod profile_view;
+mod server_page;
 
 use crate::island::font_name;
 use career_agent::secret::{key_from_env, keychain};
@@ -33,18 +34,40 @@ use std::rc::Rc;
 /// A page of the dashboard window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DashboardPage {
+    Overview,
+    Applications,
+    Approvals,
     Profile,
     Cvs,
+    Integrations,
+    Agent,
+    History,
     Connection,
 }
 
 impl DashboardPage {
-    const ALL: [DashboardPage; 3] = [DashboardPage::Profile, DashboardPage::Cvs, DashboardPage::Connection];
+    const ALL: [DashboardPage; 9] = [
+        DashboardPage::Overview,
+        DashboardPage::Applications,
+        DashboardPage::Approvals,
+        DashboardPage::Profile,
+        DashboardPage::Cvs,
+        DashboardPage::Integrations,
+        DashboardPage::Agent,
+        DashboardPage::History,
+        DashboardPage::Connection,
+    ];
 
     fn label(self) -> &'static str {
         match self {
+            DashboardPage::Overview => "Overview",
+            DashboardPage::Applications => "Applications",
+            DashboardPage::Approvals => "Approvals",
             DashboardPage::Profile => "Profile",
             DashboardPage::Cvs => "CVs",
+            DashboardPage::Integrations => "Integrations",
+            DashboardPage::Agent => "Agent",
+            DashboardPage::History => "History",
             DashboardPage::Connection => "Connection",
         }
     }
@@ -71,6 +94,11 @@ pub(crate) enum KeySource {
 /// Which source holds a key (Keychain first, then the environment). Only the source leaves; the
 /// key itself is dropped here. A Keychain error counts as no key and logs only its status code.
 pub(crate) fn key_source() -> KeySource {
+    // A token session (env or file) never touches the legacy keychain — reading
+    // it would pop a macOS prompt on unsigned dev binaries.
+    if std::env::var("CAREER_ISLAND_TOKEN").is_ok() {
+        return KeySource::Env;
+    }
     match keychain::load() {
         Ok(Some(_)) => return KeySource::Keychain,
         Ok(None) => {}
@@ -109,6 +137,12 @@ pub fn dev_page() -> Option<DashboardPage> {
         "profile" => Some(DashboardPage::Profile),
         "cvs" => Some(DashboardPage::Cvs),
         "connection" => Some(DashboardPage::Connection),
+        "overview" => Some(DashboardPage::Overview),
+        "applications" => Some(DashboardPage::Applications),
+        "approvals" => Some(DashboardPage::Approvals),
+        "integrations" => Some(DashboardPage::Integrations),
+        "agent" => Some(DashboardPage::Agent),
+        "history" => Some(DashboardPage::History),
         _ => None,
     }
 }
@@ -121,6 +155,12 @@ pub struct DashboardWindow {
     connection: Entity<ConnectionPage>,
     profile: Entity<ProfilePage>,
     cvs: Entity<CvsPage>,
+    overview: Entity<server_page::ServerPage>,
+    applications: Entity<server_page::ServerPage>,
+    approvals: Entity<server_page::ServerPage>,
+    integrations: Entity<server_page::ServerPage>,
+    agent: Entity<server_page::ServerPage>,
+    history: Entity<server_page::ServerPage>,
     font: SharedString,
 }
 
@@ -167,12 +207,28 @@ pub fn open_or_focus(
                 let cvs = cx.new(|cx| {
                     CvsPage::new(store.clone(), signals.clone(), font.clone(), window, cx)
                 });
-                let connection = cx.new(|cx| ConnectionPage::new(store, signals, font.clone(), cx));
+                let connection = cx.new(|cx| ConnectionPage::new(store.clone(), signals.clone(), font.clone(), cx));
+                let mk = |kind: server_page::ServerPageKind, cx: &mut App| {
+                    let store = store.clone();
+                    cx.new(|cx| server_page::ServerPage::new(kind, signals.clone(), font.clone(), store, cx))
+                };
+                let overview = mk(server_page::ServerPageKind::Overview, cx);
+                let applications = mk(server_page::ServerPageKind::Applications, cx);
+                let approvals = mk(server_page::ServerPageKind::Approvals, cx);
+                let integrations = mk(server_page::ServerPageKind::Integrations, cx);
+                let agent = mk(server_page::ServerPageKind::Agent, cx);
+                let history = mk(server_page::ServerPageKind::History, cx);
                 cx.new(|_| DashboardWindow {
                     page,
                     connection,
                     profile,
                     cvs,
+                    overview,
+                    applications,
+                    approvals,
+                    integrations,
+                    agent,
+                    history,
                     font,
                 })
             },
@@ -192,6 +248,12 @@ impl DashboardWindow {
         match page {
             DashboardPage::Profile => self.profile.update(cx, |p, cx| p.shown(cx)),
             DashboardPage::Cvs => self.cvs.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Overview => self.overview.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Applications => self.applications.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Approvals => self.approvals.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Integrations => self.integrations.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::Agent => self.agent.update(cx, |p, cx| p.shown(cx)),
+            DashboardPage::History => self.history.update(cx, |p, cx| p.shown(cx)),
             DashboardPage::Connection => {}
         }
         cx.notify();
@@ -216,6 +278,12 @@ impl Render for DashboardWindow {
         let body = match self.page {
             DashboardPage::Profile => self.profile.clone().into_any_element(),
             DashboardPage::Connection => self.connection.clone().into_any_element(),
+            DashboardPage::Overview => self.overview.clone().into_any_element(),
+            DashboardPage::Applications => self.applications.clone().into_any_element(),
+            DashboardPage::Approvals => self.approvals.clone().into_any_element(),
+            DashboardPage::Integrations => self.integrations.clone().into_any_element(),
+            DashboardPage::Agent => self.agent.clone().into_any_element(),
+            DashboardPage::History => self.history.clone().into_any_element(),
             DashboardPage::Cvs => self.cvs.clone().into_any_element(),
         };
         div()

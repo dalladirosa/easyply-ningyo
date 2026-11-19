@@ -157,6 +157,7 @@ impl Shell {
                         DashboardPage::Profile => DashboardDest::Page("profile"),
                         DashboardPage::Cvs => DashboardDest::Page("cvs"),
                         DashboardPage::Connection => DashboardDest::Page("connection"),
+                        _ => DashboardDest::Page("overview"),
                     },
                     cx,
                 );
@@ -211,6 +212,7 @@ impl Shell {
                 DashboardPage::Profile => DashboardDest::Page("profile"),
                 DashboardPage::Cvs => DashboardDest::Page("cvs"),
                 DashboardPage::Connection => DashboardDest::Page("connection"),
+                _ => DashboardDest::Page("overview"),
             };
             self.open_dashboard(dest, cx);
         }
@@ -508,6 +510,12 @@ impl Shell {
             DashboardDest::Page("connection") | DashboardDest::Page("settings") => {
                 DashboardPage::Connection
             }
+            DashboardDest::Page("overview") => DashboardPage::Overview,
+            DashboardDest::Page("applications") => DashboardPage::Applications,
+            DashboardDest::Page("approvals") => DashboardPage::Approvals,
+            DashboardDest::Page("integrations") => DashboardPage::Integrations,
+            DashboardDest::Page("history") => DashboardPage::History,
+            DashboardDest::Agent | DashboardDest::Page("agent") => DashboardPage::Agent,
             _ => DashboardPage::Profile,
         };
         let (store, signals) = (self.store.clone(), self.signals.clone());

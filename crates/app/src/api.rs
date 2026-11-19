@@ -198,4 +198,89 @@ impl Api {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    /// `GET /v1/snapshot` — the island's one-fetch board state.
+    pub fn snapshot(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/snapshot", None)
+    }
+
+    /// `GET /v1/applications` — the board (all columns, newest touch first).
+    pub fn list_applications(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/applications", None)
+    }
+
+    /// `GET /v1/applications/{id}` — card detail: job, score, package, approvals, mail.
+    pub fn get_application(&self, id: &str) -> Result<Value, String> {
+        self.json::<Value>("GET", &format!("/v1/applications/{id}"), None)
+    }
+
+    /// `POST /v1/applications/{id}/prepare` — queue `prepare:{id}`.
+    pub fn prepare(&self, id: &str) -> Result<(), String> {
+        self.json::<Value>("POST", &format!("/v1/applications/{id}/prepare"), None).map(|_| ())
+    }
+
+    /// `GET /v1/approvals` — pending approvals, oldest first.
+    pub fn list_approvals(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/approvals", None)
+    }
+
+    /// `POST /v1/approvals/{id}/resolve` — approve/skip; optional edited answer.
+    pub fn resolve_approval(&self, id: &str, decision: &str, answer: Option<&str>) -> Result<(), String> {
+        self.json::<Value>(
+            "POST",
+            &format!("/v1/approvals/{id}/resolve"),
+            Some(json!({"decision": decision, "answer": answer})),
+        )
+        .map(|_| ())
+    }
+
+    /// `POST /v1/applications/{id}/apply-session` — take the submit lease; opens the URL.
+    pub fn apply_session(&self, id: &str) -> Result<Value, String> {
+        self.json::<Value>("POST", &format!("/v1/applications/{id}/apply-session"), None)
+    }
+
+    /// `POST /v1/apply-sessions/{id}/evidence` — confirmation (or "I submitted it").
+    pub fn evidence(&self, session: &str, kind: &str, url: Option<&str>, matched_text: Option<&str>) -> Result<(), String> {
+        self.json::<Value>(
+            "POST",
+            &format!("/v1/apply-sessions/{session}/evidence"),
+            Some(json!({"kind": kind, "url": url, "matched_text": matched_text})),
+        )
+        .map(|_| ())
+    }
+
+    /// `GET /v1/integrations` — connected email accounts + sync state.
+    pub fn list_integrations(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/integrations", None)
+    }
+
+    /// `POST /v1/integrations/gmail/ticket` — one-time ticket → authorize URL.
+    pub fn gmail_ticket(&self) -> Result<Value, String> {
+        self.json::<Value>("POST", "/v1/integrations/gmail/ticket", None)
+    }
+
+    /// `GET /v1/emails` — recruiter threads + classification.
+    pub fn list_emails(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/emails", None)
+    }
+
+    /// `GET /v1/interviews` — interviews parsed from mail (and manual adds).
+    pub fn list_interviews(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/interviews", None)
+    }
+
+    /// `GET /v1/agent/state` — compact agent summary.
+    pub fn agent_state(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/agent/state", None)
+    }
+
+    /// `GET /v1/sources` — watchlist sources.
+    pub fn list_sources(&self) -> Result<Value, String> {
+        self.json::<Value>("GET", "/v1/sources", None)
+    }
+
+    /// `POST /v1/sources` — add a board URL (token parsed server-side).
+    pub fn add_source(&self, url: &str) -> Result<Value, String> {
+        self.json::<Value>("POST", "/v1/sources", Some(json!({"url": url})))
+    }
 }
