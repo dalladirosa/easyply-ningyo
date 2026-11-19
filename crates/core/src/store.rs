@@ -1,4 +1,5 @@
 use crate::model::{Application, NewApplication, Question, Stage, Status};
+use crate::{Posting, RecordedJob, Rules, Salary, Source, Watch};
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -59,7 +60,16 @@ CREATE TABLE IF NOT EXISTS applications (
     acknowledged INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rules (kind TEXT NOT NULL, position INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind, position));
+CREATE TABLE IF NOT EXISTS watch_list (source TEXT NOT NULL, token TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(source, token));
+CREATE TABLE IF NOT EXISTS jobs (
+ id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL,
+ company TEXT NOT NULL, title TEXT NOT NULL, location TEXT NOT NULL, url TEXT NOT NULL,
+ remote INTEGER NOT NULL, salary_min REAL, salary_max REAL, salary_currency TEXT,
+ found_at INTEGER NOT NULL, application_id INTEGER REFERENCES applications(id),
+ UNIQUE(source, external_id)
+);";
 
 const COLUMNS: &str =
     "id, company, role, status_json, match_pct, updated_at, submitted_at, acknowledged";
@@ -157,8 +167,134 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Store, StoreError> {
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
         Ok(Store { conn })
+    }
+
+    pub fn rules(&self) -> Result<Rules, StoreError> {
+        let mut rules = Rules::default();
+        let mut amount = None;
+        let mut currency = String::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT kind, value FROM rules ORDER BY position")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (kind, value) = row?;
+            match kind.as_str() {
+                "role" => rules.roles.push(value),
+                "location" => rules.locations.push(value),
+                "skip" => rules.skipped_companies.push(value),
+                "mode" => rules.mode = value.parse().map_err(StoreError::Sql)?,
+                "amount" => {
+                    amount = Some(
+                        value
+                            .parse::<f64>()
+                            .map_err(|e| StoreError::Sql(e.to_string()))?,
+                    )
+                }
+                "currency" => currency = value,
+                _ => {}
+            }
+        }
+        rules.min_salary = amount.map(|amount| Salary { amount, currency });
+        Ok(rules)
+    }
+
+    pub fn set_rules(&self, rules: &Rules) -> Result<(), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM rules", [])?;
+        for (kind, values) in [
+            ("role", &rules.roles),
+            ("location", &rules.locations),
+            ("skip", &rules.skipped_companies),
+        ] {
+            for (i, value) in values.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO rules VALUES (?1, ?2, ?3)",
+                    params![kind, i as i64, value],
+                )?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO rules VALUES ('mode', 0, ?1)",
+            [rules.mode.as_str()],
+        )?;
+        if let Some(salary) = &rules.min_salary {
+            tx.execute(
+                "INSERT INTO rules VALUES ('amount', 0, ?1)",
+                [salary.amount.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO rules VALUES ('currency', 0, ?1)",
+                [&salary.currency],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn add_watch(&self, watch: &Watch) -> Result<(), StoreError> {
+        self.conn.execute("INSERT INTO watch_list VALUES (?1, ?2, ?3) ON CONFLICT(source, token) DO UPDATE SET name=excluded.name", params![watch.source.as_str(), watch.token, watch.name])?;
+        Ok(())
+    }
+
+    pub fn remove_watch(&self, source: Source, token: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM watch_list WHERE source=?1 AND token=?2",
+            params![source.as_str(), token],
+        )?;
+        Ok(())
+    }
+
+    pub fn watch_list(&self) -> Result<Vec<Watch>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT source, token, name FROM watch_list ORDER BY source, token")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| {
+            let (source, token, name) = r?;
+            Ok(Watch {
+                source: source.parse().map_err(StoreError::Sql)?,
+                token,
+                name,
+            })
+        })
+        .collect()
+    }
+
+    pub fn record_job(
+        &self,
+        job: &Posting,
+        match_pct: Option<u8>,
+        now: i64,
+    ) -> Result<Option<RecordedJob>, StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = tx.execute("INSERT INTO jobs (source, external_id, company, title, location, url, remote, salary_min, salary_max, salary_currency, found_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT(source, external_id) DO NOTHING", params![job.source.as_str(), job.external_id, job.company, job.title, job.location, job.url, job.remote, job.salary_min, job.salary_max, job.salary_currency, now])?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let id = tx.last_insert_rowid();
+        let application = match match_pct {
+            Some(match_pct) => {
+                let app = self.insert(
+                    &NewApplication {
+                        company: job.company.clone(),
+                        role: job.title.clone(),
+                        match_pct,
+                    },
+                    now,
+                )?;
+                tx.execute(
+                    "UPDATE jobs SET application_id=?1 WHERE id=?2",
+                    params![app.id, id],
+                )?;
+                Some(app)
+            }
+            None => None,
+        };
+        tx.commit()?;
+        Ok(Some(RecordedJob { id, application }))
     }
 
     pub fn insert(&self, new: &NewApplication, now: i64) -> Result<Application, StoreError> {

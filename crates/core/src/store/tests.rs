@@ -2,6 +2,116 @@ use super::*;
 use crate::fixtures::sample_applications;
 use std::path::PathBuf;
 
+#[test]
+fn discovery_rules_and_watch_round_trip() {
+    use crate::{Rules, Salary, Source, Watch, WorkMode};
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.rules().unwrap(), Rules::default());
+    let rules = Rules {
+        roles: vec!["a|b\\\n".into(), "engineer".into()],
+        locations: vec!["Jakarta".into()],
+        mode: WorkMode::Hybrid,
+        min_salary: Some(Salary {
+            amount: 15000000.0,
+            currency: "IDR".into(),
+        }),
+        skipped_companies: vec!["Skip".into()],
+    };
+    store.set_rules(&rules).unwrap();
+    assert_eq!(store.rules().unwrap(), rules);
+    store.set_rules(&Rules::default()).unwrap();
+    assert_eq!(store.rules().unwrap(), Rules::default());
+    assert!(store.watch_list().unwrap().is_empty());
+    let mut watch = Watch {
+        source: Source::Greenhouse,
+        token: "test".into(),
+        name: "Test".into(),
+    };
+    store.add_watch(&watch).unwrap();
+    watch.name = "Updated".into();
+    store.add_watch(&watch).unwrap();
+    assert_eq!(store.watch_list().unwrap(), vec![watch]);
+    store.remove_watch(Source::Greenhouse, "test").unwrap();
+    store.remove_watch(Source::Greenhouse, "missing").unwrap();
+    assert!(store.watch_list().unwrap().is_empty());
+}
+
+fn posting() -> crate::Posting {
+    crate::Posting {
+        source: crate::Source::Greenhouse,
+        external_id: "1".into(),
+        company: "Test".into(),
+        title: "Engineer".into(),
+        location: "Remote".into(),
+        url: "https://example.com".into(),
+        remote: true,
+        mode: crate::WorkMode::Remote,
+        salary_min: Some(100.0),
+        salary_max: Some(200.0),
+        salary_currency: Some("IDR".into()),
+    }
+}
+
+#[test]
+fn record_job_deduplicates_and_links_found_application() {
+    let store = Store::open_in_memory().unwrap();
+    let mut job = posting();
+    let recorded = store.record_job(&job, Some(75), 123).unwrap().unwrap();
+    let app = recorded.application.unwrap();
+    assert_eq!(app.status, Status::InStage(Stage::Found));
+    assert_eq!(app.match_pct, 75);
+    assert_eq!(app.updated_at, 123);
+    assert_eq!(store.list().unwrap(), vec![app.clone()]);
+    let link: (i64, i64, f64, String) = store
+        .conn
+        .query_row(
+            "SELECT application_id, found_at, salary_max, salary_currency FROM jobs",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(link, (app.id, 123, 200.0, "IDR".into()));
+    assert_eq!(store.record_job(&job, Some(100), 456).unwrap(), None);
+    job.external_id = "2".into();
+    assert!(store
+        .record_job(&job, None, 456)
+        .unwrap()
+        .unwrap()
+        .application
+        .is_none());
+    assert_eq!(store.record_job(&job, Some(100), 789).unwrap(), None);
+    job.source = crate::Source::Lever;
+    assert!(store.record_job(&job, None, 456).unwrap().is_some());
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
+fn record_job_rolls_back_on_application_failure() {
+    let store = Store::open_in_memory().unwrap();
+    store.conn.execute_batch("CREATE TRIGGER fail_app BEFORE INSERT ON applications BEGIN SELECT RAISE(ABORT, 'test failure'); END;").unwrap();
+    assert!(store.record_job(&posting(), Some(50), 1).is_err());
+    store.conn.execute_batch("DROP TRIGGER fail_app;").unwrap();
+    assert!(store.record_job(&posting(), Some(50), 2).unwrap().is_some());
+}
+
+#[test]
+fn old_database_gets_discovery_tables() {
+    let dir = TempDir::new("old-discovery");
+    let path = dir.0.join("store.db");
+    let store = Store::open(&path).unwrap();
+    store.insert(&new_app(), 1).unwrap();
+    store
+        .conn
+        .execute_batch("DROP TABLE jobs; DROP TABLE rules; DROP TABLE watch_list;")
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.list().unwrap().len(), 1);
+    assert_eq!(store.rules().unwrap(), crate::Rules::default());
+    assert!(store.watch_list().unwrap().is_empty());
+    assert!(store.record_job(&posting(), None, 2).unwrap().is_some());
+}
+
 fn new_app() -> NewApplication {
     NewApplication {
         company: "Kopi Studio".into(),
