@@ -70,7 +70,7 @@ Empty rules accept all jobs. Unknown salary (including a different currency) pas
 is not positively confirmed in the match percentage. Amounts use the feed's native pay
 period; no currency or hourly/annual conversion is performed. Only structured Lever pay
 is read, not salary text. Remote jobs pass a location rule only in `any` or `remote` mode.
-Unspecified workplace types cannot satisfy a specific work-mode rule.
+Unspecified workplace types pass a specific work-mode rule but are not positively confirmed.
 Each posting is recorded once per source/external ID, including nonmatches: changing rules
 does not rematch old postings. Counts show fetched postings, newly recorded postings and
 newly matched applications; one company's error does not stop the others.

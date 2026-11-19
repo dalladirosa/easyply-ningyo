@@ -108,7 +108,13 @@ fn matches_location_and_each_work_mode() {
     assert!(match_job(&rules, &onsite).matched);
     let mut unknown = onsite;
     unknown.mode = WorkMode::Any;
-    assert!(!match_job(&rules, &unknown).matched);
+    for mode in [WorkMode::Onsite, WorkMode::Hybrid, WorkMode::Remote] {
+        rules.mode = mode;
+        let result = match_job(&rules, &unknown);
+        assert!(result.matched);
+        assert_eq!(result.pct, 0);
+        assert_eq!(result.reasons, vec!["work mode: unknown"]);
+    }
 }
 
 #[test]
