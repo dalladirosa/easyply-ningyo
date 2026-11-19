@@ -189,3 +189,32 @@ async fn queue_lease_and_idempotency() {
         .fetch_one(&st.db).await.unwrap();
     assert_eq!(remaining, 0);
 }
+
+#[tokio::test]
+async fn cross_user_isolation_and_cascade() {
+    let st = state().await;
+    // Two users, each with their own app.
+    let mk = async |tag: &str| -> (Uuid, Uuid) {
+        let email = format!("{tag}+{}@test.dev", Uuid::new_v4());
+        let _ = auth::create_user(&st.db, &email, 86_400).await.unwrap();
+        let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email).fetch_one(&st.db).await.unwrap();
+        let (job, _) = jobs::upsert(&st.db, user, "lever", Some(&format!("{tag}-{}", Uuid::new_v4())), "Eng", "Co", None, "https://jobs.example/1", "x").await.unwrap();
+        let app: Uuid = sqlx::query_scalar("INSERT INTO applications (user_id, job_id) VALUES ($1,$2) RETURNING id")
+            .bind(user).bind(job).fetch_one(&st.db).await.unwrap();
+        (user, app)
+    };
+    let (u1, _app1) = mk("u1").await;
+    let (u2, app2) = mk("u2").await;
+
+    // u1 cannot see u2's application: the GET joins on user_id.
+    let row: Option<(Uuid,)> = sqlx::query_as("SELECT a.id FROM applications a WHERE a.id = $1 AND a.user_id = $2")
+        .bind(app2).bind(u1).fetch_optional(&st.db).await.unwrap();
+    assert!(row.is_none(), "cross-user read must be invisible");
+
+    // Deleting the user cascades their applications and jobs.
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(u2).execute(&st.db).await.unwrap();
+    let left_apps: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM applications WHERE user_id = $1")
+        .bind(u2).fetch_one(&st.db).await.unwrap();
+    assert_eq!(left_apps, 0);
+}

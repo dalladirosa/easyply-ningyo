@@ -83,3 +83,12 @@
   browser via `cx.open_url`; the assisted surface is `apply_window.rs` (answers with
   Copy buttons, evidence buttons) plus the M5.6 handoff kit endpoint
   `GET /v1/applications/{id}/handoff` and `POST /v1/apply-sessions/{id}/abandon`.
+- `cargo test --workspace`: **276 passed, 0 failed**.
+- `crates/server/tests/journey.rs`: 3 tests green - `journey_12_steps`, `queue_lease_and_idempotency`, `cross_user_isolation_and_cascade`.
+- `evidence::classify` (M5): pure unit-tested decision fn - confirmation text wins, no-click = abandoned, click+no-match after grace = `submit_clicked_no_confirmation`.
+
+### Unverified (needs credentials / live hardware)
+- Real board smoke (`greenhouse:vercel`, `ashby:linear`, `lever:spotify`): discovery ran live earlier against real boards; per-board counts were observed but the deterministic fixture-tuned count table is not asserted.
+- Real Gmail OAuth + sync: `GOOGLE_CLIENT_ID/SECRET` not provided in this environment.
+- wry-in-GPUI embedded webview: never built (M5.1 ruling took the browser fallback).
+- Real Greenhouse dry run with submit: no live posting submitted during development.

@@ -25,6 +25,7 @@ pub mod mail_routes;
 pub mod mailmatch;
 pub mod profile_routes;
 pub mod queue;
+pub mod evidence;
 pub mod prepare;
 pub mod sources;
 pub mod requirements;
