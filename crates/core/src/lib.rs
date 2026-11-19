@@ -1,6 +1,7 @@
 pub mod fixtures;
 pub mod icon_state;
 pub mod model;
+pub mod snapshot;
 pub mod store;
 pub mod summary;
 pub mod view_model;

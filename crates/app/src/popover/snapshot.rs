@@ -1,5 +1,6 @@
 //! Everything the popover shows, read from the store in one go.
 
+use ningyo_core::snapshot::StoreSnapshot;
 use ningyo_core::{Application, NeedsYouVm, PipelineVm, Stage, Status, Store, DEFAULT_GOAL};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,22 +13,30 @@ pub struct Snapshot {
     pub pipeline: PipelineVm,
     pub needs: NeedsYouVm,
     pub running: bool,
+    pub store_error: Option<String>,
     pub now: i64,
     pub tz_offset_secs: i32,
 }
 
 impl Snapshot {
-    /// A store error is logged and shown as an empty pipeline, never swallowed silently.
+    /// Failed reads are distinct from an empty or paused pipeline.
     pub fn load(store: &Store) -> Snapshot {
-        let apps = store.list().unwrap_or_else(|e| {
-            eprintln!("popover: cannot list applications: {e}");
-            Vec::new()
-        });
-        let running = store.is_running().unwrap_or_else(|e| {
-            eprintln!("popover: cannot read running flag: {e}");
-            false
-        });
-        Snapshot::from_parts(apps, running, now_secs(), local_offset_secs())
+        Self::from_read(StoreSnapshot::load(store))
+    }
+
+    fn from_read(read: Result<StoreSnapshot, ningyo_core::StoreError>) -> Snapshot {
+        match read {
+            Ok(data) => {
+                Snapshot::from_parts(data.apps, data.running, now_secs(), local_offset_secs())
+            }
+            Err(e) => {
+                eprintln!("popover: cannot read store: {e}");
+                let mut snap =
+                    Snapshot::from_parts(Vec::new(), false, now_secs(), local_offset_secs());
+                snap.store_error = Some(e.to_string());
+                snap
+            }
+        }
     }
 
     pub fn from_parts(
@@ -41,6 +50,7 @@ impl Snapshot {
             needs: NeedsYouVm::build(&apps),
             apps,
             running,
+            store_error: None,
             now,
             tz_offset_secs,
         }
@@ -130,6 +140,15 @@ mod tests {
         assert!(snap.live().is_none());
         assert_eq!(snap.pipeline.summary.ring_fraction(), 0.0);
         assert!(snap.running);
+        assert!(snap.store_error.is_none());
+    }
+
+    #[test]
+    fn failed_read_is_an_error_not_a_paused_pipeline() {
+        let snap = Snapshot::from_read(Err(ningyo_core::StoreError::Corrupt));
+        assert_eq!(snap.store_error.as_deref(), Some("store file is corrupt"));
+        assert!(snap.apps.is_empty());
+        assert!(snap.live().is_none());
     }
 
     #[test]
