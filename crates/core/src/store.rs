@@ -636,18 +636,15 @@ impl Store {
     pub fn list(&self) -> Result<Vec<Application>, StoreError> {
         let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY (priority > 0) DESC, updated_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], read_application)?;
-        let mut apps = Vec::new();
-        for row in rows {
-            match row {
-                Ok(app) => apps.push(app),
-                Err(rusqlite::Error::FromSqlConversionFailure(3, _, error)) => {
-                    eprintln!("store: skipping application with undecodable status: {error}");
-                }
-                Err(error) => return Err(error.into()),
+        let mut rows = stmt.query([])?;
+        let mut applications = Vec::new();
+        while let Some(row) = rows.next()? {
+            match read_application(row) {
+                Ok(application) => applications.push(application),
+                Err(err) => eprintln!("ningyo: skipping invalid application row: {err}"),
             }
         }
-        Ok(apps)
+        Ok(applications)
     }
 
     pub fn set_status(
