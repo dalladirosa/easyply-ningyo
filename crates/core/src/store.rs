@@ -1,8 +1,27 @@
+use crate::cv::Cv;
 use crate::model::{Application, NewApplication, Question, Stage, Status};
+use crate::tailor::{Requirements, TailoredCv};
 use crate::{Posting, RecordedJob, Rules, Salary, SalaryInterval, Source, Watch};
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row};
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub cv: Cv,
+    pub source_name: String,
+    pub imported_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TailoredRecord {
+    pub application_id: i64,
+    pub requirements: Requirements,
+    pub cv: TailoredCv,
+    pub engine: String,
+    pub pdf_path: String,
+    pub created_at: i64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -76,6 +95,19 @@ CREATE TABLE IF NOT EXISTS jobs (
  remote INTEGER NOT NULL, salary_min REAL, salary_max REAL, salary_currency TEXT,
  found_at INTEGER NOT NULL, application_id INTEGER REFERENCES applications(id),
  UNIQUE(source, external_id)
+);
+CREATE TABLE IF NOT EXISTS profile (
+ id INTEGER PRIMARY KEY CHECK(id=1), cv_json TEXT NOT NULL,
+ source_name TEXT NOT NULL, imported_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_texts (
+ job_id INTEGER PRIMARY KEY REFERENCES jobs(id), description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tailored (
+ application_id INTEGER PRIMARY KEY REFERENCES applications(id),
+ requirements_json TEXT NOT NULL, cv_json TEXT NOT NULL,
+ engine TEXT NOT NULL CHECK(engine='offline' OR engine GLOB 'claude:?*'),
+ pdf_path TEXT NOT NULL, created_at INTEGER NOT NULL
 );";
 
 const COLUMNS: &str =
@@ -160,7 +192,140 @@ pub struct Store {
     conn: Connection,
 }
 
+fn json_error(error: serde_json::Error) -> StoreError {
+    StoreError::Sql(format!("invalid stored JSON: {error}"))
+}
+
+type TailoredRow = (i64, String, String, String, String, i64);
+
+fn read_tailored(row: &Row) -> rusqlite::Result<TailoredRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+    ))
+}
+
+fn decode_tailored(row: TailoredRow) -> Result<TailoredRecord, StoreError> {
+    let (application_id, requirements, cv, engine, pdf_path, created_at) = row;
+    Ok(TailoredRecord {
+        application_id,
+        requirements: serde_json::from_str(&requirements).map_err(json_error)?,
+        cv: serde_json::from_str(&cv).map_err(json_error)?,
+        engine,
+        pdf_path,
+        created_at,
+    })
+}
+
 impl Store {
+    pub fn set_profile(&self, profile: &Profile) -> Result<(), StoreError> {
+        let json = serde_json::to_string(&profile.cv).map_err(json_error)?;
+        self.conn.execute("INSERT INTO profile VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET cv_json=excluded.cv_json, source_name=excluded.source_name, imported_at=excluded.imported_at", params![json, profile.source_name, profile.imported_at])?;
+        Ok(())
+    }
+
+    pub fn profile(&self) -> Result<Option<Profile>, StoreError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT cv_json, source_name, imported_at FROM profile WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        row.map(|(json, source_name, imported_at)| {
+            Ok(Profile {
+                cv: serde_json::from_str(&json).map_err(json_error)?,
+                source_name,
+                imported_at,
+            })
+        })
+        .transpose()
+    }
+
+    pub fn set_job_text(&self, job_id: i64, description: &str) -> Result<(), StoreError> {
+        self.conn.execute("INSERT INTO job_texts VALUES (?1, ?2) ON CONFLICT(job_id) DO UPDATE SET description=excluded.description", params![job_id, description])?;
+        Ok(())
+    }
+
+    pub fn job_id(&self, source: Source, external_id: &str) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM jobs WHERE source=?1 AND external_id=?2",
+                params![source.as_str(), external_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn job_text(&self, job_id: i64) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT description FROM job_texts WHERE job_id=?1",
+                [job_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn job_for_application(
+        &self,
+        app_id: i64,
+    ) -> Result<Option<(Posting, Option<String>)>, StoreError> {
+        let row = self.conn.query_row("SELECT source, external_id, company, title, location, url, remote, relocation, work_mode, salary_min, salary_max, salary_currency, salary_interval, description FROM jobs LEFT JOIN job_texts ON job_texts.job_id=jobs.id WHERE application_id=?1", [app_id], |r| {
+            Ok((Posting {
+                source: r.get::<_, String>(0)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                external_id: r.get(1)?, company: r.get(2)?, title: r.get(3)?, location: r.get(4)?, url: r.get(5)?,
+                remote: r.get(6)?, relocation: r.get(7)?, mode: r.get::<_, String>(8)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                salary_min: r.get(9)?, salary_max: r.get(10)?, salary_currency: r.get(11)?,
+                salary_interval: SalaryInterval::from_feed(&r.get::<_, String>(12)?),
+            }, r.get(13)?))
+        }).optional()?;
+        Ok(row)
+    }
+
+    pub fn save_tailored(&self, record: &TailoredRecord) -> Result<(), StoreError> {
+        let requirements = serde_json::to_string(&record.requirements).map_err(json_error)?;
+        let cv = serde_json::to_string(&record.cv).map_err(json_error)?;
+        self.conn.execute("INSERT INTO tailored VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(application_id) DO UPDATE SET requirements_json=excluded.requirements_json, cv_json=excluded.cv_json, engine=excluded.engine, pdf_path=excluded.pdf_path, created_at=excluded.created_at", params![record.application_id, requirements, cv, record.engine, record.pdf_path, record.created_at])?;
+        Ok(())
+    }
+
+    pub fn tailored(&self, app_id: i64) -> Result<Option<TailoredRecord>, StoreError> {
+        let row = self.conn.query_row("SELECT application_id, requirements_json, cv_json, engine, pdf_path, created_at FROM tailored WHERE application_id=?1", [app_id], read_tailored).optional()?;
+        row.map(decode_tailored).transpose()
+    }
+
+    pub fn tailored_list(&self) -> Result<Vec<TailoredRecord>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT application_id, requirements_json, cv_json, engine, pdf_path, created_at FROM tailored ORDER BY created_at DESC, application_id DESC")?;
+        let rows = stmt.query_map([], read_tailored)?;
+        rows.map(|row| decode_tailored(row?)).collect()
+    }
+
+    pub fn tailored_count_since(&self, since: i64) -> Result<u32, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM tailored WHERE created_at>=?1",
+            [since],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn tailored_count_on_day(&self, now: i64, tz_offset_secs: i32) -> Result<u32, StoreError> {
+        let offset = i64::from(tz_offset_secs);
+        let start = (now.saturating_add(offset)).div_euclid(86_400) * 86_400 - offset;
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM tailored WHERE created_at>=?1 AND created_at<?2",
+            params![start, start.saturating_add(86_400)],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The file is made owner-only (0600) once it exists.
     pub fn open(path: &Path) -> Result<Store, StoreError> {
         use std::os::unix::fs::PermissionsExt;
@@ -405,7 +570,7 @@ impl Store {
                 | (u8::from(rules.prefer_relocation && job.relocation) << 1);
             if let Some(id) = application_id {
                 let untouched: bool = tx.query_row(
-                    "SELECT user_touched=0 AND status_json='stage:Found' AND submitted_at IS NULL AND acknowledged=0 FROM applications WHERE id=?1",
+                    "SELECT user_touched=0 AND status_json='stage:Found' AND submitted_at IS NULL AND acknowledged=0 AND NOT EXISTS(SELECT 1 FROM tailored WHERE application_id=applications.id) FROM applications WHERE id=?1",
                     [id], |r| r.get(0),
                 )?;
                 if matched.is_none() && untouched {
@@ -472,7 +637,17 @@ impl Store {
         let sql = format!("SELECT {COLUMNS} FROM applications ORDER BY (priority > 0) DESC, updated_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], read_application)?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        let mut apps = Vec::new();
+        for row in rows {
+            match row {
+                Ok(app) => apps.push(app),
+                Err(rusqlite::Error::FromSqlConversionFailure(3, _, error)) => {
+                    eprintln!("store: skipping application with undecodable status: {error}");
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(apps)
     }
 
     pub fn set_status(

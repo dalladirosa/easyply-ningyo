@@ -3,6 +3,147 @@ use crate::fixtures::sample_applications;
 use std::path::PathBuf;
 
 #[test]
+fn cv_storage_round_trips_and_rejects_invalid_rows() {
+    use crate::cv::parse_cv_text;
+    use crate::tailor::{offline_tailor, Lang, Requirements};
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.profile().unwrap(), None);
+    assert!(store.tailored_list().unwrap().is_empty());
+    assert_eq!(store.tailored(99).unwrap(), None);
+    assert_eq!(store.job_for_application(99).unwrap(), None);
+    let mut profile = Profile {
+        cv: parse_cv_text("Sari\nEngineer\nSkills\n- Rust"),
+        source_name: "cv.txt".into(),
+        imported_at: 10,
+    };
+    store.set_profile(&profile).unwrap();
+    assert_eq!(store.profile().unwrap(), Some(profile.clone()));
+    profile.source_name = "updated.md".into();
+    store.set_profile(&profile).unwrap();
+    assert_eq!(store.profile().unwrap(), Some(profile.clone()));
+    let watch = Watch {
+        source: Source::Lever,
+        token: "demo".into(),
+        name: "Demo".into(),
+    };
+    let job = Posting {
+        source: watch.source,
+        external_id: "1".into(),
+        company: watch.name,
+        title: "Engineer".into(),
+        location: "Jakarta".into(),
+        url: "https://example.com".into(),
+        remote: false,
+        relocation: true,
+        mode: crate::WorkMode::Hybrid,
+        salary_min: Some(100.0),
+        salary_max: Some(200.0),
+        salary_currency: Some("IDR".into()),
+        salary_interval: SalaryInterval::Month,
+    };
+    let recorded = store.record_job(&job, Some(100), 20).unwrap().unwrap();
+    let app = recorded.application.unwrap();
+    assert_eq!(store.job_id(job.source, "1").unwrap(), Some(recorded.id));
+    assert_eq!(
+        store.job_for_application(app.id).unwrap(),
+        Some((job.clone(), None))
+    );
+    store
+        .set_job_text(recorded.id, "Rust & SQL\nJakarta")
+        .unwrap();
+    assert_eq!(
+        store.job_for_application(app.id).unwrap(),
+        Some((job, Some("Rust & SQL\nJakarta".into())))
+    );
+    store.set_job_text(recorded.id, "Updated").unwrap();
+    assert_eq!(
+        store.job_text(recorded.id).unwrap().as_deref(),
+        Some("Updated")
+    );
+    assert!(store.set_job_text(999, "bad FK").is_err());
+    let requirements = Requirements {
+        language: Lang::Id,
+        items: vec!["Rust".into()],
+    };
+    let mut record = TailoredRecord {
+        application_id: app.id,
+        cv: offline_tailor(&profile.cv, &requirements),
+        requirements,
+        engine: "offline".into(),
+        pdf_path: "cvs/1.pdf".into(),
+        created_at: 86_400,
+    };
+    store.save_tailored(&record).unwrap();
+    assert_eq!(store.tailored(app.id).unwrap(), Some(record.clone()));
+    assert_eq!(store.tailored_list().unwrap(), [record.clone()]);
+    assert_eq!(store.tailored_count_since(86_400).unwrap(), 1);
+    assert_eq!(store.tailored_count_since(86_401).unwrap(), 0);
+    assert_eq!(store.tailored_count_on_day(86_400, 0).unwrap(), 1);
+    assert_eq!(store.tailored_count_on_day(86_399, 0).unwrap(), 0);
+    assert_eq!(store.tailored_count_on_day(86_399, 3600).unwrap(), 1);
+    record.engine = "claude:test".into();
+    record.created_at += 1;
+    store.save_tailored(&record).unwrap();
+    assert_eq!(store.tailored_list().unwrap(), [record.clone()]);
+    store.rematch(None, 90_000, |_, _| None).unwrap();
+    assert_eq!(store.tailored(app.id).unwrap(), Some(record.clone()));
+    record.engine = "unknown".into();
+    assert!(store.save_tailored(&record).is_err());
+    record.engine = "offline".into();
+    record.application_id = 999;
+    assert!(store.save_tailored(&record).is_err());
+    store
+        .conn
+        .execute("UPDATE profile SET cv_json='bad'", [])
+        .unwrap();
+    assert!(store.profile().is_err());
+    store
+        .conn
+        .execute("UPDATE tailored SET cv_json='bad'", [])
+        .unwrap();
+    assert!(store.tailored(app.id).is_err());
+    assert!(store.tailored_list().is_err());
+}
+
+#[test]
+fn existing_database_gains_cv_tables_without_losing_rows() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE applications (id INTEGER PRIMARY KEY, company TEXT NOT NULL, role TEXT NOT NULL, status_json TEXT NOT NULL, match_pct INTEGER NOT NULL, updated_at INTEGER NOT NULL, submitted_at INTEGER, acknowledged INTEGER NOT NULL DEFAULT 0); INSERT INTO applications VALUES(1,'Old','Engineer','stage:Found',80,10,NULL,0);").unwrap();
+    let store = Store::init(conn).unwrap();
+    assert_eq!(store.list().unwrap()[0].company, "Old");
+    assert!(store.profile().unwrap().is_none());
+    assert!(store.tailored_list().unwrap().is_empty());
+    assert_eq!(store.job_text(1).unwrap(), None);
+    let profile = Profile {
+        cv: crate::cv::Cv::default(),
+        source_name: "empty.txt".into(),
+        imported_at: 20,
+    };
+    store.set_profile(&profile).unwrap();
+    assert_eq!(store.profile().unwrap(), Some(profile));
+}
+
+#[test]
+fn list_skips_only_undecodable_status_rows() {
+    let store = Store::open_in_memory().unwrap();
+    let new = NewApplication {
+        company: "Good".into(),
+        role: "Engineer".into(),
+        match_pct: 80,
+    };
+    let good = store.insert(&new, 10).unwrap();
+    let bad = store.insert(&new, 20).unwrap();
+    store
+        .conn
+        .execute(
+            "UPDATE applications SET status_json='future:unknown' WHERE id=?1",
+            [bad.id],
+        )
+        .unwrap();
+    assert_eq!(store.list().unwrap(), [good]);
+}
+
+#[test]
 fn discovery_rules_and_watch_round_trip() {
     use crate::{Rules, Salary, Source, Watch, WorkMode};
     let store = Store::open_in_memory().unwrap();

@@ -4,4 +4,7 @@ Trimmed public responses fetched with curl on 2026-11-19:
 - https://api.lever.co/v0/postings/leverdemo?mode=json
 
 Only the first two Lever postings and two Greenhouse postings (including one remote)
-are retained. Descriptions and unrelated fields are omitted; pay is not inferred from prose.
+are retained. Unrelated fields are omitted; pay is not inferred from prose.
+`greenhouse-description.json` is a synthetic description fixture. The first Lever posting
+also has synthetic description fields for plain-text extraction tests; these descriptions
+are not part of the original public responses.

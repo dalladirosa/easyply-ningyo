@@ -1,9 +1,11 @@
+pub mod cv;
 pub mod discovery;
 pub mod fixtures;
 pub mod icon_state;
 pub mod model;
 pub mod store;
 pub mod summary;
+pub mod tailor;
 pub mod view_model;
 
 pub use discovery::{Posting, RecordedJob, Rules, Salary, SalaryInterval, Source, Watch, WorkMode};

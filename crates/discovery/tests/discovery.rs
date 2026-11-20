@@ -8,6 +8,66 @@ const GH: &str = include_str!("fixtures/greenhouse.json");
 const LEVER: &str = include_str!("fixtures/lever.json");
 
 #[test]
+fn descriptions_are_plain_and_duplicates_fill_only_missing_text() {
+    use ningyo_discovery::parse_postings_with_text;
+    const DESCRIPTION: &str = include_str!("fixtures/greenhouse-description.json");
+    struct DescriptionFetch;
+    impl Fetch for DescriptionFetch {
+        fn get(&self, url: &str) -> Result<String, String> {
+            Ok(if url.contains("greenhouse") {
+                DESCRIPTION
+            } else {
+                LEVER
+            }
+            .into())
+        }
+    }
+    let gh = parse_postings_with_text(&watch(Source::Greenhouse), DESCRIPTION).unwrap();
+    assert_eq!(
+        gh[0].1,
+        "About the role Support hotels & partners. Use SQL <daily>"
+    );
+    assert!(gh[1].1.is_empty());
+    let encoded = DESCRIPTION.replace("<h2>About the role</h2><p>Support hotels &amp; partners.</p><ul><li>Use SQL &lt;daily&gt;</li></ul><script>ignore()</script>", "&lt;p&gt;Rust &amp;amp; SQL&lt;/p&gt;");
+    assert_eq!(
+        parse_postings_with_text(&watch(Source::Greenhouse), &encoded).unwrap()[0].1,
+        "Rust & SQL"
+    );
+    let lever = parse_postings_with_text(&watch(Source::Lever), LEVER).unwrap();
+    assert_eq!(lever[0].1, "Join our team.\nSupport customers & partners.\nBuild lasting relationships.\nEqual opportunity employer.\nRequirements Know SQL & analytics");
+    let store = Store::open_in_memory().unwrap();
+    store.add_watch(&watch(Source::Greenhouse)).unwrap();
+    store.add_watch(&watch(Source::Lever)).unwrap();
+    let old = store.record_job(&gh[0].0, Some(100), 1).unwrap().unwrap();
+    let fetch = DescriptionFetch;
+    run_pass(&store, &fetch, 2).unwrap();
+    assert_eq!(store.job_text(old.id).unwrap(), Some(gh[0].1.clone()));
+    assert_eq!(
+        store
+            .job_for_application(old.application.unwrap().id)
+            .unwrap()
+            .unwrap()
+            .1,
+        Some(gh[0].1.clone())
+    );
+    let lever_id = store
+        .job_id(Source::Lever, &lever[0].0.external_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.job_text(lever_id).unwrap(), Some(lever[0].1.clone()));
+    store.set_job_text(old.id, "Keep existing text").unwrap();
+    run_pass(&store, &fetch, 3).unwrap();
+    assert_eq!(
+        store.job_text(old.id).unwrap().as_deref(),
+        Some("Keep existing text")
+    );
+    store.set_job_text(old.id, "  ").unwrap();
+    run_pass(&store, &fetch, 4).unwrap();
+    assert_eq!(store.job_text(old.id).unwrap(), Some(gh[0].1.clone()));
+    assert!(parse_postings_with_text(&watch(Source::Lever), "bad").is_err());
+}
+
+#[test]
 fn rematching_adds_removes_restores_and_refreshes_without_fetching() {
     use ningyo_discovery::{rematch, save_rules};
     let store = Store::open_in_memory().unwrap();

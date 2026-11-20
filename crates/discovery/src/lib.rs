@@ -134,6 +134,50 @@ fn work_mode(location: &str, workplace: &str) -> WorkMode {
 }
 
 pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String> {
+    Ok(parse_postings_with_text(watch, body)?
+        .into_iter()
+        .map(|(job, _)| job)
+        .collect())
+}
+
+fn plain_text(html: &str) -> String {
+    if html.trim_start().starts_with("&lt;") {
+        let decoded = text_from_html(html);
+        text_from_html(&decoded)
+    } else {
+        text_from_html(html)
+    }
+}
+
+fn text_from_html(html: &str) -> String {
+    let fragment = scraper::Html::parse_fragment(html);
+    fragment
+        .root_element()
+        .descendants()
+        .filter_map(|node| {
+            let text = node.value().as_text()?;
+            if node.ancestors().any(|parent| {
+                parent
+                    .value()
+                    .as_element()
+                    .is_some_and(|el| matches!(el.name(), "script" | "style"))
+            }) {
+                None
+            } else {
+                Some(text.text.as_ref())
+            }
+        })
+        .collect::<Vec<&str>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn parse_postings_with_text(
+    watch: &Watch,
+    body: &str,
+) -> Result<Vec<(Posting, String)>, String> {
     match watch.source {
         Source::Greenhouse => {
             let feed: GreenhouseFeed = serde_json::from_str(body).map_err(|e| e.to_string())?;
@@ -149,21 +193,25 @@ pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String>
                         .collect::<Vec<_>>()
                         .join(" ");
                     let mode = work_mode(&job.location.name, &workplace);
-                    Posting {
-                        source: watch.source,
-                        external_id: job.id.to_string(),
-                        company: watch.name.clone(),
-                        title: job.title,
-                        location: job.location.name,
-                        url: job.absolute_url,
-                        remote: mode == WorkMode::Remote,
-                        relocation: has_relocation(&job.content),
-                        mode,
-                        salary_min: None,
-                        salary_max: None,
-                        salary_currency: None,
-                        salary_interval: SalaryInterval::Year,
-                    }
+                    let description = plain_text(&job.content);
+                    (
+                        Posting {
+                            source: watch.source,
+                            external_id: job.id.to_string(),
+                            company: watch.name.clone(),
+                            title: job.title,
+                            location: job.location.name,
+                            url: job.absolute_url,
+                            remote: mode == WorkMode::Remote,
+                            relocation: has_relocation(&job.content),
+                            mode,
+                            salary_min: None,
+                            salary_max: None,
+                            salary_currency: None,
+                            salary_interval: SalaryInterval::Year,
+                        },
+                        description,
+                    )
                 })
                 .collect())
         }
@@ -172,6 +220,23 @@ pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String>
             Ok(jobs
                 .into_iter()
                 .map(|job| {
+                    let description = [
+                        job.opening_plain.as_str(),
+                        job.description_plain.as_str(),
+                        job.description_body_plain.as_str(),
+                        job.additional_plain.as_str(),
+                    ]
+                    .into_iter()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .chain(
+                        job.lists
+                            .iter()
+                            .map(|list| plain_text(&format!("{} {}", list.text, list.content))),
+                    )
+                    .filter(|s| !s.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
                     let relocation = [
                         &job.description_plain,
                         &job.additional_plain,
@@ -198,21 +263,24 @@ pub fn parse_postings(watch: &Watch, body: &str) -> Result<Vec<Posting>, String>
                             )
                         })
                         .unwrap_or_default();
-                    Posting {
-                        source: watch.source,
-                        external_id: job.id,
-                        company: watch.name.clone(),
-                        title: job.text,
-                        location: job.categories.location,
-                        url: job.hosted_url,
-                        remote: mode == WorkMode::Remote,
-                        relocation,
-                        mode,
-                        salary_min,
-                        salary_max,
-                        salary_currency,
-                        salary_interval,
-                    }
+                    (
+                        Posting {
+                            source: watch.source,
+                            external_id: job.id,
+                            company: watch.name.clone(),
+                            title: job.text,
+                            location: job.categories.location,
+                            url: job.hosted_url,
+                            remote: mode == WorkMode::Remote,
+                            relocation,
+                            mode,
+                            salary_min,
+                            salary_max,
+                            salary_currency,
+                            salary_interval,
+                        },
+                        description,
+                    )
                 })
                 .collect())
         }
@@ -393,19 +461,40 @@ pub fn run_pass(store: &Store, fetcher: &impl Fetch, now: i64) -> Result<PassRep
         };
         let jobs = feed_url(&watch)
             .and_then(|url| fetcher.get(&url))
-            .and_then(|body| parse_postings(&watch, &body));
+            .and_then(|body| parse_postings_with_text(&watch, &body));
         match jobs {
             Err(error) => company.errors.push(error),
             Ok(jobs) => {
                 company.fetched = jobs.len();
-                for job in jobs {
+                for (job, description) in jobs {
                     let result = match_job(&rules, &job);
                     match store.record_job(&job, result.matched.then_some(result.pct), now) {
-                        Ok(Some(_)) => {
+                        Ok(Some(recorded)) => {
                             company.new += 1;
                             company.matched += usize::from(result.matched);
+                            if !description.trim().is_empty() {
+                                if let Err(error) = store.set_job_text(recorded.id, &description) {
+                                    company.errors.push(error.to_string());
+                                }
+                            }
                         }
-                        Ok(None) => {}
+                        Ok(None) => {
+                            let fill = (|| -> Result<(), StoreError> {
+                                if let Some(id) = store.job_id(job.source, &job.external_id)? {
+                                    if !description.trim().is_empty()
+                                        && store
+                                            .job_text(id)?
+                                            .is_none_or(|text| text.trim().is_empty())
+                                    {
+                                        store.set_job_text(id, &description)?;
+                                    }
+                                }
+                                Ok(())
+                            })();
+                            if let Err(error) = fill {
+                                company.errors.push(error.to_string());
+                            }
+                        }
                         Err(error) => company.errors.push(error.to_string()),
                     }
                 }
