@@ -179,9 +179,19 @@ impl PopoverView {
             .ok()
             .flatten()
             .filter(|s| !s.is_empty());
+        let sample = self
+            .store
+            .setting(crate::seed::SAMPLE_APPLICATION)
+            .ok()
+            .flatten()
+            == Some(record.application_id.to_string());
         let engine = format!(
             "{}{}",
-            record.engine,
+            if sample {
+                "sample (seed)"
+            } else {
+                &record.engine
+            },
             fallback.map(|s| format!(" · {s}")).unwrap_or_default()
         );
         div()
