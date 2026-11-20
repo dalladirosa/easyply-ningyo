@@ -1,0 +1,182 @@
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  .w { font-family:'Outfit',-apple-system,system-ui,sans-serif; color:#f4f4f5; }
+  .w * { box-sizing:border-box; }
+  .w-h { font-size:15px; font-weight:600; margin:20px 0 8px; color:#d4d4d8; }
+  .scr { position:relative; border-radius:16px; overflow:hidden; min-height:600px;
+    background: radial-gradient(ellipse at 80% 100%, #ff8f7a 0%, transparent 55%),
+                radial-gradient(ellipse at 10% 40%, #e8c5e8 0%, transparent 55%),
+                linear-gradient(160deg,#b9c4ee 0%,#8aa0e6 45%,#b78fc9 100%); }
+  .mbar { position:absolute; left:0; right:0; top:0; height:30px; background:rgba(235,235,240,.78); backdrop-filter:blur(8px); display:flex; align-items:center; justify-content:flex-end; gap:20px; padding:0 18px; color:#222; font-size:15px; }
+  .mbar .tx { font-size:14.5px; margin-left:6px; } .g { opacity:.85; }
+  .me { position:relative; width:26px; height:22px; display:grid; place-items:center; border-radius:7px; background:#ff9a3c; animation: wp 2s ease-in-out infinite; }
+  .me svg path { fill:#1a0f05; }
+  @keyframes wp { 50% { box-shadow:0 0 0 5px rgba(255,154,60,.35); } }
+  .badge { position:absolute; right:-6px; top:-7px; min-width:15px; height:15px; border-radius:8px; background:#e11d48; color:#fff; font-size:10px; font-weight:700; display:grid; place-items:center; padding:0 3px; }
+  .cap { position:absolute; left:12px; bottom:12px; background:rgba(255,255,255,.9); color:#3a2a20; font-weight:600; font-size:12.5px; padding:5px 12px; border-radius:999px; z-index:6; }
+
+  .pop { position:absolute; right:92px; top:38px; width:min(720px, calc(100% - 40px)); background:#050506; border-radius:28px; padding:16px;
+    box-shadow:0 30px 80px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.09); z-index:5; }
+  .pop::before { content:''; position:absolute; right:48px; top:-7px; width:16px; height:16px; background:#050506; transform:rotate(45deg); border-radius:4px; }
+  .org { color:#ff9a3c } .grn { color:#34d399 } .mut { color:#9a9aa3 }
+
+  .top { display:flex; align-items:center; gap:4px; margin-bottom:14px; }
+  .t { padding:7px 14px; border-radius:999px; font-size:14px; color:#9a9aa3; display:flex; gap:7px; align-items:center; }
+  .t.on { background:#26262b; color:#fff; font-weight:500; }
+  .dot { width:7px; height:7px; border-radius:50%; background:#ff9a3c; box-shadow:0 0 8px #ff9a3c; }
+  .sp { flex:1 }
+  .run { display:flex; align-items:center; gap:8px; background:#14141a; border-radius:999px; padding:5px 6px 5px 12px; font-size:13px; color:#d4d4d8; }
+  .sw { width:34px; height:20px; border-radius:10px; background:#34d399; position:relative; } .sw::after { content:''; position:absolute; right:3px; top:3px; width:14px; height:14px; border-radius:50%; background:#04210f; }
+  .clk { margin-left:12px; font-size:14px; color:#9a9aa3; } .clk b { color:#fff; font-weight:600; }
+
+  /* needs-you banner */
+  .ban { display:grid; grid-template-columns: auto 1fr auto auto; gap:10px; align-items:center; background:linear-gradient(100deg,#3a2108 0%,#1d1308 70%); border:1px solid rgba(255,154,60,.5); border-radius:16px; padding:6px 8px; margin-bottom:10px; }
+  .ban .ic { width:28px; height:28px; border-radius:9px; background:#ff9a3c; display:grid; place-items:center; }
+  .ban .q { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .ban .q b { font-weight:600; } .ban .q span { color:#a8987f; font-size:12.5px; margin-left:6px; }
+  .fld { background:#000; border-radius:10px; padding:6px 11px; font-size:14px; box-shadow:inset 0 0 0 1px #4a3a28; display:flex; gap:7px; align-items:center; width:170px; }
+  .fld .cur { width:2px; height:14px; background:#ff9a3c; animation: wb 1s infinite; }
+  @keyframes wb { 50% { opacity:.15 } }
+  .btn { padding:7px 15px; border-radius:999px; font-weight:600; font-size:13px; display:inline-block; }
+  .btn.p { background:#ff9a3c; color:#1a0f05; } .btn.g { background:#26262b; color:#e4e4e7; font-weight:500; margin-left:6px; }
+
+  .wmain { align-items:start; display:grid; grid-template-columns: 230px 1fr; gap:14px; }
+  .wcard { background:#101014; border-radius:20px; padding:14px; }
+  .ringw { display:flex; align-items:center; gap:14px; }
+  .ringw .n b { font-size:38px; line-height:1; font-weight:600; display:block; } .ringw .n span { font-size:12.5px; color:#9a9aa3; }
+  .wk { display:flex; align-items:flex-end; gap:6px; height:54px; margin:14px 0 4px; }
+  .wk i { flex:1; background:#26262b; border-radius:5px; } .wk i.t { background:#ff9a3c; }
+  .wkl { display:flex; justify-content:space-between; font-size:10.5px; color:#6b6b73; }
+  .chips { display:flex; gap:6px; margin-top:12px; }
+  .chips div { flex:1; background:#17171c; border-radius:12px; padding:7px 4px; text-align:center; font-size:11px; color:#9a9aa3; } .chips b { display:block; font-size:17px; color:#fff; font-weight:600; }
+
+  .live { background:linear-gradient(135deg,#17141e 0%,#101014 100%); border:1px solid #26232f; border-radius:20px; padding:14px; margin-bottom:10px; }
+  .lt { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  .lt .lg { width:34px; height:34px; font-size:14px; }
+  .lt .m { margin-left:auto; text-align:right; } .lt .m b { font-size:22px; color:#34d399; font-weight:600; } .lt .m span { display:block; font-size:10.5px; color:#9a9aa3; margin-top:-2px; }
+  .stp { display:flex; align-items:center; }
+  .stp .s { flex:1; display:flex; flex-direction:column; align-items:center; gap:5px; font-size:11.5px; color:#6b6b73; position:relative; }
+  .stp .s::before { content:''; position:absolute; top:10px; left:-50%; width:100%; height:2px; background:#26262b; z-index:0; }
+  .stp .s:first-child::before { display:none; }
+  .stp .s.d::before, .stp .s.c::before { background:#ff9a3c; }
+  .stp .o { width:22px; height:22px; border-radius:50%; background:#26262b; display:grid; place-items:center; font-size:11px; z-index:1; color:#6b6b73; }
+  .stp .s.d .o { background:#ff9a3c; color:#1a0f05; } .stp .s.d { color:#d4d4d8; }
+  .stp .s.c .o { background:#050506; box-shadow:0 0 0 2px #ff9a3c, 0 0 14px #ff9a3c; color:#ff9a3c; animation: wp2 1.6s ease-in-out infinite; } .stp .s.c { color:#fff; font-weight:500; }
+  @keyframes wp2 { 50% { box-shadow:0 0 0 2px #ff9a3c, 0 0 22px #ff9a3c; } }
+  .note { margin-top:12px; font-size:12.5px; color:#a1a1aa; background:#0a0a0d; border-radius:12px; padding:8px 12px; }
+  .note b { color:#ff9a3c; font-weight:500; }
+
+  .row { display:flex; align-items:center; gap:11px; padding:9px 4px; border-top:1px solid #1a1a1f; font-size:14px; }
+  .row:first-of-type { border-top:0 }
+  .lg { width:30px; height:30px; border-radius:10px; display:grid; place-items:center; font-weight:700; font-size:12.5px; color:#fff; flex:none; }
+  .row .n { flex:1; min-width:0; line-height:1.2; } .row .n small { display:block; color:#9a9aa3; font-size:12px; }
+  .mt { width:46px; text-align:right; font-size:13px; color:#a1a1aa; } .mt b { color:#fff; font-weight:500; }
+  .st { font-size:12px; padding:4px 11px; border-radius:999px; background:#22222a; color:#d4d4d8; width:92px; text-align:center; }
+  .st.g { background:#14301f; color:#34d399; } .st.o { background:#3a2410; color:#ff9a3c; } .st.r { background:#2a1515; color:#f87171; }
+  .ago { width:44px; text-align:right; font-size:12px; color:#6b6b73; }
+  .rh { display:flex; align-items:center; font-size:12.5px; color:#9a9aa3; padding:2px 4px 6px; } .rh b { color:#fff; font-weight:600; font-size:14px; }
+
+  /* CV tab */
+  .two { display:grid; grid-template-columns: 250px 1fr; gap:14px; }
+  .req { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .req span { font-size:12.5px; padding:5px 10px; border-radius:999px; background:#14301f; color:#34d399; }
+  .req span.m { background:#3a2410; color:#ff9a3c; }
+  .doc { background:#f7f4ee; color:#2a2118; border-radius:16px; padding:16px 18px; font-size:13px; line-height:1.5; }
+  .doc h5 { margin:0; font-size:17px; font-weight:700; } .doc .s { color:#7a6f60; font-size:12px; margin-bottom:10px; }
+  .doc h6 { margin:10px 0 3px; font-size:10.5px; letter-spacing:1px; color:#a0602a; }
+  .doc mark { background:#ffd9a8; padding:0 3px; border-radius:4px; }
+  .badge2 { display:inline-flex; gap:6px; align-items:center; font-size:12px; background:#14301f; color:#34d399; padding:5px 11px; border-radius:999px; margin-top:10px; }
+</style>
+
+<h2>Wider, more polished popover</h2>
+<p class="subtitle">About 720px wide. The width lets "needs you" sit on one line across the top, so you answer without the layout moving. Two views below: the main pipeline, and the CV-tailoring tab that shows you what the agent changed.</p>
+
+<div class="w">
+
+  <div class="w-h">1 · Pipeline tab with a "needs you" banner</div>
+  <div class="scr" style="min-height:800px">
+    <div class="mbar"><span class="g">◉</span><span class="g">✦</span><span class="g">▣</span><span class="g">A</span><span class="me"><svg width="20" height="14" viewBox="0 0 92 64"><path d="M8 34 L82 8 L58 56 L46 38 Z"/></svg><span class="badge">1</span></span><span class="g">🔊</span><span class="g">🔋</span><span class="g">⌕</span><span class="tx">Thu 12 Nov 10.37</span></div>
+    <div class="pop">
+      <div class="top">
+        <div class="t on">Pipeline</div><div class="t">Needs you<span class="dot"></span></div><div class="t">Jobs</div><div class="t">CVs</div><div class="t">Profile</div>
+        <div class="sp"></div>
+        <div class="run"><span>Pip is running</span><div class="sw"></div></div>
+      </div>
+
+      <div class="ban">
+        <div class="ic"><svg width="17" height="12" viewBox="0 0 92 64"><path d="M8 34 L82 8 L58 56 L46 38 Z" fill="#1a0f05"/></svg></div>
+        <div class="q"><b>Expected monthly salary?</b><span>Northwind Labs · Data Analyst</span></div>
+        <div class="fld"><span class="mut">Rp</span><span>18.000.000</span><span class="cur"></span></div>
+        <div><span class="btn p">Send</span><span class="btn g">Skip</span></div>
+      </div>
+
+      <div class="wmain">
+        <div class="wcard">
+          <div class="ringw">
+            <svg width="76" height="76" viewBox="0 0 76 76" style="transform:rotate(-90deg);flex:none"><circle cx="38" cy="38" r="31" fill="none" stroke="#22222a" stroke-width="9"/><circle cx="38" cy="38" r="31" fill="none" stroke="#ff9a3c" stroke-width="9" stroke-linecap="round" stroke-dasharray="195" stroke-dashoffset="62"/></svg>
+            <div class="n"><b>12</b><span>of 17 daily goal</span></div>
+          </div>
+          <div class="wk"><i style="height:30%"></i><i style="height:55%"></i><i style="height:40%"></i><i style="height:75%"></i><i style="height:60%"></i><i style="height:45%"></i><i class="t" style="height:90%"></i></div>
+          <div class="wkl"><span>F</span><span>S</span><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span></div>
+          <div class="chips"><div><b>3</b>waiting</div><div><b class="grn">1</b>interview</div><div><b>1</b>rejected</div></div>
+        </div>
+
+        <div>
+          <div class="live">
+            <div class="lt">
+              <div class="lg" style="background:#7c5cff">K</div>
+              <div><div style="font-size:15px;font-weight:600">Product Analyst</div><div class="mut" style="font-size:12px">Kopi Studio · Jakarta · remote</div></div>
+              <div class="m"><b>92%</b><span>match</span></div>
+            </div>
+            <div class="stp">
+              <div class="s d"><div class="o">✓</div>Found</div>
+              <div class="s d"><div class="o">✓</div>Matched</div>
+              <div class="s c"><div class="o">3</div>Tailoring</div>
+              <div class="s"><div class="o">4</div>Review</div>
+              <div class="s"><div class="o">5</div>Submit</div>
+            </div>
+            <div class="note"><b>Pip is</b> bringing "SQL dashboards" and "A/B testing" to the top of your CV, from your profile.</div>
+          </div>
+          <div class="wcard" style="padding:8px 14px">
+            <div class="row"><div class="lg" style="background:#0ea5e9">N</div><div class="n">Data Analyst<small>Northwind Labs</small></div><div class="mt"><b>88%</b></div><div class="st o">Needs you</div><div class="ago">now</div></div>
+            <div class="row"><div class="lg" style="background:#10b981">B</div><div class="n">BI Developer<small>Bluebird Retail</small></div><div class="mt"><b>95%</b></div><div class="st g">Interview Tue</div><div class="ago">2m</div></div>
+            <div class="row"><div class="lg" style="background:#f59e0b">M</div><div class="n">Analytics Engineer<small>Mangrove Pay</small></div><div class="mt"><b>81%</b></div><div class="st">Submitted</div><div class="ago">12m</div></div>
+            <div class="row"><div class="lg" style="background:#64748b">T</div><div class="n">Data Scientist<small>Tidal Health</small></div><div class="mt"><b>64%</b></div><div class="st r">Rejected</div><div class="ago">1h</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <span class="cap">Hover the icon · wide pipeline</span>
+  </div>
+
+  <div class="w-h">2 · CV tab: see exactly what Pip changed for one job</div>
+  <div class="scr" style="min-height:560px">
+    <div class="mbar"><span class="g">◉</span><span class="g">✦</span><span class="g">▣</span><span class="g">A</span><span class="me" style="animation:none"><svg width="20" height="14" viewBox="0 0 92 64"><path d="M8 34 L82 8 L58 56 L46 38 Z"/></svg></span><span class="g">🔊</span><span class="g">🔋</span><span class="g">⌕</span><span class="tx">Thu 12 Nov 10.37</span></div>
+    <div class="pop">
+      <div class="top">
+        <div class="t">Pipeline</div><div class="t">Needs you</div><div class="t">Jobs</div><div class="t on">CVs</div><div class="t">Profile</div>
+        <div class="sp"></div>
+        <div class="run"><span>Pip is running</span><div class="sw"></div></div>
+      </div>
+      <div class="two">
+        <div class="wcard">
+          <div style="font-size:11px;letter-spacing:.8px;color:#9a9aa3;font-weight:600">KOPI STUDIO · PRODUCT ANALYST</div>
+          <div style="font-size:15px;margin-top:6px">The job asks for</div>
+          <div class="req"><span>SQL</span><span>Dashboards</span><span>A/B testing</span><span>Stakeholders</span><span class="m">Looker</span></div>
+          <div class="mut" style="font-size:12.5px;margin-top:12px;line-height:1.45"><span class="grn">4 of 5</span> are in your profile. <span class="org">Looker</span> isn't, so Pip leaves it out. It never invents experience.</div>
+        </div>
+        <div class="doc">
+          <h5>Your name</h5>
+          <div class="s">Data analyst · Jakarta · tailored for Kopi Studio</div>
+          <h6>SUMMARY</h6>
+          Analyst with 4 years turning messy product data into decisions. <mark>Strong in SQL, dashboards and A/B testing</mark>, comfortable working with stakeholders.
+          <h6>EXPERIENCE</h6>
+          • <mark>Built SQL dashboards</mark> used weekly by 3 product teams.<br>
+          • <mark>Ran 12 A/B tests</mark> on checkout, lifting conversion by 6%.
+          <div class="badge2">✓ Reworded from your profile · nothing invented</div>
+        </div>
+      </div>
+    </div>
+    <span class="cap">CVs · tailored per job</span>
+  </div>
+
+</div>

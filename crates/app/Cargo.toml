@@ -1,0 +1,17 @@
+[package]
+name = "ningyo-app"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+ningyo-core = { path = "../core" }
+ningyo-discovery = { path = "../discovery" }
+ningyo-tailor = { path = "../tailor" }
+security-framework = "3.7"
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+tray-icon = "=0.26.1"
+core-graphics = "0.24"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
