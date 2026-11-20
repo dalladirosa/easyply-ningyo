@@ -125,7 +125,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     prefer_remote,
                     prefer_relocation,
                 };
-                store.set_rules(&rules)?;
+                ningyo_discovery::save_rules(&store, &rules, now)?;
                 println!("Rules saved");
             }
         },

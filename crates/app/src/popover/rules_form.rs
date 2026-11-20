@@ -58,8 +58,7 @@ impl Filters {
             prefer_remote: self.prefer_remote,
             prefer_relocation: self.prefer_relocation,
         };
-        store
-            .set_rules(&rules)
+        ningyo_discovery::save_rules(store, &rules, super::snapshot::now_secs())
             .map_err(|_| "Could not save filters. Try again.")?;
         *self = rules.into();
         Ok(())
@@ -143,6 +142,44 @@ impl BoardForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_filters_rematches_recorded_postings_while_paused() {
+        use ningyo_core::{Posting, SalaryInterval};
+        let store = Store::open_in_memory().unwrap();
+        store.set_running(false).unwrap();
+        store
+            .record_job(
+                &Posting {
+                    source: Source::Lever,
+                    external_id: "saved".into(),
+                    company: "Demo".into(),
+                    title: "Engineer".into(),
+                    location: "Remote".into(),
+                    url: "https://example.com".into(),
+                    remote: true,
+                    relocation: false,
+                    mode: WorkMode::Remote,
+                    salary_min: Some(100000.0),
+                    salary_max: None,
+                    salary_currency: Some("USD".into()),
+                    salary_interval: SalaryInterval::Year,
+                },
+                None,
+                1,
+            )
+            .unwrap();
+        let mut form = Filters::from(Rules::default());
+        form.roles = "Engineer".into();
+        form.prefer_remote = true;
+        form.save(&store).unwrap();
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(store.list().unwrap()[0].priority, 1);
+        form.abroad_amount = "200000".into();
+        form.abroad_currency = "USD".into();
+        form.save(&store).unwrap();
+        assert!(store.list().unwrap().is_empty());
+    }
 
     #[test]
     fn rules_save_and_clear_for_discovery() {

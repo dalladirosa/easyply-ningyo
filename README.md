@@ -88,10 +88,16 @@ Only structured Lever pay is read, not salary text. Remote jobs pass a location 
 **Show first: Remote / Relocation** (`--prefer-remote`, `--prefer-relocation`) prioritizes new
 matching applications in Jobs without narrowing results. Relocation is detected from mentions
 of "relocation" or "relocate" in board descriptions, not visa sponsorship alone. The Jobs chips
-identify these priorities. Priority is recorded at discovery time; changing preferences does not reorder old jobs.
+identify these priorities. Saving filters refreshes these priorities for recorded jobs too.
 Unspecified workplace types pass a specific work-mode rule but are not positively confirmed.
-Each posting is recorded once per source/external ID, including nonmatches: changing rules
-does not rematch old postings. Counts show fetched postings, newly recorded postings and
+Each posting is recorded once per source/external ID, including nonmatches. Saving filters
+in the app or running `rules set` transactionally re-evaluates all recorded postings without
+fetching, even while Pip is paused. Newly matching jobs become Found applications; no-longer
+matching, untouched Found applications are removed, but their postings stay for later rematching.
+Status changes (even back to Found) and acknowledgements protect an application from removal;
+legacy applications are conservatively protected too. Manual/seeded applications are never touched.
+Match percentages and priorities refresh without changing status or recency.
+Counts show fetched postings, newly recorded postings and
 newly matched applications; one company's error does not stop the others.
 Use the app's documented database path explicitly only when you want real Found rows.
 

@@ -17,6 +17,54 @@ fn cli_requires_explicit_nonempty_database() {
 }
 
 #[test]
+fn rules_set_rematches_existing_postings() {
+    use ningyo_core::{Source, Store, Watch};
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "ningyo-rematch-cli-{}-{nonce}.sqlite3",
+        std::process::id()
+    ));
+    {
+        let store = Store::open(&path).unwrap();
+        store.set_running(false).unwrap();
+        let jobs = ningyo_discovery::parse_postings(
+            &Watch {
+                source: Source::Lever,
+                token: "demo".into(),
+                name: "Demo".into(),
+            },
+            include_str!("fixtures/lever.json"),
+        )
+        .unwrap();
+        for job in jobs {
+            store.record_job(&job, None, 1).unwrap();
+        }
+    }
+    for (amount, expected) in [("60000", 2), ("300000", 0), ("60000", 2)] {
+        let output = cli(&[
+            "--db",
+            path.to_str().unwrap(),
+            "rules",
+            "set",
+            "--min-salary-abroad",
+            amount,
+            "--abroad-currency",
+            "USD",
+        ]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(Store::open(&path).unwrap().list().unwrap().len(), expected);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn cli_validates_salary_and_modes() {
     for args in [
         vec!["rules", "set", "--min-salary", "10"],
