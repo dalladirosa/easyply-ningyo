@@ -103,6 +103,31 @@ fn record_job_rolls_back_on_application_failure() {
 }
 
 #[test]
+fn rematch_rolls_back_rules_and_applications_on_failure() {
+    let store = Store::open_in_memory().unwrap();
+    let app = store
+        .record_job(&posting(), Some(100), 1)
+        .unwrap()
+        .unwrap()
+        .application
+        .unwrap();
+    let before = store.list().unwrap();
+    store.conn.execute_batch("CREATE TRIGGER fail_delete BEFORE DELETE ON applications BEGIN SELECT RAISE(ABORT, 'test failure'); END;").unwrap();
+    let rules = Rules {
+        roles: vec!["No match".into()],
+        ..Rules::default()
+    };
+    assert!(store.rematch(Some(&rules), 2, |_, _| None).is_err());
+    assert_eq!(store.rules().unwrap(), Rules::default());
+    assert_eq!(store.list().unwrap(), before);
+    let linked: i64 = store
+        .conn
+        .query_row("SELECT application_id FROM jobs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(linked, app.id);
+}
+
+#[test]
 fn old_database_gets_discovery_tables() {
     let dir = TempDir::new("old-discovery");
     let path = dir.0.join("store.db");
@@ -147,6 +172,11 @@ fn old_schema_migrates_priority_and_job_metadata_without_losing_rows() {
             )
             .unwrap();
         assert_eq!(metadata, (false, "per-year-salary".into()));
+        let legacy: (String, bool) = store.conn.query_row("SELECT work_mode, user_touched FROM jobs JOIN applications ON applications.id=jobs.application_id WHERE external_id='old'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(legacy, ("any".into(), true));
+        let report = store.rematch(None, 3, |_, _| None).unwrap();
+        assert_eq!(report.kept_acted, 1);
+        assert_eq!(report.removed, 0);
     }
     let store = Store::open(&path).unwrap();
     let mut job = posting();

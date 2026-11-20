@@ -7,6 +7,151 @@ use std::cell::Cell;
 const GH: &str = include_str!("fixtures/greenhouse.json");
 const LEVER: &str = include_str!("fixtures/lever.json");
 
+#[test]
+fn rematching_adds_removes_restores_and_refreshes_without_fetching() {
+    use ningyo_discovery::{rematch, save_rules};
+    let store = Store::open_in_memory().unwrap();
+    store.set_running(false).unwrap();
+    let mut job = parse_postings(&watch(Source::Lever), LEVER)
+        .unwrap()
+        .remove(0);
+    job.remote = true;
+    job.relocation = true;
+    job.mode = WorkMode::Hybrid;
+    job.salary_min = Some(6000.0);
+    job.salary_max = Some(8000.0);
+    job.salary_interval = SalaryInterval::Month;
+    store.record_job(&job, None, 1).unwrap();
+    let mut rules = Rules {
+        min_salary_abroad: Some(Salary {
+            amount: 60000.0,
+            currency: "USD".into(),
+        }),
+        prefer_remote: true,
+        prefer_relocation: true,
+        mode: WorkMode::Hybrid,
+        ..Rules::default()
+    };
+    assert_eq!(save_rules(&store, &rules, 2).unwrap().added, 1);
+    let app = store.list().unwrap().remove(0);
+    assert_eq!(app.priority, 3);
+    assert_eq!(app.match_pct, 100);
+    assert_eq!(
+        app.status,
+        ningyo_core::Status::InStage(ningyo_core::Stage::Found)
+    );
+    rules.prefer_remote = false;
+    rules.prefer_relocation = false;
+    rules.locations = vec!["Atlantis".into()];
+    assert_eq!(save_rules(&store, &rules, 3).unwrap().removed, 1);
+    assert!(store.list().unwrap().is_empty());
+    rules.locations.clear();
+    assert_eq!(save_rules(&store, &rules, 4).unwrap().added, 1);
+    let restored = store.list().unwrap().remove(0);
+    assert_eq!(restored.priority, 0);
+    rules.min_salary_abroad.as_mut().unwrap().currency = "EUR".into();
+    save_rules(&store, &rules, 5).unwrap();
+    let refreshed = store.list().unwrap().remove(0);
+    assert_eq!(refreshed.match_pct, 50);
+    assert_eq!(refreshed.updated_at, restored.updated_at);
+    rules.prefer_remote = true;
+    save_rules(&store, &rules, 5).unwrap();
+    let reprioritized = store.list().unwrap().remove(0);
+    assert_eq!(reprioritized.id, refreshed.id);
+    assert_eq!(reprioritized.priority, 1);
+    assert_eq!(reprioritized.updated_at, refreshed.updated_at);
+    rules.mode = WorkMode::Onsite;
+    assert_eq!(save_rules(&store, &rules, 6).unwrap().removed, 1);
+    rules.mode = WorkMode::Hybrid;
+    rules.min_salary_abroad.as_mut().unwrap().currency = "USD".into();
+    rules.min_salary_abroad.as_mut().unwrap().amount = 100000.0;
+    assert_eq!(save_rules(&store, &rules, 7).unwrap().added, 0);
+    rules.min_salary_abroad.as_mut().unwrap().amount = 60000.0;
+    assert_eq!(save_rules(&store, &rules, 8).unwrap().added, 1);
+    rules.skipped_companies = vec![job.company];
+    assert_eq!(save_rules(&store, &rules, 9).unwrap().removed, 1);
+    rules.skipped_companies.clear();
+    assert_eq!(save_rules(&store, &rules, 10).unwrap().added, 1);
+    assert_eq!(rematch(&store, 11).unwrap(), Default::default());
+}
+
+#[test]
+fn rematching_preserves_user_actions_and_unlinked_applications() {
+    use ningyo_core::{NewApplication, Stage, Status};
+    use ningyo_discovery::save_rules;
+    let store = Store::open_in_memory().unwrap();
+    let manual = store
+        .insert(
+            &NewApplication {
+                company: "Manual".into(),
+                role: "Role".into(),
+                match_pct: 88,
+            },
+            1,
+        )
+        .unwrap();
+    let mut job = parse_postings(&watch(Source::Lever), LEVER)
+        .unwrap()
+        .remove(0);
+    let mut protected = Vec::new();
+    for n in 0..3 {
+        job.external_id = n.to_string();
+        let app = store
+            .record_job(&job, Some(100), 2)
+            .unwrap()
+            .unwrap()
+            .application
+            .unwrap();
+        if n == 0 {
+            store
+                .set_status(app.id, &Status::InStage(Stage::Matched), 2)
+                .unwrap();
+        } else if n == 1 {
+            store
+                .set_status(app.id, &Status::InStage(Stage::Matched), 2)
+                .unwrap();
+            store
+                .set_status(app.id, &Status::InStage(Stage::Found), 2)
+                .unwrap();
+        } else {
+            store.acknowledge(app.id).unwrap();
+        }
+        protected.push(
+            store
+                .list()
+                .unwrap()
+                .into_iter()
+                .find(|a| a.id == app.id)
+                .unwrap(),
+        );
+    }
+    let rules = Rules {
+        skipped_companies: vec![job.company],
+        ..Rules::default()
+    };
+    let report = save_rules(&store, &rules, 3).unwrap();
+    assert_eq!(report.kept_acted, 3);
+    assert_eq!(report.removed, 0);
+    let apps = store.list().unwrap();
+    assert!(apps.contains(&manual));
+    for before in protected {
+        let after = apps.iter().find(|a| a.id == before.id).unwrap();
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.updated_at, before.updated_at);
+        assert_eq!(after.acknowledged, before.acknowledged);
+    }
+    assert_eq!(save_rules(&store, &Rules::default(), 4).unwrap().added, 0);
+    assert_eq!(apps.len(), 4);
+}
+
+#[test]
+fn rematching_empty_store_is_empty() {
+    assert_eq!(
+        ningyo_discovery::rematch(&Store::open_in_memory().unwrap(), 1).unwrap(),
+        Default::default()
+    );
+}
+
 fn watch(source: Source) -> Watch {
     Watch {
         source,
