@@ -42,19 +42,19 @@ fn text_width(text: &str, size: f32, face: &ttf_parser::Face<'_>) -> f32 {
         / 72.0
 }
 
-fn wrap(text: &str, size: f32, face: &ttf_parser::Face<'_>) -> Vec<String> {
+fn wrap(text: &str, size: f32, face: &ttf_parser::Face<'_>, width: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     for paragraph in text.lines() {
         for word in paragraph.split_whitespace() {
-            if !line.is_empty() && text_width(&format!("{line} {word}"), size, face) > WIDTH_MM {
+            if !line.is_empty() && text_width(&format!("{line} {word}"), size, face) > width {
                 lines.push(std::mem::take(&mut line));
             }
             if !line.is_empty() {
                 line.push(' ');
             }
             for ch in word.chars() {
-                if text_width(&format!("{line}{ch}"), size, face) > WIDTH_MM && !line.is_empty() {
+                if text_width(&format!("{line}{ch}"), size, face) > width && !line.is_empty() {
                     lines.push(std::mem::take(&mut line));
                 }
                 line.push(ch);
@@ -77,18 +77,34 @@ struct Layout<'a> {
 
 impl Layout<'_> {
     fn text(&mut self, text: &str, size: f32, bold: bool) -> Result<(), String> {
+        self.paragraph(text, size, bold, false)
+    }
+
+    fn paragraph(&mut self, text: &str, size: f32, bold: bool, bullet: bool) -> Result<(), String> {
         let bytes = if bold { BOLD } else { REGULAR };
         let face = ttf_parser::Face::parse(bytes, 0).map_err(|_| "cannot parse bundled DM Sans")?;
-        for line in wrap(text, size, &face) {
+        let indent = if bullet {
+            text_width("• ", size, &face)
+        } else {
+            0.0
+        };
+        for (index, line) in wrap(text, size, &face, WIDTH_MM - indent)
+            .into_iter()
+            .enumerate()
+        {
             if self.y < 20.0 {
                 let (page, layer) = self.doc.add_page(Mm(210.0), Mm(297.0), "CV");
                 self.layer = self.doc.get_page(page).get_layer(layer);
                 self.y = 277.0;
             }
+            if bullet && index == 0 {
+                self.layer
+                    .use_text("•", size, Mm(20.0), Mm(self.y), &self.regular);
+            }
             self.layer.use_text(
                 line,
                 size,
-                Mm(20.0),
+                Mm(20.0 + indent),
                 Mm(self.y),
                 if bold { &self.bold } else { &self.regular },
             );
@@ -137,7 +153,12 @@ pub fn render_pdf(cv: &Cv, tailored: &TailoredCv, path: &Path) -> Result<(), Str
         for entry in &section.entries {
             layout.text(&original.entries[entry.source].heading, 11.0, true)?;
             for bullet in &entry.bullets {
-                layout.text(&format!("• {}", bullet.text), 11.0, false)?;
+                layout.paragraph(
+                    &bullet.text,
+                    11.0,
+                    false,
+                    !original.entries[entry.source].heading.trim().is_empty(),
+                )?;
             }
         }
     }
@@ -179,11 +200,12 @@ mod tests {
             ),
             11.0,
             &face,
+            WIDTH_MM - 4.0,
         );
         assert!(lines.len() > 10);
         assert!(lines
             .iter()
-            .all(|line| text_width(line, 11.0, &face) <= WIDTH_MM));
+            .all(|line| text_width(line, 11.0, &face) <= WIDTH_MM - 4.0));
         assert_eq!(section_title("Education", Lang::Id), "Pendidikan");
     }
 }

@@ -307,6 +307,23 @@ fn imports_text_and_generated_multipage_pdf_and_rejects_bad_files() {
     assert!(text.contains("Pengalaman"));
     assert!(text.contains("Pendidikan"));
     assert!(text.contains("PostgreSQL"));
+    assert!(!text.split("Pengalaman").next().unwrap().contains('•'));
+    assert!(text
+        .split("Pengalaman")
+        .nth(1)
+        .unwrap()
+        .split("Pendidikan")
+        .next()
+        .unwrap()
+        .contains('•'));
+    assert!(!text
+        .split("Keahlian")
+        .nth(1)
+        .unwrap()
+        .split("Proyek")
+        .next()
+        .unwrap()
+        .contains('•'));
     assert_eq!(import_cv(&pdf).unwrap().0.name, "Sari Pratama");
     std::fs::write(&txt, "  \n").unwrap();
     assert!(import_cv(&txt).is_err());
