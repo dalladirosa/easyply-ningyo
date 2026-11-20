@@ -2,6 +2,24 @@ use ningyo_core::{Posting, Rules, SalaryInterval, Source, Store, StoreError, Wat
 use serde::Deserialize;
 use std::time::Duration;
 
+pub fn rematch(store: &Store, now: i64) -> Result<ningyo_core::store::RematchReport, StoreError> {
+    store.rematch(None, now, |job, rules| {
+        let result = match_job(rules, job);
+        result.matched.then_some(result.pct)
+    })
+}
+
+pub fn save_rules(
+    store: &Store,
+    rules: &Rules,
+    now: i64,
+) -> Result<ningyo_core::store::RematchReport, StoreError> {
+    store.rematch(Some(rules), now, |job, rules| {
+        let result = match_job(rules, job);
+        result.matched.then_some(result.pct)
+    })
+}
+
 #[derive(Deserialize)]
 struct GreenhouseFeed {
     jobs: Vec<GreenhouseJob>,

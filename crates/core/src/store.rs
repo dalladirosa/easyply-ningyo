@@ -1,5 +1,5 @@
 use crate::model::{Application, NewApplication, Question, Stage, Status};
-use crate::{Posting, RecordedJob, Rules, Salary, Source, Watch};
+use crate::{Posting, RecordedJob, Rules, Salary, SalaryInterval, Source, Watch};
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,13 @@ pub enum StoreError {
     Corrupt,
     NotFound(i64),
     Sql(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RematchReport {
+    pub added: usize,
+    pub removed: usize,
+    pub kept_acted: usize,
 }
 
 impl fmt::Display for StoreError {
@@ -174,6 +181,8 @@ impl Store {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for (table, column, definition) in [
             ("applications", "priority", "INTEGER NOT NULL DEFAULT 0"),
+            ("applications", "user_touched", "INTEGER NOT NULL DEFAULT 1"),
+            ("jobs", "work_mode", "TEXT NOT NULL DEFAULT 'any'"),
             ("jobs", "relocation", "INTEGER NOT NULL DEFAULT 0"),
             (
                 "jobs",
@@ -242,6 +251,13 @@ impl Store {
 
     pub fn set_rules(&self, rules: &Rules) -> Result<(), StoreError> {
         let tx = self.conn.unchecked_transaction()?;
+        self.write_rules(rules)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_rules(&self, rules: &Rules) -> Result<(), StoreError> {
+        let tx = &self.conn;
         tx.execute("DELETE FROM rules", [])?;
         for (kind, values) in [
             ("role", &rules.roles),
@@ -288,7 +304,6 @@ impl Store {
                 params![kind, if enabled { "1" } else { "0" }],
             )?;
         }
-        tx.commit()?;
         Ok(())
     }
 
@@ -328,7 +343,7 @@ impl Store {
         now: i64,
     ) -> Result<Option<RecordedJob>, StoreError> {
         let tx = self.conn.unchecked_transaction()?;
-        let changed = tx.execute("INSERT INTO jobs (source, external_id, company, title, location, url, remote, salary_min, salary_max, salary_currency, found_at, relocation, salary_interval) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) ON CONFLICT(source, external_id) DO NOTHING", params![job.source.as_str(), job.external_id, job.company, job.title, job.location, job.url, job.remote, job.salary_min, job.salary_max, job.salary_currency, now, job.relocation, job.salary_interval.as_str()])?;
+        let changed = tx.execute("INSERT INTO jobs (source, external_id, company, title, location, url, remote, salary_min, salary_max, salary_currency, found_at, relocation, salary_interval, work_mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) ON CONFLICT(source, external_id) DO NOTHING", params![job.source.as_str(), job.external_id, job.company, job.title, job.location, job.url, job.remote, job.salary_min, job.salary_max, job.salary_currency, now, job.relocation, job.salary_interval.as_str(), job.mode.as_str()])?;
         if changed == 0 {
             return Ok(None);
         }
@@ -347,7 +362,7 @@ impl Store {
                 app.priority = u8::from(rules.prefer_remote && job.remote)
                     | (u8::from(rules.prefer_relocation && job.relocation) << 1);
                 tx.execute(
-                    "UPDATE applications SET priority=?1 WHERE id=?2",
+                    "UPDATE applications SET priority=?1, user_touched=0 WHERE id=?2",
                     params![app.priority, app.id],
                 )?;
                 tx.execute(
@@ -360,6 +375,71 @@ impl Store {
         };
         tx.commit()?;
         Ok(Some(RecordedJob { id, application }))
+    }
+
+    pub fn rematch(
+        &self,
+        new_rules: Option<&Rules>,
+        now: i64,
+        matcher: impl Fn(&Posting, &Rules) -> Option<u8>,
+    ) -> Result<RematchReport, StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(rules) = new_rules {
+            self.write_rules(rules)?;
+        }
+        let rules = self.rules()?;
+        let jobs = tx.prepare("SELECT id, source, external_id, company, title, location, url, remote, relocation, work_mode, salary_min, salary_max, salary_currency, salary_interval, application_id FROM jobs")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, Posting {
+                source: r.get::<_, String>(1)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                external_id: r.get(2)?, company: r.get(3)?, title: r.get(4)?,
+                location: r.get(5)?, url: r.get(6)?, remote: r.get(7)?, relocation: r.get(8)?,
+                mode: r.get::<_, String>(9)?.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                salary_min: r.get(10)?, salary_max: r.get(11)?, salary_currency: r.get(12)?,
+                salary_interval: SalaryInterval::from_feed(&r.get::<_, String>(13)?),
+            }, r.get::<_, Option<i64>>(14)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut report = RematchReport::default();
+        for (job_id, job, application_id) in jobs {
+            let matched = matcher(&job, &rules);
+            let priority = u8::from(rules.prefer_remote && job.remote)
+                | (u8::from(rules.prefer_relocation && job.relocation) << 1);
+            if let Some(id) = application_id {
+                let untouched: bool = tx.query_row(
+                    "SELECT user_touched=0 AND status_json='stage:Found' AND submitted_at IS NULL AND acknowledged=0 FROM applications WHERE id=?1",
+                    [id], |r| r.get(0),
+                )?;
+                if matched.is_none() && untouched {
+                    tx.execute("UPDATE jobs SET application_id=NULL WHERE id=?1", [job_id])?;
+                    tx.execute("DELETE FROM applications WHERE id=?1", [id])?;
+                    report.removed += 1;
+                } else {
+                    tx.execute("UPDATE applications SET match_pct=COALESCE(?1, match_pct), priority=?2 WHERE id=?3", params![matched, priority, id])?;
+                    if !untouched {
+                        report.kept_acted += 1;
+                    }
+                }
+            } else if let Some(match_pct) = matched {
+                let app = self.insert(
+                    &NewApplication {
+                        company: job.company,
+                        role: job.title,
+                        match_pct,
+                    },
+                    now,
+                )?;
+                tx.execute(
+                    "UPDATE applications SET priority=?1, user_touched=0 WHERE id=?2",
+                    params![priority, app.id],
+                )?;
+                tx.execute(
+                    "UPDATE jobs SET application_id=?1 WHERE id=?2",
+                    params![app.id, job_id],
+                )?;
+                report.added += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(report)
     }
 
     pub fn insert(&self, new: &NewApplication, now: i64) -> Result<Application, StoreError> {
@@ -410,7 +490,7 @@ impl Store {
     ) -> Result<Application, StoreError> {
         let is_submitted = *status == Status::InStage(Stage::Submitted);
         let changed = self.conn.execute(
-            "UPDATE applications SET status_json = ?1, updated_at = ?2,
+            "UPDATE applications SET status_json = ?1, updated_at = ?2, user_touched = 1,
              submitted_at = CASE WHEN ?3 THEN COALESCE(submitted_at, ?2) ELSE submitted_at END
              WHERE id = ?4",
             params![encode_status(status), now, is_submitted, id],
@@ -424,7 +504,7 @@ impl Store {
 
     pub fn acknowledge(&self, id: i64) -> Result<(), StoreError> {
         match self.conn.execute(
-            "UPDATE applications SET acknowledged = 1 WHERE id = ?1",
+            "UPDATE applications SET acknowledged = 1, user_touched = 1 WHERE id = ?1",
             [id],
         )? {
             0 => Err(StoreError::NotFound(id)),
