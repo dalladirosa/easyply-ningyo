@@ -72,6 +72,13 @@ impl HoverTracker {
         popover: Option<&Zone>,
     ) -> HoverAction {
         if !self.open {
+            if let Some(popover) = popover {
+                if icon.union(popover).contains(pointer) {
+                    self.open = true;
+                    self.outside_since = None;
+                }
+                return HoverAction::None;
+            }
             if icon.contains(pointer) {
                 self.open = true;
                 self.outside_since = None;
@@ -102,6 +109,37 @@ mod tests {
     #[test]
     fn pointer_not_polled_when_idle() {
         assert!(!needs_pointer(false, false));
+    }
+
+    #[test]
+    fn restored_popover_waits_for_pointer_entry_then_closes_normally() {
+        let mut tracker = HoverTracker::new(GRACE);
+        let now = Instant::now();
+        assert_eq!(
+            tracker.update(now, AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            tracker.update(ms(now, 5000), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            tracker.update(ms(now, 5010), (100., 100.), &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            tracker.update(ms(now, 5020), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
+        assert_eq!(
+            tracker.update(ms(now, 5420), AWAY, &ICON, Some(&POPOVER)),
+            HoverAction::Close
+        );
+        tracker.reset();
+        assert_eq!(
+            tracker.update(ms(now, 6000), ON_ICON, &ICON, Some(&POPOVER)),
+            HoverAction::None
+        );
     }
 
     #[test]

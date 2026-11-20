@@ -1,12 +1,9 @@
 use super::{
     cvs::{button, heading, label, panel},
     needs_you::{edit, Edit, Editing},
-    snapshot::now_secs,
-    theme, PopoverView,
+    theme, CvImport, PopoverView,
 };
-use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, Div, KeyDownEvent, PathPromptOptions, Window,
-};
+use gpui::{div, prelude::*, px, rgb, ClipboardItem, Context, Div, KeyDownEvent, Window};
 use ningyo_core::{store::Profile, Store};
 use ningyo_tailor::{Claude, Model};
 use std::time::Instant;
@@ -20,7 +17,6 @@ pub(super) struct ProfileTab {
     has_key: bool,
     model: String,
     error: Option<String>,
-    importing: bool,
 }
 
 pub(super) fn status_text(has_key: bool, model: &str) -> String {
@@ -72,10 +68,13 @@ fn import_date(timestamp: i64) -> String {
 }
 
 impl ProfileTab {
-    pub fn load(store: &Store) -> Self {
+    pub fn load(store: &Store, import_error: Option<String>) -> Self {
         let mut tab = Self::default();
         tab.reload_cv(store);
         tab.reload_key(store);
+        if import_error.is_some() {
+            tab.error = import_error;
+        }
         tab
     }
     pub fn reload_cv(&mut self, store: &Store) {
@@ -129,7 +128,7 @@ impl PopoverView {
             .child(
                 button(
                     "import-cv",
-                    if self.profile.importing {
+                    if self.signals.cv_import.get().blocks_popover() {
                         "Importing…"
                     } else {
                         "Import CV…"
@@ -242,65 +241,12 @@ impl PopoverView {
     }
 
     fn import_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.profile.importing {
+        if self.signals.cv_import.get() != CvImport::Idle {
             return;
         }
         self.stop_editing(window);
-        window.activate_window();
-        self.profile.importing = true;
         self.profile.error = None;
-        self.signals.modal.set(true);
-        let signals = self.signals.clone();
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import CV (txt, md, pdf, docx, rtf, doc)".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let result = match picker.await {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        Some(
-                            cx.background_executor()
-                                .spawn(async move { ningyo_tailor::import_cv(&path) })
-                                .await,
-                        )
-                    } else {
-                        None
-                    }
-                }
-                Ok(Ok(None)) => None,
-                _ => Some(Err("Could not open the file picker".into())),
-            };
-            signals.modal.set(false);
-            let _ = this.update(cx, |this, cx| {
-                this.profile.importing = false;
-                if let Some(result) = result {
-                    let saved = result.and_then(|(cv, source_name)| {
-                        this.store
-                            .set_profile(&Profile {
-                                cv,
-                                source_name,
-                                imported_at: now_secs(),
-                            })
-                            .map_err(|e| e.to_string())
-                    });
-                    match saved {
-                        Ok(()) => {
-                            this.profile.reload_cv(&this.store);
-                            this.signals.refresh.set(true);
-                            if let Some(worker) = &this.signals.tailoring {
-                                worker.wake(true);
-                            }
-                        }
-                        Err(error) => this.profile.error = Some(error),
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.signals.cv_import.set(CvImport::Requested);
         cx.notify();
     }
 

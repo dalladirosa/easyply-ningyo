@@ -20,7 +20,7 @@ use gpui::{
 };
 use ningyo_core::Store;
 use snapshot::Snapshot;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tabs::{switch_animation, Tab};
 
@@ -51,6 +51,21 @@ pub fn register_fonts(cx: &App) {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum CvImport {
+    #[default]
+    Idle,
+    Requested,
+    Picking,
+    Finished,
+}
+
+impl CvImport {
+    pub fn blocks_popover(self) -> bool {
+        matches!(self, Self::Requested | Self::Picking)
+    }
+}
+
 /// Flags the view raises for the shell's polling loop (both run on the main thread).
 #[derive(Default)]
 pub struct Signals {
@@ -60,7 +75,9 @@ pub struct Signals {
     pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
     pub refresh: Cell<bool>,
-    pub modal: Cell<bool>,
+    pub cv_import: Cell<CvImport>,
+    pub import_error: RefCell<Option<String>>,
+    pub reopen_profile: Cell<bool>,
 }
 
 pub struct PopoverView {
@@ -135,7 +152,9 @@ pub fn open(
                             cx.notify();
                         }
                     });
-                let first_tab = if std::env::var("NINGYO_TAB").as_deref() == Ok("cvs") {
+                let first_tab = if signals.reopen_profile.replace(false) {
+                    Tab::Profile
+                } else if std::env::var("NINGYO_TAB").as_deref() == Ok("cvs") {
                     Tab::Cvs
                 } else if std::env::var("NINGYO_TAB").as_deref() == Ok("profile") {
                     Tab::Profile
@@ -145,7 +164,7 @@ pub fn open(
                     Tab::Overview
                 };
                 PopoverView {
-                    profile: profile::ProfileTab::load(&store),
+                    profile: profile::ProfileTab::load(&store, signals.import_error.take()),
                     cvs: cvs::CvsTab::load(&store),
                     snap,
                     tab: first_tab,
