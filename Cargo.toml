@@ -1,4 +1,4 @@
 [workspace]
-members = ["crates/core", "crates/app", "crates/discovery"]
+members = ["crates/core", "crates/app", "crates/discovery", "crates/tailor"]
 exclude = ["spike"]
 resolver = "2"

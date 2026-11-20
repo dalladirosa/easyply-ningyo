@@ -1,0 +1,22 @@
+[package]
+name = "ningyo-tailor"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ningyo-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
+clap = { version = "4", features = ["derive", "env"] }
+pdf-extract = "0.7"
+printpdf = { version = "0.7", default-features = false }
+ttf-parser = "0.25"
+
+[dev-dependencies]
+ningyo-discovery = { path = "../discovery" }
+tempfile = "3"
+
+[[bin]]
+name = "ningyo-tailor"
+path = "src/main.rs"

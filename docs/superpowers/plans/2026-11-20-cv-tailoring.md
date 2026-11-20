@@ -36,6 +36,14 @@ Out: Send, Gmail, cover letters, keeping the user's original layout, per-applica
 - `run_pass(store, model: Option<&dyn Model>, out_dir, now, daily_cap)`: for each application in Found/Matched that has no tailored row and a profile exists: advance to Matched then Tailoring, extract requirements (language detected by the model, or by a Bahasa stopword heuristic offline), tailor, validate, render PDF, save, advance to Ready. Missing posting text tailors from title only. Stops at the daily cap (setting `tailor_daily_cap`, default 17).
 - `render_pdf(cv: &Cv, t: &TailoredCv, path)`: clean one-column A4 template with the bundled DM Sans, section titles localised (Experience/Pengalaman, ...).
 
+### Tailor crate implementation details
+
+- `Claude` defaults to `claude-sonnet-4-5`; nonempty `NINGYO_MODEL` overrides setting `tailor_model`. Requests allow 16,384 output tokens and expose no tools. Extraction uses `en`/`id`; tailoring JSON uses the core serde values `En`/`Id`. XML metacharacters in postings are escaped inside the data delimiter.
+- Each model step gets at most two attempts. Failures fall back to offline output; `engine` stays `offline` to respect its existing database constraint, and the reason is persisted in settings under `tailor_failure:<application id>` and printed by `run`/`show`.
+- The daily cap counts UTC calendar days, consistently across the CLI and future worker. A failed render restores the previous retryable stage; existing tailored rows are skipped. The CLI defaults PDFs to `<db dir>/cvs`.
+- PDF output uses `printpdf`, with embedded regular/bold DM Sans, measured text wrapping and page breaks; generated files are owner-only. `pdf-extract` handles PDF import. Office/RTF conversion requires macOS `textutil`; text/Markdown/PDF paths remain Linux-buildable.
+- `cargo run -p ningyo-tailor --example seed_job -- <db>` is a network-free smoke helper using the discovery parser and Store, not a product job-creation command.
+
 ## App
 
 - Worker thread `crates/app/src/tailoring.rs` like `discovery.rs`: wakes after a discovery pass, on CV import, on key save, and every 10 min; only while Pip is running.
