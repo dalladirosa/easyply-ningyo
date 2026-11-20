@@ -432,6 +432,7 @@ impl PopoverView {
         self.stop_editing(window);
         if let Some(form) = &mut self.rules.filters {
             self.rules.filter_feedback = Some(form.save(&self.store).map(|()| {
+                self.signals.refresh.set(true);
                 if let Some(worker) = &self.signals.discovery {
                     worker.wake(true);
                 }
