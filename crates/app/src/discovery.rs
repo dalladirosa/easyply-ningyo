@@ -56,7 +56,7 @@ impl Discovery {
         let _ = self.wake.send(force);
     }
 
-    pub fn start(path: PathBuf) -> Self {
+    pub fn start(path: PathBuf, tailoring: crate::tailoring::Tailoring) -> Self {
         let (wake, rx) = mpsc::channel();
         let checking = Arc::new(AtomicBool::new(false));
         let state = checking.clone();
@@ -89,6 +89,7 @@ impl Discovery {
                         state.store(true, Ordering::Relaxed);
                         let pass = run_pass(&store, &fetch, crate::popover::snapshot::now_secs());
                         state.store(false, Ordering::Relaxed);
+                        tailoring.wake(true);
                         match pass {
                             Ok(report) if store.is_running()? => {
                                 let errors = report

@@ -50,3 +50,11 @@ Out: Send, Gmail, cover letters, keeping the user's original layout, per-applica
 - Profile tab: imported CV summary (name, roles, bullets, file, date), **Import CV…** (`cx.prompt_for_paths`), Claude key field (masked, Save writes Keychain; shows "Key saved" / "No key: offline tailoring"), saved answers count.
 - CVs tab: job picker (prev / next across tailored jobs, company and role), left: what the job asks for, each with in-profile tick or "gap"; right: scrollable tailored CV preview, reworded lines highlighted orange; footer "Nothing invented: every line comes from your profile" with engine label and **Open PDF**.
 - PDFs go to `<db dir>/cvs/<app id>-<company>-<role>.pdf`.
+
+### App implementation details
+
+- `tailoring.rs` owns a Store connection and a ten-minute schedule; discovery, imports, key updates and resume wake it. Atomic working/refresh flags bridge to the shell polling loop. Paused forced work is retained until resume.
+- `credentials.rs` uses `security-framework` generic passwords, service `ningyo`, account `anthropic`, with nonempty `ANTHROPIC_API_KEY` taking precedence. Keys never enter command arguments, the Store or logs. Keychain failures are surfaced instead of silently claiming offline mode.
+- Profile imports run extraction off the UI thread; a modal signal prevents hover-close during the picker/import. GPUI's path prompt has no extension-filter option, so supported extensions are listed in its prompt and validated by `import_cv`. `Store::answer_count` supplies the saved-answer total.
+- CV picker selection is retained by application id across refreshes. Requirements and the preview scroll independently; plain sections render paragraphs, and changed source lines are orange. PDFs also render plain sections as paragraphs and use measured hanging indents for bullets.
+- Dev startup supports `NINGYO_TAB=cvs|profile`. Fresh explicit dev databases seeded with `NINGYO_SEED=1` include the sample profile, one offline tailored record and its PDF; the normal discovery/import path remains unseeded.

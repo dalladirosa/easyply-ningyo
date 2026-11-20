@@ -689,6 +689,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn answer_count(&self) -> Result<u32, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM answers", [], |row| row.get(0))?)
+    }
+
     pub fn answer(&self, key: &str) -> Result<Option<String>, StoreError> {
         Ok(self
             .conn

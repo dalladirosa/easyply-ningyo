@@ -181,6 +181,7 @@ impl PopoverView {
             window.blur();
         }
         self.rules.end_edit();
+        self.profile.editing = false;
         self.signals.editing.set(None);
     }
 

@@ -8,12 +8,14 @@ macro_rules! dev_log {
 }
 
 mod assets;
+mod credentials;
 mod db_path;
 mod discovery;
 mod hover;
 mod instance;
 mod popover;
 mod seed;
+mod tailoring;
 mod tray;
 mod tray_icon_art;
 
@@ -73,7 +75,7 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
     });
     let seed_env = std::env::var("NINGYO_SEED").ok();
     if seed_allowed(source, seed_env.as_deref()) {
-        if let Err(e) = seed::seed_if_empty(&store, now) {
+        if let Err(e) = seed::seed_if_empty(&store, now, &dir.join("cvs")) {
             eprintln!("seed failed: {e}");
         }
     } else if seed_env.is_some() {
@@ -137,7 +139,12 @@ struct Shell {
 impl Shell {
     /// Reloads the store, repaints the tray, and refreshes an open popover.
     fn refresh(&mut self, cx: &AsyncApp) -> Snapshot {
-        let snap = Snapshot::load(&self.store);
+        let mut snap = Snapshot::load(&self.store);
+        snap.tailoring = self
+            .signals
+            .tailoring
+            .as_ref()
+            .is_some_and(|worker| worker.working.load(std::sync::atomic::Ordering::Relaxed));
         self.state = self
             .override_state
             .unwrap_or_else(|| icon_state(&snap.apps, snap.running));
@@ -223,7 +230,8 @@ fn main() {
             popover::register_fonts(cx);
             let (path, source) = db_path();
             let (store, lock) = open_store(&path, source);
-            let discovery = discovery::Discovery::start(path);
+            let tailoring = tailoring::Tailoring::start(path.clone());
+            let discovery = discovery::Discovery::start(path, tailoring.clone());
             let first = Snapshot::load(&store);
             let override_state = icon_override();
             let state = override_state.unwrap_or_else(|| icon_state(&first.apps, first.running));
@@ -237,6 +245,7 @@ fn main() {
                 tracker: HoverTracker::new(HOVER_GRACE),
                 signals: Rc::new(Signals {
                     discovery: Some(discovery),
+                    tailoring: Some(tailoring),
                     ..Signals::default()
                 }),
             };
@@ -253,13 +262,20 @@ fn main() {
                     let (seen, entered) = drain_tray_events();
                     icon = seen.or(icon);
                     let now = Instant::now();
-                    if shell.signals.refresh.take() {
+                    let tailored = shell.signals.tailoring.as_ref().is_some_and(|worker| {
+                        worker
+                            .changed
+                            .swap(false, std::sync::atomic::Ordering::Relaxed)
+                    });
+                    if shell.signals.refresh.take() || tailored {
                         shell.refresh(cx);
                     }
                     // While the answer field has focus the tracker is not consulted at all, so it cannot
                     // close the popover or fall out of step with it.
                     shell.expire_editing(cx, now);
-                    let tracking = !auto && shell.signals.editing.get().is_none();
+                    let tracking = !auto
+                        && shell.signals.editing.get().is_none()
+                        && !shell.signals.modal.get();
                     // Only an Enter event may open it; once open, polling decides when to close.
                     let poll = tracking && needs_pointer(shell.window.is_some(), entered);
                     let pointer_at = icon

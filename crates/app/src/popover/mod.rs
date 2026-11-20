@@ -1,9 +1,11 @@
 //! The hover popover: a borderless pop-up window under the tray icon.
 
 mod banner;
+mod cvs;
 mod jobs;
 pub mod needs_you;
 mod pipeline;
+mod profile;
 mod rules;
 mod rules_form;
 pub mod snapshot;
@@ -53,10 +55,12 @@ pub fn register_fonts(cx: &App) {
 #[derive(Default)]
 pub struct Signals {
     pub discovery: Option<crate::discovery::Discovery>,
+    pub tailoring: Option<crate::tailoring::Tailoring>,
     /// A text field has focus: pointer-leave must not close the popover.
     pub editing: Cell<Option<needs_you::Editing>>,
     /// The store changed: reload the snapshot, tray icon and popover now.
     pub refresh: Cell<bool>,
+    pub modal: Cell<bool>,
 }
 
 pub struct PopoverView {
@@ -73,6 +77,8 @@ pub struct PopoverView {
     error: Option<SharedString>,
     field_focus: FocusHandle,
     rules: rules::RulesTab,
+    profile: profile::ProfileTab,
+    cvs: cvs::CvsTab,
     _activation: Subscription,
 }
 
@@ -129,12 +135,18 @@ pub fn open(
                             cx.notify();
                         }
                     });
-                let first_tab = if snap.needs.first.is_some() {
+                let first_tab = if std::env::var("NINGYO_TAB").as_deref() == Ok("cvs") {
+                    Tab::Cvs
+                } else if std::env::var("NINGYO_TAB").as_deref() == Ok("profile") {
+                    Tab::Profile
+                } else if snap.needs.first.is_some() {
                     Tab::NeedsYou
                 } else {
                     Tab::Overview
                 };
                 PopoverView {
+                    profile: profile::ProfileTab::load(&store),
+                    cvs: cvs::CvsTab::load(&store),
                     snap,
                     tab: first_tab,
                     prev_tab: first_tab,
@@ -166,6 +178,8 @@ impl PopoverView {
             }
         }
         self.snap = snap;
+        self.profile.reload_cv(&self.store);
+        self.cvs.refresh(&self.store);
         cx.notify();
     }
 
@@ -175,6 +189,9 @@ impl PopoverView {
             Ok(()) => {
                 self.snap.running = next;
                 if let Some(worker) = &self.signals.discovery {
+                    worker.wake(false);
+                }
+                if let Some(worker) = &self.signals.tailoring {
                     worker.wake(false);
                 }
                 self.signals.refresh.set(true); // repaint the tray icon now
@@ -229,6 +246,8 @@ impl Render for PopoverView {
             (_, Some(section)) => pipeline::view(&self.snap, section),
             (Tab::NeedsYou, None) => self.needs_you_section(window, cx),
             (Tab::Rules, None) => self.rules_section(window, cx),
+            (Tab::Profile, None) => self.profile_section(window, cx),
+            (Tab::Cvs, None) => self.cvs_section(cx),
             _ => div()
                 .flex_1()
                 .flex()

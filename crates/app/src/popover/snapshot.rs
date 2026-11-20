@@ -12,6 +12,7 @@ pub struct Snapshot {
     pub pipeline: PipelineVm,
     pub needs: NeedsYouVm,
     pub running: bool,
+    pub tailoring: bool,
     pub now: i64,
     pub tz_offset_secs: i32,
 }
@@ -41,6 +42,7 @@ impl Snapshot {
             needs: NeedsYouVm::build(&apps),
             apps,
             running,
+            tailoring: false,
             now,
             tz_offset_secs,
         }
@@ -56,11 +58,18 @@ impl Snapshot {
                     Status::InStage(Stage::Found | Stage::Matched | Stage::Tailoring)
                 )
             })
-            .max_by_key(|a| (a.updated_at, a.id))
+            .max_by_key(|a| {
+                (
+                    a.status == Status::InStage(Stage::Tailoring),
+                    a.updated_at,
+                    a.id,
+                )
+            })
             .map(|a| {
                 (
                     a,
                     match a.status {
+                        _ if self.tailoring => 2,
                         Status::InStage(Stage::Tailoring) => 2,
                         Status::InStage(Stage::Matched) => 1,
                         _ => 0,

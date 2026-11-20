@@ -2,7 +2,12 @@
 //! seeding is allowed (`db_path::seed_allowed`); this module only fills an empty store.
 
 use ningyo_core::fixtures::sample_applications;
+use ningyo_core::{
+    cv::parse_cv_text,
+    store::{Profile, TailoredRecord},
+};
 use ningyo_core::{Question, Stage, Status, Store, StoreError};
+use std::path::Path;
 
 const MIN: i64 = 60;
 const HOUR: i64 = 3_600;
@@ -10,7 +15,7 @@ const DAY: i64 = 86_400;
 
 /// Inserts the sample jobs and spreads them over the pipeline, but only into a store with no
 /// applications yet.
-pub fn seed_if_empty(store: &Store, now: i64) -> Result<(), StoreError> {
+pub fn seed_if_empty(store: &Store, now: i64, out_dir: &Path) -> Result<(), StoreError> {
     if !store.list()?.is_empty() {
         return Ok(());
     }
@@ -39,6 +44,26 @@ pub fn seed_if_empty(store: &Store, now: i64) -> Result<(), StoreError> {
     set(6, Stage::Waiting, now - 30 * MIN)?;
     set(7, Stage::Submitted, now - 3 * DAY)?;
     set(7, Stage::Waiting, now - 2 * DAY)?;
+    let cv = parse_cv_text(include_str!("../../tailor/tests/fixtures/sample-cv.md"));
+    store.set_profile(&Profile {
+        cv: cv.clone(),
+        source_name: "sample-cv.md".into(),
+        imported_at: now,
+    })?;
+    let requirements =
+        ningyo_tailor::offline_requirements("Requirements\n- Rust\n- Docker\n- Kubernetes");
+    let tailored = ningyo_core::tailor::offline_tailor(&cv, &requirements);
+    ningyo_core::ensure_private_dir(out_dir, false).map_err(|e| StoreError::Sql(e.to_string()))?;
+    let path = out_dir.join(format!("{}-sample.pdf", apps[5].id));
+    ningyo_tailor::render_pdf(&cv, &tailored, &path).map_err(StoreError::Sql)?;
+    store.save_tailored(&TailoredRecord {
+        application_id: apps[5].id,
+        requirements,
+        cv: tailored,
+        engine: "offline".into(),
+        pdf_path: path.to_string_lossy().into_owned(),
+        created_at: now,
+    })?;
     Ok(())
 }
 
@@ -51,8 +76,15 @@ mod tests {
     fn seeds_an_empty_store_once_and_covers_every_state() {
         let now = 1_700_000_000;
         let store = Store::open_in_memory().unwrap();
-        seed_if_empty(&store, now).unwrap();
-        seed_if_empty(&store, now).unwrap(); // second call is a no-op
+        let out = tempfile::tempdir().unwrap();
+        seed_if_empty(&store, now, out.path()).unwrap();
+        seed_if_empty(&store, now, out.path()).unwrap(); // second call is a no-op
+        assert!(store.profile().unwrap().is_some());
+        let records = store.tailored_list().unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(std::fs::read(&records[0].pdf_path)
+            .unwrap()
+            .starts_with(b"%PDF"));
 
         let snap = Snapshot::from_parts(store.list().unwrap(), true, now, 0);
         assert_eq!(snap.pipeline.rows.len(), 8);

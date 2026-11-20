@@ -215,6 +215,12 @@ impl PopoverView {
                         if tab == Tab::Rules {
                             this.rules.load(&this.store);
                         }
+                        if tab == Tab::Cvs {
+                            this.cvs.refresh(&this.store);
+                        }
+                        if tab == Tab::Profile {
+                            this.profile.reload_cv(&this.store);
+                        }
                         this.prev_tab = this.tab;
                         this.tab = tab;
                         this.switches += 1;

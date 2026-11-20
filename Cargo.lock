@@ -3933,6 +3933,9 @@ dependencies = [
  "libc",
  "ningyo-core",
  "ningyo-discovery",
+ "ningyo-tailor",
+ "security-framework",
+ "tempfile",
  "tray-icon",
 ]
 

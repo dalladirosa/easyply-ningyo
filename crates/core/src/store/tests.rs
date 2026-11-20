@@ -577,6 +577,7 @@ fn acknowledge_sets_flag_and_unknown_id_is_not_found() {
 #[test]
 fn answers_round_trip_and_overwrite() {
     let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.answer_count().unwrap(), 0);
     assert_eq!(store.answer("salary").unwrap(), None);
     store.save_answer("salary", "18.000.000").unwrap();
     assert_eq!(
@@ -584,6 +585,7 @@ fn answers_round_trip_and_overwrite() {
         Some("18.000.000".to_string())
     );
     store.save_answer("salary", "20.000.000").unwrap();
+    assert_eq!(store.answer_count().unwrap(), 1);
     assert_eq!(
         store.answer("salary").unwrap(),
         Some("20.000.000".to_string())
