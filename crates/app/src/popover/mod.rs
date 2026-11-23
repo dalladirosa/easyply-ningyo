@@ -163,6 +163,9 @@ impl PopoverView {
     }
 
     fn toggle_running(&mut self, cx: &mut Context<Self>) {
+        if self.snap.store_error.is_some() {
+            return;
+        }
         let next = !self.snap.running;
         match self.store.set_running(next) {
             Ok(()) => {
@@ -191,7 +194,9 @@ impl PopoverView {
             .when(on, |t| t.justify_end())
             .rounded(px(10.))
             .bg(rgb(if on { theme::GOOD } else { theme::CHIP }))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_running(cx)))
+            .when(self.snap.store_error.is_none(), |t| {
+                t.on_click(cx.listener(|this, _, _, cx| this.toggle_running(cx)))
+            })
             .child(knob);
         div()
             .flex()
@@ -204,7 +209,9 @@ impl PopoverView {
             .bg(rgb(theme::RUN_PILL))
             .text_size(px(12.))
             .text_color(rgb(0xd4d4d8))
-            .child(if on {
+            .child(if self.snap.store_error.is_some() {
+                "Store unavailable"
+            } else if on {
                 "Pip is running"
             } else {
                 "Pip is paused"
@@ -215,16 +222,29 @@ impl PopoverView {
 
 impl Render for PopoverView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match (self.tab, self.tab.section()) {
-            (_, Some(section)) => pipeline::view(&self.snap, section),
-            (Tab::NeedsYou, None) => self.needs_you_section(window, cx),
-            _ => div()
+        let body = if self.snap.store_error.is_some() {
+            div()
                 .flex_1()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(theme::MUTED))
-                .child("Coming soon"),
+                .gap(px(8.))
+                .text_color(rgb(theme::BAD))
+                .child("Cannot read the store")
+                .child("Your pipeline is unavailable. Ningyo will retry automatically.")
+        } else {
+            match (self.tab, self.tab.section()) {
+                (_, Some(section)) => pipeline::view(&self.snap, section),
+                (Tab::NeedsYou, None) => self.needs_you_section(window, cx),
+                _ => div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(theme::MUTED))
+                    .child("Coming soon"),
+            }
         };
         let body = body.with_animation(("tab-body", self.switches), switch_animation(), |el, t| {
             el.opacity(t).relative().top(px((1.0 - t) * 12.0))

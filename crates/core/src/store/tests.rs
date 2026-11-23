@@ -2,6 +2,34 @@ use super::*;
 use crate::fixtures::sample_applications;
 use std::path::PathBuf;
 
+#[test]
+fn snapshot_propagates_application_read_failure() {
+    let store = Store::open_in_memory().unwrap();
+    store.conn.execute_batch("DROP TABLE applications").unwrap();
+    let error = crate::snapshot::StoreSnapshot::load(&store).unwrap_err();
+    assert!(error.to_string().contains("applications"));
+}
+
+#[test]
+fn snapshot_propagates_running_read_failure_and_recovers() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .conn
+        .execute_batch("ALTER TABLE settings RENAME TO saved_settings")
+        .unwrap();
+    let error = crate::snapshot::StoreSnapshot::load(&store).unwrap_err();
+    assert!(error.to_string().contains("settings"));
+    store
+        .conn
+        .execute_batch("ALTER TABLE saved_settings RENAME TO settings")
+        .unwrap();
+    assert!(
+        crate::snapshot::StoreSnapshot::load(&store)
+            .unwrap()
+            .running
+    );
+}
+
 fn new_app() -> NewApplication {
     NewApplication {
         company: "Kopi Studio".into(),
