@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dalladirosa/ningyo]
+  push:
+    branches: [dalladirosa/ningyo]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux core checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint core
+        run: cargo clippy --locked -p ningyo-core --all-targets -- -D warnings
+      - name: Test core
+        run: cargo test --locked -p ningyo-core
+
+  macos:
+    name: macOS workspace checks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint workspace
+        run: cargo clippy --locked --workspace --all-targets
+      - name: Build workspace
+        run: cargo build --locked --workspace
+      - name: Test workspace
+        run: cargo test --locked --workspace
