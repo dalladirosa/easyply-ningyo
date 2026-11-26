@@ -218,3 +218,37 @@ async fn cross_user_isolation_and_cascade() {
         .bind(u2).fetch_one(&st.db).await.unwrap();
     assert_eq!(left_apps, 0);
 }
+
+#[tokio::test]
+async fn manual_stage_move() {
+    let st = state().await;
+    let mk = async |tag: &str| -> (String, Uuid, Uuid) {
+        let email = format!("{tag}+{}@test.dev", Uuid::new_v4());
+        let token = auth::create_user(&st.db, &email, 86_400).await.unwrap();
+        let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email).fetch_one(&st.db).await.unwrap();
+        let (job, _) = jobs::upsert(&st.db, user, "lever", Some(&format!("{tag}-{}", Uuid::new_v4())), "Eng", "Co", None, "https://jobs.example/1", "x").await.unwrap();
+        let app: Uuid = sqlx::query_scalar("INSERT INTO applications (user_id, job_id, status, notes) VALUES ($1,$2,'submitted','Ask about equity') RETURNING id")
+            .bind(user).bind(job).fetch_one(&st.db).await.unwrap();
+        (token, user, app)
+    };
+    let (token, user, app) = mk("mover").await;
+    let (other, _, _) = mk("other").await;
+    let path = format!("/v1/applications/{app}");
+
+    let (s, _) = call(&st, &token, "PATCH", &path, Some(json!({"status": "interview"}))).await;
+    assert_eq!(s, 204);
+    let apps = jobs::list_applications(&st.db, user, 50).await.unwrap();
+    let card = apps.iter().find(|a| a.id == app).expect("moved card listed");
+    assert_eq!(card.status, career_protocol::ApplicationStatus::Interview);
+    assert_eq!(card.timeline.last().map(|e| e.status), Some(career_protocol::ApplicationStatus::Interview));
+    assert_eq!(card.url.as_deref(), Some("https://jobs.example/1"));
+    assert_eq!(card.notes.as_deref(), Some("Ask about equity"));
+
+    // The agent's own stages can't be set by hand.
+    let (s, _) = call(&st, &token, "PATCH", &path, Some(json!({"status": "submitting"}))).await;
+    assert_eq!(s, 422);
+    // Another user's application is invisible.
+    let (s, _) = call(&st, &other, "PATCH", &path, Some(json!({"status": "offer"}))).await;
+    assert_eq!(s, 404);
+}

@@ -187,6 +187,19 @@ impl Api {
             .map_err(|e| e.to_string())
     }
 
+    /// PATCH /v1/applications/{id} — the tracker's "Move Stage".
+    pub fn set_status(
+        &self,
+        id: uuid::Uuid,
+        status: career_protocol::ApplicationStatus,
+    ) -> Result<(), String> {
+        let body = career_protocol::SetStatusRequest { status };
+        self.req("PATCH", &format!("/v1/applications/{id}"))
+            .send_json(serde_json::to_value(body).map_err(|e| e.to_string())?)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     // ---- session ------------------------------------------------------------
 
 

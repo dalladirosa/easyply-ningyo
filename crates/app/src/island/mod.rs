@@ -29,15 +29,19 @@ pub const ISLAND_FONT: &str = "Sora";
 /// Numbers and timestamps: fixed-width so columns line up.
 pub const MONO_FONT: &str = "Roboto Mono";
 
-/// Register the bundled island fonts (Sora, Roboto Mono; both OFL) with gpui's text system.
-/// Call once before the first island window opens; on failure text falls back per glyph.
+/// Register the bundled fonts (Sora, Roboto Mono; both OFL) with gpui's text system; the
+/// island and the tracker window both use them.
+/// Call once before the first window opens; on failure text falls back per glyph.
 pub fn register_fonts(cx: &mut App) {
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
         include_bytes!("../../assets/fonts/Sora-Regular.ttf").as_slice().into(),
         include_bytes!("../../assets/fonts/Sora-Medium.ttf").as_slice().into(),
         include_bytes!("../../assets/fonts/Sora-SemiBold.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/Sora-Bold.ttf").as_slice().into(),
         include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/RobotoMono-Medium.ttf").as_slice().into(),
         include_bytes!("../../assets/fonts/RobotoMono-SemiBold.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/RobotoMono-Bold.ttf").as_slice().into(),
     ];
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("island: cannot register bundled fonts: {e}");

@@ -181,13 +181,10 @@ pub fn open_or_focus(
 ) -> Result<WindowHandle<DashboardWindow>, String> {
     if let Some(OpenWindow(handle)) = cx.try_global::<OpenWindow>() {
         let handle = *handle;
-        let shown = handle.update(cx, |w, window, cx| {
-            w.show(next_page(Some(w.page), page), cx);
-            window.activate_window();
-        });
+        let shown = handle.update(cx, |w, _, cx| w.show(next_page(Some(w.page), page), cx));
         // Err: the window was closed since; open a new one below.
         if shown.is_ok() {
-            cx.activate(true);
+            crate::window_focus::bring_to_front(handle, cx);
             return Ok(handle);
         }
     }
@@ -205,7 +202,8 @@ pub fn open_or_focus(
                     cx,
                 ))),
                 kind: WindowKind::Normal,
-                focus: true,
+                // Made key by `bring_to_front` once the app is active (see `window_focus`).
+                focus: false,
                 ..Default::default()
             },
             move |window, cx| {
@@ -243,9 +241,7 @@ pub fn open_or_focus(
             },
         )
         .map_err(|e| e.to_string())?;
-    cx.activate(true);
-    // A failed activate leaves the window open but behind; the window itself is fine.
-    let _ = opened.update(cx, |_, window, _| window.activate_window());
+    crate::window_focus::bring_to_front(opened, cx);
     cx.set_global(OpenWindow(opened));
     Ok(opened)
 }

@@ -11,7 +11,7 @@ use crate::island::{
 };
 use crate::{hotkey, notify, tray};
 use career_core::{Settings, Store};
-use career_protocol::IslandSnapshot;
+use career_protocol::{ApplicationStatus, BoardColumn, IslandSnapshot, StageEvent};
 use gpui::{
     AppContext, AsyncApp, Bounds, Point, WindowBounds, WindowHandle, WindowKind, WindowOptions,
     WindowBackgroundAppearance,
@@ -193,6 +193,11 @@ impl Shell {
                 self.send(Input::MenuItem("open_island".into()));
                 self.send(Input::PinToggled);
             }
+            // Debug-only: `CAREER_ISLAND_OPEN_TRACKER` opens the tracker window at start-up,
+            // as a tray left-click would.
+            if std::env::var_os("CAREER_ISLAND_OPEN_TRACKER").is_some() {
+                self.open_tracker(cx);
+            }
         }
 
         self.drain_tray();
@@ -224,8 +229,9 @@ impl Shell {
             }
             effects.extend(self.controller.step(input, now));
         }
-        // Feed the live view the latest snapshot (background sync posts here).
+        // Feed the live views the latest snapshot (background sync posts here).
         if let Some(snap) = pushed {
+            let _ = cx.update(|cx| crate::tracker::push_snapshot(cx, &snap));
             self.set_view(cx, |v, _w, cx| v.set_snapshot(snap, cx));
         }
         for e in effects {
@@ -325,6 +331,7 @@ impl Shell {
             // The controller always emits `Close` before this effect, so the island is already
             // gone — open the dashboard on the page.
             Effect::OpenDashboard(dest) => self.open_dashboard(dest, cx),
+            Effect::OpenTracker => self.open_tracker(cx),
             Effect::FocusPanel => self.focus_island(cx),
             Effect::SetAgentPaused(paused) => {
                 if let Err(e) = self.store.set_setting("agent_paused", &paused.to_string()) {
@@ -349,6 +356,10 @@ impl Shell {
             Effect::DemoResolveApproval { id, approved } => {
                 self.demo_resolve(&id, approved, cx);
             }
+            Effect::MoveStage { id, status } => {
+                self.call_api(move |api| api.set_status(id, status));
+            }
+            Effect::DemoMoveStage { id, status } => self.demo_move(id, status, cx),
             Effect::Quit => {
                 let _ = cx.update(|cx| cx.quit());
             }
@@ -378,6 +389,28 @@ impl Shell {
             self.set_snapshot(snap, cx);
         }
         eprintln!("shell: demo approval {id} resolved (approved: {approved})");
+    }
+
+    /// Demo only: the application takes the new status and gains a timeline step.
+    fn demo_move(&mut self, id: uuid::Uuid, status: ApplicationStatus, cx: &AsyncApp) {
+        let Some(mut snap) = self.snapshot.clone() else {
+            return;
+        };
+        let Some(app) = snap.applications.iter_mut().find(|a| a.id == id) else {
+            return;
+        };
+        let now = chrono::Utc::now();
+        app.status = status;
+        app.column = BoardColumn::of(status);
+        app.updated_at = now;
+        // The finer label and next step described the old stage.
+        app.stage_label = None;
+        app.next_step = None;
+        // Without recorded history the tracker derives the pipeline from the status alone.
+        if !app.timeline.is_empty() {
+            app.timeline.push(StageEvent { status, label: None, at: now });
+        }
+        self.set_snapshot(snap, cx);
     }
 
     fn set_view(
@@ -569,6 +602,24 @@ impl Shell {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => eprintln!("dashboard: cannot open window: {e}"),
             Err(e) => eprintln!("dashboard: app is gone: {e}"),
+        }
+    }
+
+    /// Open/focus the tracker window on the latest snapshot.
+    fn open_tracker(&mut self, cx: &AsyncApp) {
+        let empty;
+        let snap = match &self.snapshot {
+            Some(s) => s,
+            None => {
+                empty = crate::demo::empty();
+                &empty
+            }
+        };
+        let (goals, inputs) = (self.controller.goals(), self.tx.clone());
+        match cx.update(|cx| crate::tracker::open_or_focus(cx, snap, goals, inputs)) {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => eprintln!("tracker: cannot open window: {e}"),
+            Err(e) => eprintln!("tracker: app is gone: {e}"),
         }
     }
 

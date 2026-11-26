@@ -3,7 +3,8 @@
 
 use crate::db::Db;
 use crate::error::AppResult;
-use career_protocol::{ApplicationStatus, ApplicationSummary, BoardColumn};
+use career_protocol::{ApplicationStatus, ApplicationSummary, BoardColumn, StageEvent};
+use std::collections::HashMap;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -86,13 +87,14 @@ pub async fn open_application(db: &Db, user: Uuid, job: Uuid) -> AppResult<Uuid>
     Ok(id)
 }
 
+/// Returns `false` when the application isn't the user's (nothing changed).
 pub async fn set_status(
     db: &Db,
     user: Uuid,
     app: Uuid,
     status: &str,
-) -> AppResult<()> {
-    sqlx::query(
+) -> AppResult<bool> {
+    let done = sqlx::query(
         "UPDATE applications SET status = $3, updated_at = now() \
          WHERE id = $1 AND user_id = $2",
     )
@@ -101,17 +103,18 @@ pub async fn set_status(
     .bind(status)
     .execute(db)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
-/// The most recently touched cards for the island snapshot (top 50).
+/// The most recently touched cards for the island snapshot (top 50), each with its
+/// status history from the `application.updated` events.
 pub async fn list_applications(
     db: &Db,
     user: Uuid,
     limit: i64,
 ) -> AppResult<Vec<ApplicationSummary>> {
     let rows = sqlx::query(
-        "SELECT a.id, a.status, a.score, a.updated_at, j.company, j.title, j.location \
+        "SELECT a.id, a.status, a.score, a.notes, a.updated_at, j.company, j.title, j.location, j.url \
          FROM applications a JOIN jobs j ON j.id = a.job_id \
          WHERE a.user_id = $1 \
          ORDER BY a.updated_at DESC LIMIT $2",
@@ -120,12 +123,16 @@ pub async fn list_applications(
     .bind(limit)
     .fetch_all(db)
     .await?;
+    let ids: Vec<String> = rows.iter().map(|r| r.get::<Uuid, _>("id").to_string()).collect();
+    let mut timelines = timelines(db, user, &ids).await?;
     Ok(rows
         .into_iter()
         .map(|r| {
+            let id: Uuid = r.get("id");
             let status = parse_status(&r.get::<String, _>("status"));
+            let notes: String = r.get("notes");
             ApplicationSummary {
-                id: r.get("id"),
+                id,
                 company: r.get("company"),
                 role: r.get("title"),
                 location: r.get("location"),
@@ -133,9 +140,69 @@ pub async fn list_applications(
                 column: BoardColumn::of(status),
                 score: r.get::<Option<i16>, _>("score").and_then(|s| u8::try_from(s).ok()),
                 updated_at: r.get("updated_at"),
+                stage_label: None,
+                url: Some(r.get::<String, _>("url")).filter(|u| !u.is_empty()),
+                compensation: None,
+                next_step: None,
+                notes: Some(notes.trim().to_string()).filter(|n| !n.is_empty()),
+                timeline: timelines.remove(&id.to_string()).unwrap_or_default(),
             }
         })
         .collect())
+}
+
+/// Status changes per application id, oldest first, in one query.
+async fn timelines(
+    db: &Db,
+    user: Uuid,
+    ids: &[String],
+) -> AppResult<HashMap<String, Vec<StageEvent>>> {
+    let rows = sqlx::query(
+        "SELECT entity_id, payload->>'status' AS status, created_at FROM events \
+         WHERE user_id = $1 AND kind = 'application.updated' AND entity_id = ANY($2) \
+           AND payload ? 'status' \
+         ORDER BY seq",
+    )
+    .bind(user)
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    let mut out: HashMap<String, Vec<StageEvent>> = HashMap::new();
+    for r in rows {
+        out.entry(r.get("entity_id")).or_default().push(StageEvent {
+            status: parse_status(&r.get::<String, _>("status")),
+            label: None,
+            at: r.get("created_at"),
+        });
+    }
+    Ok(out)
+}
+
+/// Wire enum → DB text (the inverse of `parse_status`).
+pub fn status_text(s: ApplicationStatus) -> &'static str {
+    use ApplicationStatus as A;
+    match s {
+        A::Discovered => "discovered",
+        A::Evaluated => "evaluated",
+        A::Shortlisted => "shortlisted",
+        A::Preparing => "preparing",
+        A::AwaitingApproval => "awaiting_approval",
+        A::Prepared => "prepared",
+        A::ReadyToSubmit => "ready_to_submit",
+        A::Submitting => "submitting",
+        A::Submitted => "submitted",
+        A::Unconfirmed => "unconfirmed",
+        A::ManualHandoff => "manual_handoff",
+        A::Assessment => "assessment",
+        A::Interview => "interview",
+        A::Offer => "offer",
+        A::Rejected => "rejected",
+        A::Skipped => "skipped",
+        A::Failed => "failed",
+        A::NeedsReview => "needs_review",
+        A::Withdrawn => "withdrawn",
+        A::Closed => "closed",
+    }
 }
 
 /// DB text → wire enum; unknown strings degrade to `NeedsReview`.

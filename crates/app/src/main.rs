@@ -17,9 +17,11 @@ mod shell;
 mod session;
 mod sync;
 mod text_field;
+mod tracker;
 mod tray;
 mod tray_icon_art;
 mod ui;
+mod window_focus;
 
 use career_core::{open_or_reset, Settings, Store};
 use db_path::{db_path, DbSource};
@@ -166,7 +168,39 @@ pub(crate) mod demo {
     use career_protocol::*;
     use uuid::Uuid;
 
-    fn app(id: u128, company: &str, role: &str, status: ApplicationStatus) -> ApplicationSummary {
+    /// `days` from today at `h:m`, local time.
+    fn local(days: i64, h: u32, m: u32) -> Timestamp {
+        let day = chrono::Local::now().date_naive() + chrono::Duration::days(days);
+        day.and_hms_opt(h, m, 0)
+            .and_then(|t| t.and_local_timezone(chrono::Local).single())
+            .map(|t| t.with_timezone(&chrono::Utc))
+            .unwrap_or_else(chrono::Utc::now)
+    }
+
+    /// `day` next week: 7–13 days ahead, so the tracker reads it as "Next Mon".
+    fn next_week(day: chrono::Weekday, h: u32, m: u32) -> Timestamp {
+        use chrono::Datelike;
+        let today = chrono::Local::now().weekday().num_days_from_monday() as i64;
+        let ahead = (day.num_days_from_monday() as i64 - today).rem_euclid(7);
+        local(ahead + 7, h, m)
+    }
+
+    fn step(label: &str, at: Option<Timestamp>) -> Option<NextStep> {
+        Some(NextStep { label: label.into(), detail: None, at, due: false })
+    }
+
+    /// The tracker design's seven applications.
+    #[allow(clippy::too_many_arguments)]
+    fn app(
+        id: u128,
+        company: &str,
+        role: &str,
+        status: ApplicationStatus,
+        stage_label: &str,
+        annual: u32,
+        next_step: Option<NextStep>,
+        days_ago: i64,
+    ) -> ApplicationSummary {
         ApplicationSummary {
             id: Uuid::from_u128(id),
             company: company.into(),
@@ -175,8 +209,63 @@ pub(crate) mod demo {
             status,
             column: BoardColumn::of(status),
             score: Some(88),
-            updated_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now() - chrono::Duration::days(days_ago),
+            stage_label: Some(stage_label.into()),
+            url: Some(format!("https://{}.com/careers", company.to_lowercase())),
+            compensation: Some(Compensation { annual, currency: "USD".into(), detail: None }),
+            next_step,
+            notes: None,
+            timeline: vec![],
         }
+    }
+
+    fn applications() -> Vec<ApplicationSummary> {
+        use ApplicationStatus as S;
+        let event = |status, label: &str, days: i64| StageEvent {
+            status,
+            label: Some(label.into()),
+            at: local(-days, 10, 0),
+        };
+        let linear = ApplicationSummary {
+            location: Some("Remote · US/EU".into()),
+            compensation: Some(Compensation {
+                annual: 195_000,
+                currency: "USD".into(),
+                detail: Some("0.15% equity · Full benefits".into()),
+            }),
+            next_step: Some(NextStep {
+                label: "Respond".into(),
+                detail: Some("Respond to recruiter".into()),
+                at: Some(local(3, 17, 0)),
+                due: true,
+            }),
+            notes: Some(
+                "Team loved the macOS menu bar craft demo. Ask about start date flexibility."
+                    .into(),
+            ),
+            timeline: vec![
+                event(S::Submitted, "Applied", 21),
+                event(S::Assessment, "Tech Screen", 15),
+                event(S::Interview, "Final Interview", 8),
+                event(S::Offer, "Offer Received", 0),
+            ],
+            ..app(3, "Linear", "Design Engineer", S::Offer, "Offer Ready", 0, None, 0)
+        };
+        vec![
+            linear,
+            app(4, "Stripe", "Staff Product Designer", S::Interview, "Final Round", 215_000,
+                step("Final round", Some(local(1, 10, 0))), 1),
+            app(5, "Notion", "Product Engineer", S::Offer, "Offer Review", 185_000,
+                step("Reviewing", None), 1),
+            app(1, "Vercel", "Senior Frontend Eng", S::Assessment, "Tech Screen", 190_000,
+                step("Tech screen", Some(local(4, 14, 30))), 2),
+            app(6, "Datadog", "UI Engineer", S::Interview, "Interview", 180_000,
+                step("Interview", Some(local(3, 15, 0))), 2),
+            app(2, "Figma", "Sr Product Designer", S::Submitted, "Applied", 190_000,
+                step("Just logged", None), 0),
+            app(7, "Raycast", "macOS Design Eng", S::Assessment, "Screening", 175_000,
+                step("Screening", Some(next_week(chrono::Weekday::Mon, 9, 0))), 3),
+        ]
     }
 
     fn approval(id: u128, company: &str, question: &str, answer: &str) -> ApprovalSummary {
@@ -250,12 +339,7 @@ pub(crate) mod demo {
                 approval(11, "Vercel", "Expected salary?", "150,000–170,000 IDR"),
                 approval(12, "Linear", "Start date?", "Immediately"),
             ],
-            applications: vec![
-                app(1, "Vercel", "Senior Product Designer", ApplicationStatus::Interview),
-                app(2, "Figma", "Product Designer", ApplicationStatus::Assessment),
-                app(3, "Linear", "Designer", ApplicationStatus::Submitted),
-                app(4, "Stripe", "Staff Designer", ApplicationStatus::Shortlisted),
-            ],
+            applications: applications(),
             pipeline: Pipeline {
                 applied: 12,
                 assessment: 7,

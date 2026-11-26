@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::response::Json;
 use axum::routing::{get, post};
 use axum::Router;
+use career_protocol::{ApplicationStatus, SetStatusRequest};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -17,7 +18,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/approvals", get(list_approvals))
         .route("/v1/approvals/{id}/resolve", post(resolve))
-        .route("/v1/applications/{id}", get(get_application))
+        .route("/v1/applications/{id}", get(get_application).patch(set_status))
         .route("/v1/applications/{id}/prepare", post(start_prepare))
         .route("/v1/applications/{id}/apply-session", post(open_session))
         .route("/v1/apply-sessions/{id}/evidence", post(evidence))
@@ -441,5 +442,42 @@ async fn evidence(
         )
         .await?;
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stages a user may move an application to by hand; the agent owns the rest
+/// (preparing, submitting, …) and the sequence that gets there.
+const MANUAL_STAGES: [ApplicationStatus; 9] = [
+    ApplicationStatus::Discovered,
+    ApplicationStatus::Submitted,
+    ApplicationStatus::Assessment,
+    ApplicationStatus::Interview,
+    ApplicationStatus::Offer,
+    ApplicationStatus::Rejected,
+    ApplicationStatus::Withdrawn,
+    ApplicationStatus::Skipped,
+    ApplicationStatus::NeedsReview,
+];
+
+/// `PATCH /v1/applications/{id}`: the tracker's "Move Stage".
+async fn set_status(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(app): Path<Uuid>,
+    Json(body): Json<SetStatusRequest>,
+) -> AppResult<StatusCode> {
+    if !MANUAL_STAGES.contains(&body.status) {
+        let allowed: Vec<&str> = MANUAL_STAGES.iter().map(|s| crate::jobs::status_text(*s)).collect();
+        return Err(AppError::Validation(format!(
+            "status must be one of {}",
+            allowed.join(", ")
+        )));
+    }
+    let status = crate::jobs::status_text(body.status);
+    if !crate::jobs::set_status(&state.db, auth.id, app, status).await? {
+        return Err(AppError::NotFound);
+    }
+    crate::events::emit(&state, auth.id, "application.updated", Some("application"), Some(app.to_string()), json!({"status": status}))
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
