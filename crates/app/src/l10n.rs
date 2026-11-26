@@ -60,6 +60,21 @@ pub enum Key {
     OfflineReconnecting,
     SubmitOnlyByYou,
     NotifNeedsBundle,
+    Active,
+    StageApplied,
+    StageScreening,
+    StageInterview,
+    StageOffers,
+    Momentum,
+    DayStreak,
+    Daily,
+    Weekly,
+    Recent,
+    Log,
+    Tracker,
+    NeedYou,
+    Offer,
+    Offers,
 }
 
 /// English table. Keep every arm on one line so it diffs like data.
@@ -122,6 +137,21 @@ pub fn tr(key: Key) -> &'static str {
         OfflineReconnecting => "Offline, reconnecting",
         SubmitOnlyByYou => "You press Submit; the app never does.",
         NotifNeedsBundle => "Notifications need the app bundle (run scripts/run-dev.sh)",
+        Active => "Active",
+        StageApplied => "Applied",
+        StageScreening => "Screening",
+        StageInterview => "Interview",
+        StageOffers => "Offers",
+        Momentum => "28-DAY MOMENTUM",
+        DayStreak => "-day streak",
+        Daily => "Daily",
+        Weekly => "Weekly",
+        Recent => "RECENT",
+        Log => "Log",
+        Tracker => "Tracker",
+        NeedYou => "need you",
+        Offer => "offer",
+        Offers => "offers",
     }
 }
 

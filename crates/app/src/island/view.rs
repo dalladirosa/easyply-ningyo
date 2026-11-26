@@ -3,19 +3,21 @@
 //! view only renders the snapshot the shell hands it and forwards clicks as `Input`s.
 
 use crate::island::compact::compact_body;
-use crate::island::controller::{Input, Mode, Tab};
+use crate::island::controller::{DashboardDest, Goals, Input, Mode, Tab};
 use crate::island::expanded::expanded_body;
 use crate::island::{Bus, Controller};
 use crate::island::theme;
 use career_protocol::IslandSnapshot;
 use gpui::{
     div, ease_out_quint, prelude::*, px, rgb, Animation, AnimationExt, Context, FocusHandle,
-    IntoElement, KeyDownEvent, Render, SharedString, Window,
+    IntoElement, KeyDownEvent, Render, Window,
 };
 use std::rc::Rc;
 use std::time::Duration;
 
-const CARD_RADIUS: f32 = 16.;
+/// The card's corner radius; children that paint a fill on an edge must round to match,
+/// since gpui's `overflow_hidden` clips to the rectangle, not the rounded outline.
+pub(crate) const CARD_RADIUS: f32 = 14.;
 /// Breathing room around the card inside the window.
 const CARD_MARGIN: f32 = 8.;
 const MORPH_MS: u64 = 200;
@@ -29,13 +31,12 @@ pub struct IslandView {
     morphs: u64,
     tab: Tab,
     pinned: bool,
-    font: SharedString,
+    goals: Goals,
     focus: FocusHandle,
 }
 
 impl IslandView {
-    pub fn new(bus: Rc<Bus>, cx: &mut Context<Self>) -> IslandView {
-        let font = crate::island::font_name(cx);
+    pub fn new(bus: Rc<Bus>, goals: Goals, cx: &mut Context<Self>) -> IslandView {
         IslandView {
             bus,
             snap: None,
@@ -44,7 +45,7 @@ impl IslandView {
             morphs: 0,
             tab: Tab::Overview,
             pinned: false,
-            font,
+            goals,
             focus: cx.focus_handle(),
         }
     }
@@ -112,7 +113,7 @@ impl Render for IslandView {
         let (x, y, w, h) = self.card_geometry();
         let (px_, py, pw, ph) = Self::card_geometry_for(self.prev_mode);
         let body: AnyElementCompat = match self.mode {
-            Mode::Compact => compact_body(self.snap.as_ref(), &self.bus, cx),
+            Mode::Compact => compact_body(self.snap.as_ref(), self.goals, &self.bus, cx),
             Mode::Expanded => expanded_body(
                 self.snap.as_ref(),
                 self.tab,
@@ -130,6 +131,10 @@ impl Render for IslandView {
                 if e.keystroke.key == "escape" {
                     this.send(Input::Escape);
                     cx.stop_propagation();
+                } else if e.keystroke.key == "n" && e.keystroke.modifiers.platform {
+                    // ⌘N: the compact card's "Log" link.
+                    this.send(Input::OpenDashboard(DashboardDest::Page("applications")));
+                    cx.stop_propagation();
                 }
             }))
             .child(
@@ -143,11 +148,11 @@ impl Render for IslandView {
                     .rounded(px(CARD_RADIUS))
                     .bg(rgb(theme::BG))
                     .border_1()
-                    .border_color(rgb(theme::DIVIDER))
+                    .border_color(rgb(theme::BORDER))
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .font_family(self.font.clone())
+                    .font_family(crate::island::ISLAND_FONT)
                     .text_color(rgb(theme::TEXT))
                     .shadow_lg()
                     .on_click(cx.listener(|this, _e, _window, _cx| {

@@ -12,8 +12,8 @@ pub mod title;
 pub mod view;
 
 pub use controller::{
-    Anchor, Controller, ControllerSettings, DashboardDest, Effect, Input, Link, MenuSpec, Mode,
-    Notice, Priority, Tab, TrayButton,
+    Anchor, Controller, ControllerSettings, DashboardDest, Effect, Goals, Input, Link, MenuSpec,
+    Mode, Notice, Priority, Tab, TrayButton,
 };
 pub use view::IslandView;
 
@@ -23,6 +23,26 @@ use std::sync::OnceLock;
 
 /// Loaded at start-up; falls back to the system UI font.
 pub const FALLBACK_FONT: &str = ".SystemUIFont";
+
+/// The island's typefaces from the pen.dev design, bundled and registered by `register_fonts`.
+pub const ISLAND_FONT: &str = "Sora";
+/// Numbers and timestamps: fixed-width so columns line up.
+pub const MONO_FONT: &str = "Roboto Mono";
+
+/// Register the bundled island fonts (Sora, Roboto Mono; both OFL) with gpui's text system.
+/// Call once before the first island window opens; on failure text falls back per glyph.
+pub fn register_fonts(cx: &mut App) {
+    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+        include_bytes!("../../assets/fonts/Sora-Regular.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/Sora-Medium.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/Sora-SemiBold.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf").as_slice().into(),
+        include_bytes!("../../assets/fonts/RobotoMono-SemiBold.ttf").as_slice().into(),
+    ];
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        eprintln!("island: cannot register bundled fonts: {e}");
+    }
+}
 
 /// The font needs `cx` at first call, so `OnceLock`, not `LazyLock`.
 static FONT: OnceLock<SharedString> = OnceLock::new();

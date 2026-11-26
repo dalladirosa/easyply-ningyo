@@ -5,7 +5,7 @@ use crate::hover::Zone;
 
 /// Panel content sizes in points; the window is always EXPANDED-sized and transparent, the
 /// visible rounded rect animates between the two.
-pub const COMPACT: (f32, f32) = (360.0, 212.0);
+pub const COMPACT: (f32, f32) = (306.0, 388.0);
 pub const EXPANDED: (f32, f32) = (640.0, 420.0);
 
 const GAP: f32 = 6.0;

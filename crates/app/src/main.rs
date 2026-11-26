@@ -81,6 +81,7 @@ fn main() {
     });
 
     app.run(|cx: &mut App| {
+            island::register_fonts(cx);
             let (path, source) = db_path();
             let (store, lock) = open_store(&path, source);
             let settings = Settings::load(&store).unwrap_or_default();
@@ -113,6 +114,10 @@ fn main() {
                 },
                 show_status_title: settings.island_show_status_title,
                 pinned_default: settings.island_pinned,
+                goals: island::Goals {
+                    daily: settings.island_daily_goal,
+                    weekly: settings.island_weekly_goal,
+                },
             });
             let mut shell = shell::Shell::new(
                 store,
@@ -221,17 +226,24 @@ pub(crate) mod demo {
             activity: vec![
                 ActivityItem {
                     id: 40,
-                    at: chrono::Utc::now(),
-                    kind: "application.submitted".into(),
-                    message: "Vercel — Senior Product Designer submitted".into(),
-                    application_id: Some(Uuid::from_u128(1)),
+                    at: chrono::Utc::now() - chrono::Duration::hours(2),
+                    kind: "application.offer".into(),
+                    message: "Linear sent an offer".into(),
+                    application_id: Some(Uuid::from_u128(3)),
                 },
                 ActivityItem {
                     id: 39,
-                    at: chrono::Utc::now(),
+                    at: chrono::Utc::now() - chrono::Duration::days(1),
+                    kind: "application.interview".into(),
+                    message: "Stripe moved to Final Round".into(),
+                    application_id: Some(Uuid::from_u128(4)),
+                },
+                ActivityItem {
+                    id: 38,
+                    at: chrono::Utc::now() - chrono::Duration::days(2),
                     kind: "application.reply".into(),
-                    message: "Figma replied — portfolio walk-through".into(),
-                    application_id: Some(Uuid::from_u128(2)),
+                    message: "Vercel invited to Tech Screen".into(),
+                    application_id: Some(Uuid::from_u128(1)),
                 },
             ],
             approvals: vec![
@@ -244,6 +256,18 @@ pub(crate) mod demo {
                 app(3, "Linear", "Designer", ApplicationStatus::Submitted),
                 app(4, "Stripe", "Staff Designer", ApplicationStatus::Shortlisted),
             ],
+            pipeline: Pipeline {
+                applied: 12,
+                assessment: 7,
+                interview: 5,
+                offer: 2,
+                sent: 28,
+                responded: 11,
+                momentum: vec![
+                    1, 0, 2, 3, 1, 0, 0, 2, 1, 4, 2, 1, 0, 2, //
+                    3, 2, 0, 1, 2, 1, 0, 1, 2, 3, 4, 2, 3, 2,
+                ],
+            },
         }
     }
 
@@ -264,6 +288,7 @@ pub(crate) mod demo {
             activity: vec![],
             approvals: vec![],
             applications: vec![],
+            pipeline: Pipeline::default(),
         }
     }
 }

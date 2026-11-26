@@ -1,9 +1,10 @@
-//! Tab icons bundled into the binary: our own minimal shapes, 1.5 px lines on a 24 px grid.
+//! Bundled icons: our own minimal tab shapes (1.5 px lines on a 24 px grid) plus three Lucide
+//! glyphs (ISC) the hover card uses.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
-const ICONS: [(&str, &[u8]); 5] = [
+const ICONS: [(&str, &[u8]); 8] = [
     (
         "icons/overview.svg",
         include_bytes!("../assets/icons/overview.svg"),
@@ -21,6 +22,12 @@ const ICONS: [(&str, &[u8]); 5] = [
         "icons/settings.svg",
         include_bytes!("../assets/icons/settings.svg"),
     ),
+    ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    (
+        "icons/arrow-up-right.svg",
+        include_bytes!("../assets/icons/arrow-up-right.svg"),
+    ),
+    ("icons/flame.svg", include_bytes!("../assets/icons/flame.svg")),
 ];
 
 pub struct Assets;

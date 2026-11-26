@@ -82,8 +82,7 @@ pub enum Input {
     /// A text field gained or lost editing focus inside the panel (M4 fields send this).
     #[allow(dead_code)]
     Editing(bool),
-    /// Server-driven "open the dashboard" (M3 events route here).
-    #[allow(dead_code)]
+    /// Server-driven "open the dashboard" (M3 events route here) and the card's footer links.
     OpenDashboard(DashboardDest),
     /// An API effect finished; `ok=false` marks the client offline.
     ApiDone { ok: bool },
@@ -176,6 +175,13 @@ pub struct MenuSpec {
     pub demo: bool,
 }
 
+/// Submissions the hover card's Daily/Weekly bars count toward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Goals {
+    pub daily: u32,
+    pub weekly: u32,
+}
+
 /// Settings the controller consults; the shell loads them and passes a copy in.
 #[derive(Clone, Debug)]
 pub struct ControllerSettings {
@@ -184,6 +190,7 @@ pub struct ControllerSettings {
     pub placement: Placement,
     pub show_status_title: bool,
     pub pinned_default: bool,
+    pub goals: Goals,
 }
 
 impl Default for ControllerSettings {
@@ -194,6 +201,7 @@ impl Default for ControllerSettings {
             placement: Placement::Icon,
             show_status_title: true,
             pinned_default: false,
+            goals: Goals { daily: 3, weekly: 15 },
         }
     }
 }
@@ -263,6 +271,10 @@ impl Controller {
 
     pub fn agent_paused(&self) -> bool {
         self.agent_paused
+    }
+
+    pub fn goals(&self) -> Goals {
+        self.settings.goals
     }
 
     fn title_input(&self) -> TitleInput {
@@ -345,6 +357,8 @@ impl Controller {
                 match self.hover {
                     Hover::Closed => {
                         self.hover = Hover::Warming { since: now };
+                        // Any earlier sample predates the enter; wait for a fresh one.
+                        self.pointer = None;
                         vec![Effect::StartPointerPoll]
                     }
                     _ => vec![],
@@ -419,19 +433,21 @@ impl Controller {
         let inside = |zone: &Zone| self.pointer.is_some_and(|p| zone.contains(p));
         match self.hover {
             Hover::Closed => vec![],
-            Hover::Warming { since } => {
-                if let Some(icon) = icon {
-                    if inside(&icon) {
-                        if now.duration_since(since) >= self.settings.hover_delay {
-                            return self.open(Mode::Compact);
-                        }
+            Hover::Warming { since } => match (icon, self.pointer) {
+                // No sample since the enter yet: keep waiting.
+                (Some(_), None) | (None, _) => vec![],
+                (Some(icon), Some(p)) if icon.contains(p) => {
+                    if now.duration_since(since) >= self.settings.hover_delay {
+                        self.open(Mode::Compact)
                     } else {
-                        self.hover = Hover::Closed;
-                        return vec![Effect::StopPointerPoll];
+                        vec![]
                     }
                 }
-                vec![]
-            }
+                (Some(_), Some(_)) => {
+                    self.hover = Hover::Closed;
+                    vec![Effect::StopPointerPoll]
+                }
+            },
             Hover::Open { mode } => {
                 if self.pinned || self.editing {
                     self.outside_since = None;
@@ -662,6 +678,7 @@ mod tests {
             activity: vec![],
             approvals: vec![],
             applications: vec![],
+            pipeline: Default::default(),
         }
     }
 
@@ -694,6 +711,23 @@ mod tests {
         let fx = c.step(Input::PointerSample { at: (10.0, 10.0) }, t0 + Duration::from_millis(50));
         assert_eq!(fx, vec![Effect::StopPointerPoll]);
         assert_eq!(c.mode(), None);
+    }
+
+    #[test]
+    fn tick_before_the_first_sample_keeps_warming() {
+        let mut c = ctl();
+        let t0 = now();
+        // A sample from an earlier hover, outside the icon, must not cancel the next one.
+        c.step(Input::TrayEnter { icon: icon() }, t0);
+        c.step(Input::PointerSample { at: (10.0, 10.0) }, t0);
+        let t1 = t0 + Duration::from_secs(1);
+        c.step(Input::TrayEnter { icon: icon() }, t1);
+        assert!(c.step(Input::Tick, t1).is_empty());
+        let fx = c.step(
+            Input::PointerSample { at: (110.0, 10.0) },
+            t1 + Duration::from_millis(200),
+        );
+        assert!(matches!(fx[0], Effect::Open { mode: Mode::Compact, .. }));
     }
 
     #[test]
