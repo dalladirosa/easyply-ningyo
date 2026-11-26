@@ -325,7 +325,7 @@ fn recent(activity: &[ActivityItem]) -> impl IntoElement {
 }
 
 fn footer(bus: &Rc<Bus>) -> impl IntoElement {
-    let link = |id: &'static str, page: &'static str| {
+    let link = |id: &'static str, input: Input| {
         let bus = bus.clone();
         div()
             .id(id)
@@ -334,7 +334,7 @@ fn footer(bus: &Rc<Bus>) -> impl IntoElement {
             .gap(px(5.))
             .cursor_pointer()
             .on_click(move |_e, _w, cx| {
-                bus.send(Input::OpenDashboard(DashboardDest::Page(page)));
+                bus.send(input.clone());
                 cx.stop_propagation();
             })
     };
@@ -349,7 +349,7 @@ fn footer(bus: &Rc<Bus>) -> impl IntoElement {
         // Inside the card's 1 px border, so one point less than its radius.
         .rounded_b(px(CARD_RADIUS - 1.))
         .child(
-            link("log", "applications")
+            link("log", Input::OpenDashboard(DashboardDest::Page("applications")))
                 .child(svg().path("icons/plus.svg").size(px(11.)).text_color(rgb(theme::TEXT)))
                 .child(
                     div()
@@ -367,7 +367,7 @@ fn footer(bus: &Rc<Bus>) -> impl IntoElement {
                 ),
         )
         .child(
-            link("tracker", "overview")
+            link("tracker", Input::OpenTracker)
                 .gap(px(4.))
                 .child(
                     div()
@@ -401,11 +401,11 @@ fn empty_card() -> AnyElement {
 }
 
 /// Applications still in play after submission.
-fn active(p: &Pipeline) -> u32 {
+pub(crate) fn active(p: &Pipeline) -> u32 {
     p.applied + p.assessment + p.interview + p.offer
 }
 
-fn reply_pct(p: &Pipeline) -> u32 {
+pub(crate) fn reply_pct(p: &Pipeline) -> u32 {
     if p.sent == 0 {
         0
     } else {
@@ -415,7 +415,7 @@ fn reply_pct(p: &Pipeline) -> u32 {
 
 /// Consecutive days with a submission, ending today — or yesterday while today is still 0,
 /// so the streak survives until the day is over.
-fn streak(momentum: &[u32]) -> u32 {
+pub(crate) fn streak(momentum: &[u32]) -> u32 {
     let days = match momentum.split_last() {
         Some((0, earlier)) => earlier,
         _ => momentum,
@@ -424,13 +424,13 @@ fn streak(momentum: &[u32]) -> u32 {
 }
 
 /// Submissions since Monday; `days_into_week` is 0 on Monday.
-fn week_sent(momentum: &[u32], days_into_week: u32) -> u32 {
+pub(crate) fn week_sent(momentum: &[u32], days_into_week: u32) -> u32 {
     let days = (days_into_week as usize + 1).min(momentum.len());
     momentum[momentum.len() - days..].iter().sum()
 }
 
 /// The grid always shows `MOMENTUM_DAYS` cells; missing history reads as empty days.
-fn padded_momentum(momentum: &[u32]) -> Vec<u32> {
+pub(crate) fn padded_momentum(momentum: &[u32]) -> Vec<u32> {
     let n = career_protocol::MOMENTUM_DAYS;
     let tail = &momentum[momentum.len().saturating_sub(n)..];
     let mut cells = vec![0; n - tail.len()];
@@ -440,7 +440,7 @@ fn padded_momentum(momentum: &[u32]) -> Vec<u32> {
 
 /// A day's cell colour as 0xRRGGBBAA: orange in four strengths, where meeting the daily goal
 /// is the third and beating it the fourth.
-fn heat(n: u32, daily_goal: u32) -> u32 {
+pub(crate) fn heat(n: u32, daily_goal: u32) -> u32 {
     const ORANGE: u32 = theme::ACCENT << 8;
     const ALPHAS: [u32; 4] = [0x33, 0x66, 0xaa, 0xff];
     if n == 0 {

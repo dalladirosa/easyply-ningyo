@@ -82,8 +82,12 @@ pub enum Input {
     /// A text field gained or lost editing focus inside the panel (M4 fields send this).
     #[allow(dead_code)]
     Editing(bool),
-    /// Server-driven "open the dashboard" (M3 events route here) and the card's footer links.
+    /// Server-driven "open the dashboard" (M3 events route here) and the card's "Log" link.
     OpenDashboard(DashboardDest),
+    /// The card's "Tracker ↗" link: open the full tracker window.
+    OpenTracker,
+    /// The tracker's "Move Stage" picked a new status for an application.
+    MoveStage { id: uuid::Uuid, status: career_protocol::ApplicationStatus },
     /// An API effect finished; `ok=false` marks the client offline.
     ApiDone { ok: bool },
     /// Local toggle used before the server exists: pause/resume the agent flag.
@@ -127,6 +131,8 @@ pub enum Effect {
     RebuildMenu(MenuSpec),
     /// Open the dashboard window on a page (PopUp must be closed first).
     OpenDashboard(DashboardDest),
+    /// Open or focus the full tracker window (PopUp must be closed first).
+    OpenTracker,
     /// Make the panel key (hotkey/click/deep link only).
     FocusPanel,
     /// Ask the server to pause/resume (M3; recorded intent meanwhile).
@@ -137,6 +143,10 @@ pub enum Effect {
     SettingsChanged,
     /// Resolve an approval locally (demo mode only, in-memory).
     DemoResolveApproval { id: String, approved: bool },
+    /// Ask the server to move an application to `status`.
+    MoveStage { id: uuid::Uuid, status: career_protocol::ApplicationStatus },
+    /// Move an application locally (demo mode only, in-memory).
+    DemoMoveStage { id: uuid::Uuid, status: career_protocol::ApplicationStatus },
     /// Quit the app (menu Quit).
     Quit,
 }
@@ -367,9 +377,13 @@ impl Controller {
             I::TrayClick { icon, button } => {
                 self.icon = Some(icon);
                 match button {
-                    // Right-click is the native menu's; left-click opens Expanded.
+                    // Right-click is the native menu's; left-click opens the tracker window.
                     TrayButton::Right => vec![],
-                    TrayButton::Left => self.open(Mode::Expanded),
+                    TrayButton::Left => {
+                        let mut fx = self.close();
+                        fx.push(Effect::OpenTracker);
+                        fx
+                    }
                 }
             }
             I::CardClicked => match self.hover {
@@ -411,6 +425,18 @@ impl Controller {
                 let mut fx = self.close();
                 fx.push(Effect::OpenDashboard(dest));
                 fx
+            }
+            I::OpenTracker => {
+                let mut fx = self.close();
+                fx.push(Effect::OpenTracker);
+                fx
+            }
+            I::MoveStage { id, status } => {
+                if self.snapshot.as_ref().is_some_and(|s| s.demo) {
+                    vec![Effect::DemoMoveStage { id, status }]
+                } else {
+                    vec![Effect::MoveStage { id, status }]
+                }
             }
             I::ApiDone { ok } => {
                 if !ok {
@@ -752,7 +778,7 @@ mod tests {
     fn expanded_shrinks_first_then_closes() {
         let mut c = ctl();
         let t0 = now();
-        c.step(Input::TrayClick { icon: icon(), button: TrayButton::Left }, t0);
+        c.step(Input::MenuItem("open_island".into()), t0);
         assert_eq!(c.mode(), Some(Mode::Expanded));
         c.set_panel_zone(Some(Zone { x0: 0.0, y0: 40.0, x1: 640.0, y1: 460.0 }));
         let t1 = t0 + Duration::from_secs(1);
@@ -771,13 +797,13 @@ mod tests {
     fn pin_and_editing_block_collapse() {
         let mut c = ctl();
         let t0 = now();
-        c.step(Input::TrayClick { icon: icon(), button: TrayButton::Left }, t0);
+        c.step(Input::MenuItem("open_island".into()), t0);
         c.step(Input::PinToggled, t0);
         let fx = c.step(Input::PointerSample { at: (900.0, 900.0) }, t0 + Duration::from_secs(5));
         assert!(fx.is_empty());
         assert_eq!(c.mode(), Some(Mode::Expanded));
         let mut c = ctl();
-        c.step(Input::TrayClick { icon: icon(), button: TrayButton::Left }, t0);
+        c.step(Input::MenuItem("open_island".into()), t0);
         c.step(Input::Editing(true), t0);
         let fx = c.step(Input::PointerSample { at: (900.0, 900.0) }, t0 + Duration::from_secs(5));
         assert!(fx.is_empty());
@@ -787,7 +813,7 @@ mod tests {
     fn escape_goes_expanded_compact_close() {
         let mut c = ctl();
         let t0 = now();
-        c.step(Input::TrayClick { icon: icon(), button: TrayButton::Left }, t0);
+        c.step(Input::MenuItem("open_island".into()), t0);
         let fx = c.step(Input::Escape, t0);
         assert_eq!(fx, vec![Effect::Resize(Mode::Compact)]);
         let fx = c.step(Input::Escape, t0);
@@ -809,13 +835,43 @@ mod tests {
     }
 
     #[test]
-    fn left_click_opens_expanded_right_click_does_nothing() {
+    fn left_click_opens_tracker_right_click_does_nothing() {
         let mut c = ctl();
         let t0 = now();
         let fx = c.step(Input::TrayClick { icon: icon(), button: TrayButton::Right }, t0);
         assert!(fx.is_empty());
         let fx = c.step(Input::TrayClick { icon: icon(), button: TrayButton::Left }, t0);
-        assert!(matches!(fx[0], Effect::Open { mode: Mode::Expanded, .. }));
+        assert_eq!(fx, vec![Effect::OpenTracker]);
+        // An open island closes first so the tracker isn't covered by the popup.
+        c.step(Input::MenuItem("open_island".into()), t0);
+        let fx = c.step(Input::TrayClick { icon: icon(), button: TrayButton::Left }, t0);
+        assert_eq!(fx, vec![Effect::Close, Effect::StopPointerPoll, Effect::OpenTracker]);
+        assert_eq!(c.mode(), None);
+    }
+
+    #[test]
+    fn tracker_link_closes_the_card_then_opens_the_tracker() {
+        let mut c = ctl();
+        let t0 = now();
+        c.step(Input::MenuItem("open_island".into()), t0);
+        let fx = c.step(Input::OpenTracker, t0);
+        assert_eq!(fx, vec![Effect::Close, Effect::StopPointerPoll, Effect::OpenTracker]);
+        assert_eq!(c.mode(), None);
+    }
+
+    #[test]
+    fn move_stage_is_local_in_demo_and_remote_otherwise() {
+        use career_protocol::ApplicationStatus as S;
+        let id = uuid::Uuid::from_u128(7);
+        let mut c = ctl();
+        c.step(Input::Snapshot(Box::new(snap())), now());
+        let fx = c.step(Input::MoveStage { id, status: S::Offer }, now());
+        assert_eq!(fx, vec![Effect::MoveStage { id, status: S::Offer }]);
+        let mut demo = snap();
+        demo.demo = true;
+        c.step(Input::Snapshot(Box::new(demo)), now());
+        let fx = c.step(Input::MoveStage { id, status: S::Offer }, now());
+        assert_eq!(fx, vec![Effect::DemoMoveStage { id, status: S::Offer }]);
     }
 
     #[test]
