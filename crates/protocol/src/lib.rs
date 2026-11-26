@@ -111,6 +111,61 @@ pub struct ApplicationSummary {
     /// Match score 0–100; `None` before evaluation.
     pub score: Option<u8>,
     pub updated_at: Timestamp,
+    /// Finer stage name than `status` ("Final Round", "Offer Ready"); `None` shows the status.
+    #[serde(default)]
+    pub stage_label: Option<String>,
+    /// The posting.
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub compensation: Option<Compensation>,
+    #[serde(default)]
+    pub next_step: Option<NextStep>,
+    /// The user's own notes; `None` when empty.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Status changes, oldest first; empty when no history was recorded.
+    #[serde(default)]
+    pub timeline: Vec<StageEvent>,
+}
+
+/// Pay for a role, from the posting or the offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Compensation {
+    /// Annual base in whole currency units.
+    pub annual: u32,
+    /// ISO 4217 code, e.g. "USD".
+    pub currency: String,
+    /// Everything beyond base: "0.15% equity · Full benefits".
+    pub detail: Option<String>,
+}
+
+/// The next thing that happens on an application.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextStep {
+    /// Short form for the table: "Respond", "Reviewing".
+    pub label: String,
+    /// Sentence for the inspector: "Respond to recruiter". `None` reuses `label`.
+    pub detail: Option<String>,
+    pub at: Option<Timestamp>,
+    /// `at` is a deadline for the user ("Respond Thu") rather than a scheduled event.
+    #[serde(default)]
+    pub due: bool,
+}
+
+/// One status change in an application's history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageEvent {
+    pub status: ApplicationStatus,
+    /// Finer name at that point ("Tech Screen"); `None` shows the status.
+    pub label: Option<String>,
+    pub at: Timestamp,
+}
+
+/// `PATCH /v1/applications/{id}` body: a user-driven stage move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetStatusRequest {
+    pub status: ApplicationStatus,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

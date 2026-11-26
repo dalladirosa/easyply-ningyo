@@ -5,7 +5,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 use axum::{
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch, post},
     Json, Router,
@@ -13,7 +13,6 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -186,31 +185,4 @@ async fn add_job_by_url(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!({ "job": job, "application": app }))))
-}
-
-#[derive(Deserialize)]
-struct StatusBody {
-    status: String,
-}
-
-/// User-driven status moves the UI needs now (skip/reopen land with the board).
-async fn set_status(
-    State(state): State<Arc<AppState>>,
-    auth: AuthUser,
-    Path(app): Path<Uuid>,
-    Json(body): Json<StatusBody>,
-) -> AppResult<StatusCode> {
-    let allowed = [
-        "skipped", "discovered", "withdrawn", "needs_review",
-    ];
-    if !allowed.contains(&body.status.as_str()) {
-        return Err(AppError::Validation(format!(
-            "status must be one of {}",
-            allowed.join(", ")
-        )));
-    }
-    crate::jobs::set_status(&state.db, auth.id, app, &body.status).await?;
-    crate::events::emit(&state, auth.id, "application.updated", Some("application"), Some(app.to_string()), serde_json::json!({"status": body.status}))
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
