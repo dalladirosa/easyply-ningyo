@@ -20,6 +20,8 @@ const AGENT_PAUSED: &str = "agent_paused";
 const SERVER_URL: &str = "server_url";
 const LAUNCH_AT_LOGIN: &str = "launch_at_login";
 const DEMO_SEEN: &str = "demo_seen";
+const DAILY_GOAL: &str = "island_daily_goal";
+const WEEKLY_GOAL: &str = "island_weekly_goal";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -46,6 +48,10 @@ pub struct Settings {
     pub launch_at_login: bool,
     /// The demo walkthrough card was dismissed.
     pub demo_seen: bool,
+    /// Submissions per day the island's Daily bar counts toward.
+    pub island_daily_goal: u32,
+    /// Submissions per Monday-started week the island's Weekly bar counts toward.
+    pub island_weekly_goal: u32,
 }
 
 impl Default for Settings {
@@ -65,6 +71,8 @@ impl Default for Settings {
             server_url: String::new(),
             launch_at_login: false,
             demo_seen: false,
+            island_daily_goal: 3,
+            island_weekly_goal: 15,
         }
     }
 }
@@ -105,6 +113,12 @@ impl Settings {
             launch_at_login: parse_bool(store.setting(LAUNCH_AT_LOGIN)?)
                 .unwrap_or(d.launch_at_login),
             demo_seen: parse_bool(store.setting(DEMO_SEEN)?).unwrap_or(d.demo_seen),
+            island_daily_goal: parse_u32(store.setting(DAILY_GOAL)?)
+                .filter(|v| (1..=100).contains(v))
+                .unwrap_or(d.island_daily_goal),
+            island_weekly_goal: parse_u32(store.setting(WEEKLY_GOAL)?)
+                .filter(|v| (1..=700).contains(v))
+                .unwrap_or(d.island_weekly_goal),
         })
     }
 
@@ -125,7 +139,9 @@ impl Settings {
         store.set_setting(AGENT_PAUSED, &self.agent_paused.to_string())?;
         store.set_setting(SERVER_URL, &self.server_url)?;
         store.set_setting(LAUNCH_AT_LOGIN, &self.launch_at_login.to_string())?;
-        store.set_setting(DEMO_SEEN, &self.demo_seen.to_string())
+        store.set_setting(DEMO_SEEN, &self.demo_seen.to_string())?;
+        store.set_setting(DAILY_GOAL, &self.island_daily_goal.to_string())?;
+        store.set_setting(WEEKLY_GOAL, &self.island_weekly_goal.to_string())
     }
 }
 
@@ -148,6 +164,7 @@ mod tests {
         assert!(s.island_show_status_title);
         assert!(!s.agent_paused);
         assert!(s.server_url.is_empty());
+        assert_eq!((s.island_daily_goal, s.island_weekly_goal), (3, 15));
     }
 
     #[test]
@@ -168,6 +185,8 @@ mod tests {
             server_url: "https://ci.example".into(),
             launch_at_login: true,
             demo_seen: true,
+            island_daily_goal: 5,
+            island_weekly_goal: 20,
         };
         s.save(&store).unwrap();
         assert_eq!(Settings::load(&store).unwrap(), s);
@@ -185,9 +204,11 @@ mod tests {
         store.set_setting("island_hover_delay_ms", "99999").unwrap();
         store.set_setting("island_placement", "bottom").unwrap();
         store.set_setting("island_show_status_title", "maybe").unwrap();
+        store.set_setting("island_daily_goal", "0").unwrap();
         let s = Settings::load(&store).unwrap();
         assert_eq!(s.island_hover_delay_ms, 150);
         assert_eq!(s.island_placement, "icon");
         assert!(s.island_show_status_title);
+        assert_eq!(s.island_daily_goal, 3);
     }
 }

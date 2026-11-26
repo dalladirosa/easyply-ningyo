@@ -24,6 +24,29 @@ pub struct IslandSnapshot {
     pub approvals: Vec<ApprovalSummary>,
     /// Most recently touched applications, at most 50.
     pub applications: Vec<ApplicationSummary>,
+    /// All-time funnel and 28-day send history; absent in snapshots cached before it existed.
+    #[serde(default)]
+    pub pipeline: Pipeline,
+}
+
+/// Days of send history in `Pipeline::momentum`.
+pub const MOMENTUM_DAYS: usize = 28;
+
+/// Funnel counts over every application, not just the 50 in `applications`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pipeline {
+    /// Live applications per post-submission board column.
+    pub applied: u32,
+    pub assessment: u32,
+    pub interview: u32,
+    pub offer: u32,
+    /// Applications ever submitted.
+    pub sent: u32,
+    /// Sent applications that heard back: assessment, interview, offer or rejected.
+    pub responded: u32,
+    /// Submissions per day in the user's timezone, oldest first; the last entry is today.
+    /// `MOMENTUM_DAYS` long when the server fills it, empty otherwise.
+    pub momentum: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

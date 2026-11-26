@@ -42,6 +42,22 @@ fn screen_width() -> Option<f32> {
     Some(CGDisplay::main().bounds().size.width as f32)
 }
 
+/// macOS shadows the whole transparent island window (a large empty rectangle around the
+/// card); the card paints its own shadow, so the window's is turned off.
+fn drop_window_shadow(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::AppKit(h) = handle.as_raw() {
+        // SAFETY: gpui's AppKit handle points at the window's live content NSView.
+        let view: &objc2_app_kit::NSView = unsafe { h.ns_view.cast().as_ref() };
+        if let Some(ns_window) = view.window() {
+            ns_window.setHasShadow(false);
+        }
+    }
+}
+
 pub struct Shell {
     store: Rc<Store>,
     signals: Rc<Signals>,
@@ -52,6 +68,8 @@ pub struct Shell {
     bus: Rc<Bus>,
     view: Option<WindowHandle<IslandView>>,
     polling: bool,
+    /// The pointer was over the tray icon on the last beat (hover edge detection).
+    over_icon: bool,
     frame: u32,
     visual: TrayVisual,
     hotkey: Option<hotkey::Hotkey>,
@@ -90,6 +108,7 @@ impl Shell {
             rx,
             view: None,
             polling: false,
+            over_icon: false,
             frame: 0,
             visual: TrayVisual::Idle,
             hotkey: if hotkey_enabled { hotkey::Hotkey::register() } else { None },
@@ -181,6 +200,7 @@ impl Shell {
         if self.hotkey.as_ref().is_some_and(|h| h.pressed()) {
             self.send(Input::Hotkey);
         }
+        self.watch_icon();
         if self.polling {
             if let Some(at) = pointer() {
                 self.send(Input::PointerSample { at });
@@ -224,16 +244,30 @@ impl Shell {
         }
     }
 
+    /// Hover detection: tray-icon 0.26.1's `Enter` event does not arrive for this icon (seen
+    /// on macOS with the pointer resting on it), so compare the pointer with the status item's
+    /// rect each beat and report the outside→inside edge.
+    fn watch_icon(&mut self) {
+        let icon = self
+            .tray
+            .rect()
+            .map(|r| tray::icon_zone(&r, tray::display_scale()));
+        let over = match (icon, pointer()) {
+            (Some(zone), Some(at)) => zone.contains(at),
+            _ => false,
+        };
+        if let (true, false, Some(icon)) = (over, self.over_icon, icon) {
+            self.send(Input::TrayEnter { icon });
+        }
+        self.over_icon = over;
+    }
+
     fn drain_tray(&mut self) {
         let scale = tray::display_scale();
         while let Ok(event) = TrayIconEvent::receiver().try_recv() {
             use tray_icon::TrayIconEvent as T;
             match event {
-                T::Enter { rect, .. } => {
-                    let icon = tray::icon_zone(&rect, scale);
-                    self.send(Input::TrayEnter { icon });
-                }
-                T::Move { .. } | T::Leave { .. } => {}
+                T::Enter { .. } | T::Move { .. } | T::Leave { .. } => {}
                 T::Click {
                     rect,
                     button,
@@ -273,7 +307,10 @@ impl Shell {
     fn apply(&mut self, effect: Effect, cx: &AsyncApp) {
         match effect {
             Effect::Open { mode, anchor } => self.open_island(mode, anchor, cx),
-            Effect::Resize(mode) => self.set_view(cx, |v, _w, cx| v.set_mode(mode, cx)),
+            Effect::Resize(mode) => {
+                self.set_view(cx, |v, _w, cx| v.set_mode(mode, cx));
+                self.update_panel_zone();
+            }
             Effect::Close => self.close_island(cx),
             Effect::SetTitle(t) => tray::set_title(&self.tray, t.as_deref()),
             Effect::SetTrayVisual(v) => {
@@ -363,6 +400,7 @@ impl Shell {
         let origin = self.panel_origin(&anchor);
         let size = crate::island::window_size();
         let bus = self.bus.clone();
+        let goals = self.controller.goals();
         let opened = cx.update(|cx| {
             cx.open_window(
                 WindowOptions {
@@ -383,7 +421,10 @@ impl Shell {
                     titlebar: None,
                     ..Default::default()
                 },
-                move |_window, cx| cx.new(|cx| IslandView::new(bus, cx)),
+                move |window, cx| {
+                    drop_window_shadow(window);
+                    cx.new(|cx| IslandView::new(bus, goals, cx))
+                },
             )
         });
         match opened {
@@ -427,18 +468,16 @@ impl Shell {
             })
     }
 
-    /// The card zone on screen: the window's top-left origin plus the card margin.
+    /// The card zone on screen: the window's top-left origin, the card margin, and the card's
+    /// offset inside the window for the current mode.
     fn update_panel_zone(&mut self) {
         let Some(origin) = self.window_origin else {
             return;
         };
-        let (w, h) = self
-            .controller
-            .mode()
-            .map(|m| m.size())
-            .unwrap_or(geometry::EXPANDED);
+        let mode = self.controller.mode().unwrap_or(Mode::Expanded);
+        let (x, y, w, h) = Controller::card_rect(mode);
         self.controller.set_panel_zone(Some(geometry::zone(
-            (origin.0 + WINDOW_MARGIN, origin.1 + WINDOW_MARGIN),
+            (origin.0 + WINDOW_MARGIN + x, origin.1 + WINDOW_MARGIN + y),
             (w, h),
         )));
     }

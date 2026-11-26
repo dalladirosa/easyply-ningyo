@@ -1,19 +1,27 @@
-//! Career Island palette, as 0xRRGGBB. The island dark theme from the design spec.
+//! Career Island palette, as 0xRRGGBB: the light "Solar Sand" theme from the pen.dev design.
 
-pub const BG: u32 = 0x0b0b0f;
-pub const SURFACE: u32 = 0x17171c;
-pub const RAISED: u32 = 0x202027;
-pub const ACCENT: u32 = 0x8b7cf6;
-pub const SUCCESS: u32 = 0x34c77b;
-pub const WARNING: u32 = 0xf5a524;
-pub const ERROR: u32 = 0xf2555a;
-pub const TEXT: u32 = 0xf4f4f6;
-pub const MUTED: u32 = 0xa1a1aa;
+pub const BG: u32 = 0xfffbf2;
+pub const SURFACE: u32 = 0xfbf7ee;
+pub const RAISED: u32 = 0xf2ede5;
+pub const ACCENT: u32 = 0xea580c;
+pub const SUCCESS: u32 = 0x0d9488;
+pub const WARNING: u32 = 0xd97706;
+pub const ERROR: u32 = 0xdc2626;
+pub const TEXT: u32 = 0x2c221e;
+/// Row labels: between `TEXT` and `MUTED`.
+pub const SECONDARY: u32 = 0x6b564c;
+pub const MUTED: u32 = 0x9c8478;
 
 /// Hairline between rows and around badges.
-pub const DIVIDER: u32 = 0x26262e;
+pub const DIVIDER: u32 = 0xf0ece3;
+/// The card's outline.
+pub const BORDER: u32 = 0xe9e5dc;
 /// Text on accent-coloured fills.
-pub const ON_ACCENT: u32 = 0x12101f;
+pub const ON_ACCENT: u32 = 0xffffff;
+
+/// Funnel stage and goal colours.
+pub const INDIGO: u32 = 0x4f46e5;
+pub const TEAL_INK: u32 = 0x0f766e;
 
 /// Badge text for a kind; backgrounds are the same colour at ~20% opacity (built inline).
 #[allow(dead_code)] // M4-M6 chips use these semantic names.

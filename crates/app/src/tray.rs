@@ -25,7 +25,6 @@ pub fn build_tray(state: TrayVisual) -> TrayIcon {
             builder.with_icon(first)
         };
         builder
-            .with_tooltip("Career Island")
             // Left-click opens the island; the menu stays on right-click.
             .with_menu_on_left_click(false)
             .build()
@@ -66,9 +65,13 @@ pub fn set_menu(tray: &TrayIcon, menu: muda::Menu) {
     tray.set_menu(Some(Box::new(menu)));
 }
 
-/// The tray's accessibility label (VoiceOver).
+/// The tray's VoiceOver label. Deliberately not a tooltip: the hover card already shows it.
 pub fn set_label(tray: &TrayIcon, label: &str) {
-    let _ = tray.set_tooltip(Some(label));
+    use objc2_app_kit::NSAccessibility;
+    let mtm = objc2::MainThreadMarker::new().expect("tray updates run on the main thread");
+    if let Some(button) = tray.ns_status_item().and_then(|item| item.button(mtm)) {
+        button.setAccessibilityLabel(Some(&objc2_foundation::NSString::from_str(label)));
+    }
 }
 
 /// Tray event rects are physical pixels; zones are points. A non-positive scale is treated as 1.0.
