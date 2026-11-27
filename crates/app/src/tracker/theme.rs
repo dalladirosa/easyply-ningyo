@@ -13,6 +13,8 @@ pub const CHIP: u32 = 0xf4ebd9;
 pub const INK: u32 = 0x2c221e;
 pub const INK_2: u32 = 0x6b564c;
 pub const INK_3: u32 = 0x9c8478;
+/// Body copy on the Career Memory page: story paragraphs after the first, facts.
+pub const INK_BODY: u32 = 0x443731;
 pub const ACCENT: u32 = 0xea580c;
 pub const INDIGO: u32 = 0x4f46e5;
 pub const AMBER: u32 = 0xd97706;

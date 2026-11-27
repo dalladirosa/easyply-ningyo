@@ -1,13 +1,13 @@
-//! Paints the tracker: sidebar (search, sections, momentum), workspace (toolbar, KPIs,
-//! table or board) and the inspector for the selected application.
+//! Paints the tracker: the app sidebar (shared with Career Memory), workspace (toolbar,
+//! section tabs and search, table or board) and the inspector for the selected application.
 
-use super::model::{Filter, Goal, Milestone, Nav, Row, Stage, PIPELINE};
+use super::model::{Goal, Milestone, Nav, Row, Stage, PIPELINE};
 use super::theme::{self as t, ink, tint};
-use super::{Layout, TrackerWindow};
+use super::{Layout, Page, TrackerWindow};
 use crate::text_field::single_line_window;
 use career_protocol::ApplicationStatus;
 use gpui::{
-    div, ease_out_quint, img, prelude::*, px, relative, rgb, svg, Animation, AnimationExt,
+    div, ease_out_quint, prelude::*, px, relative, rgb, svg, Animation, AnimationExt,
     AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Rgba, SharedString, Svg, Window,
 };
 use std::time::Duration;
@@ -25,14 +25,14 @@ const MENU_MS: u64 = 150;
 /// Search text shown at most this many chars wide; the window follows the caret.
 const SEARCH_COLS: usize = 22;
 
-fn text(size: f32, weight: FontWeight, color: impl Into<Hsla>) -> Div {
+pub(super) fn text(size: f32, weight: FontWeight, color: impl Into<Hsla>) -> Div {
     div()
         .text_size(px(size))
         .font_weight(weight)
         .text_color(color)
 }
 
-fn mono(size: f32, weight: FontWeight, color: impl Into<Hsla>) -> Div {
+pub(super) fn mono(size: f32, weight: FontWeight, color: impl Into<Hsla>) -> Div {
     text(size, weight, color).font_family(t::MONO)
 }
 
@@ -41,16 +41,46 @@ fn key(label: &'static str) -> Div {
     text(8.5, FontWeight::SEMIBOLD, rgb(t::INK_3)).child(label)
 }
 
-fn icon(path: &'static str, size: f32, color: u32) -> Svg {
+pub(super) fn icon(path: &'static str, size: f32, color: u32) -> Svg {
     svg().path(path).size(px(size)).flex_none().text_color(rgb(color))
 }
 
-fn dot(size: f32, color: Rgba) -> Div {
+pub(super) fn dot(size: f32, color: Rgba) -> Div {
     div().size(px(size)).flex_none().rounded_full().bg(color)
 }
 
 fn divider() -> Div {
     div().h(px(1.)).flex_none().bg(ink(0x12))
+}
+
+/// A page's header bar, shared by the tracker and Career Memory: title and subtitle on the
+/// left, the `actions` row on the right, a full-width rule below.
+pub(super) fn page_header(title: &'static str, subtitle: impl Into<SharedString>, actions: Div) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .justify_between()
+        .items_center()
+        .gap(px(16.))
+        .pt(px(14.))
+        .px(px(20.))
+        .pb(px(12.))
+        .border_b_1()
+        .border_color(ink(0x12))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(1.))
+                .child(text(16., FontWeight::SEMIBOLD, rgb(t::INK)).child(title))
+                .child(
+                    text(10.5, FontWeight::NORMAL, rgb(t::INK_3))
+                        .truncate()
+                        .child(subtitle.into()),
+                ),
+        )
+        .child(actions.flex_none())
 }
 
 fn date(at: chrono::DateTime<chrono::Local>) -> String {
@@ -142,19 +172,10 @@ fn goal_bar(label: &'static str, goal: Goal, color: u32) -> Div {
         )
 }
 
-fn nav_icon(nav: Nav) -> &'static str {
-    match nav {
-        Nav::All => "icons/lucide/layers.svg",
-        Nav::Upcoming => "icons/lucide/calendar.svg",
-        Nav::Interviews => "icons/lucide/message-square.svg",
-        Nav::Offers => "icons/lucide/sparkles.svg",
-        Nav::Archived => "icons/lucide/archive.svg",
-    }
-}
-
 /// Column `ix`'s entrance when the window opens. Plays once per window: the element state
-/// behind the id outlives re-renders. Reduce Motion keeps the fade and drops the rise.
-fn enter(column: Div, ix: usize, reduce_motion: bool) -> impl IntoElement {
+/// behind the id outlives re-renders, so the other page's columns at the same `ix` don't
+/// replay it. Reduce Motion keeps the fade and drops the rise.
+pub(super) fn enter(column: Div, ix: usize, reduce_motion: bool) -> impl IntoElement {
     let fade = Animation::new(Duration::from_millis(ENTER_MS)).with_easing(ease_out_quint());
     let mut steps = Vec::with_capacity(2);
     if ix > 0 {
@@ -181,6 +202,29 @@ fn enter(column: Div, ix: usize, reduce_motion: bool) -> impl IntoElement {
 impl Render for TrackerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduce = self.reduce_motion;
+        let columns: Vec<AnyElement> = match self.page {
+            Page::Tracker => vec![
+                enter(self.app_sidebar(cx), 0, reduce).into_any_element(),
+                enter(self.workspace(window, cx), 1, reduce).into_any_element(),
+                enter(self.inspector(cx), 2, reduce).into_any_element(),
+            ],
+            Page::CareerMemory => vec![
+                enter(self.app_sidebar(cx), 0, reduce).into_any_element(),
+                enter(self.memory_studio(window, cx), 1, reduce).into_any_element(),
+            ],
+        };
+        let page = div().size_full().flex().children(columns);
+        // The first page arrives with the window's entrance; only switches crossfade.
+        let page = if self.page_switches == 0 {
+            page.into_any_element()
+        } else {
+            page.with_animation(
+                ("tracker-page", self.page_switches),
+                Animation::new(Duration::from_millis(SWITCH_MS)).with_easing(ease_out_quint()),
+                |el, delta| el.opacity(delta),
+            )
+            .into_any_element()
+        };
         div()
             .id("tracker")
             .size_full()
@@ -192,70 +236,11 @@ impl Render for TrackerWindow {
             .line_height(relative(1.25))
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(enter(self.sidebar(window, cx), 0, reduce))
-            .child(enter(self.workspace(cx), 1, reduce))
-            .child(enter(self.inspector(cx), 2, reduce))
+            .child(page)
     }
 }
 
 impl TrackerWindow {
-    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        div()
-            .w(px(214.))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .p(px(14.))
-            .bg(rgb(t::SIDEBAR))
-            .border_r_1()
-            .border_color(ink(0x14))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    // The native traffic lights sit on the left of this row.
-                    .child(
-                        div()
-                            .h(px(17.))
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(img("brand/workcat.svg").w(px(14.96)).h(px(17.)).flex_none())
-                            .child(text(11., FontWeight::SEMIBOLD, rgb(t::INK)).child("WorkCat")),
-                    )
-                    .child(self.search_box(window, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .children(Nav::ALL.map(|nav| self.nav_item(nav, cx))),
-                    )
-                    .child(self.momentum_card()),
-            )
-            .child(
-                div()
-                    .id("log-application")
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(12.))
-                    .py(px(9.))
-                    .rounded(px(10.))
-                    .bg(rgb(t::INK))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(tint(t::INK, 0xe0)))
-                    .child(icon("icons/plus.svg", 12., t::SURFACE))
-                    .child(text(11., FontWeight::SEMIBOLD, rgb(t::SURFACE)).child("Log Application"))
-                    .on_click(cx.listener(|this, _, _, _| this.log_application())),
-            )
-    }
-
     fn search_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.search_focus.is_focused(window);
         let target = self.search_focus.clone();
@@ -279,6 +264,8 @@ impl TrackerWindow {
         };
         div()
             .id("search")
+            .w(px(170.))
+            .flex_none()
             .flex()
             .justify_between()
             .items_center()
@@ -309,53 +296,7 @@ impl TrackerWindow {
             .child(mono(9., FontWeight::MEDIUM, rgb(t::INK_3)).child("⌘K"))
     }
 
-    fn nav_item(&self, nav: Nav, cx: &mut Context<Self>) -> impl IntoElement {
-        let on = nav == self.nav;
-        let count = self.model.count(nav);
-        let marker = match nav {
-            Nav::Upcoming if count > 0 => Some(t::ACCENT),
-            Nav::Offers if count > 0 => Some(t::TEAL),
-            _ => None,
-        };
-        div()
-            .id(nav.label())
-            .flex()
-            .justify_between()
-            .items_center()
-            .px(px(9.))
-            .py(px(7.))
-            .rounded(px(8.))
-            .cursor_pointer()
-            .when(on, |d| d.bg(tint(t::ACCENT, 0x1a)))
-            .when(!on, |d| d.hover(|s| s.bg(ink(0x08))))
-            .on_click(cx.listener(move |this, _, _, cx| this.set_nav(nav, cx)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(icon(nav_icon(nav), 12., if on { t::ACCENT } else { t::INK_2 }))
-                    .child(if on {
-                        text(11., FontWeight::SEMIBOLD, rgb(t::INK)).child(nav.label())
-                    } else {
-                        text(11., FontWeight::NORMAL, rgb(t::INK_2)).child(nav.label())
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .when_some(marker, |d, c| d.child(dot(5., rgb(c))))
-                    .child(if on {
-                        mono(10., FontWeight::SEMIBOLD, rgb(t::ACCENT)).child(count.to_string())
-                    } else {
-                        mono(10., FontWeight::NORMAL, rgb(t::INK_3)).child(count.to_string())
-                    }),
-            )
-    }
-
-    fn momentum_card(&self) -> Div {
+    pub(super) fn momentum_card(&self) -> Div {
         let m = &self.model.momentum;
         let half = m.days.len() / 2;
         let heat_row = |cells: &[u32]| {
@@ -403,7 +344,7 @@ impl TrackerWindow {
             .child(goal_bar("Weekly", m.weekly, t::TEAL))
     }
 
-    fn workspace(&self, cx: &mut Context<Self>) -> Div {
+    fn workspace(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = match self.layout {
             Layout::Table => self.table(cx).into_any_element(),
             Layout::Board => self.board(cx).into_any_element(),
@@ -428,7 +369,7 @@ impl TrackerWindow {
             .flex_col()
             .bg(rgb(t::SURFACE))
             .child(self.toolbar(cx))
-            .child(self.kpi_bar(cx))
+            .child(self.section_bar(window, cx))
             .child(body)
     }
 
@@ -449,113 +390,98 @@ impl TrackerWindow {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.set_layout(layout, cx)))
         };
-        div()
+        let actions = div()
             .flex()
-            .justify_between()
             .items_center()
-            .pt(px(14.))
-            .px(px(20.))
-            .pb(px(12.))
-            .border_b_1()
-            .border_color(ink(0x12))
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(text(16., FontWeight::SEMIBOLD, rgb(t::INK)).child(self.nav.label()))
-                    .child(
-                        text(10.5, FontWeight::NORMAL, rgb(t::INK_3))
-                            .child(self.model.subtitle.clone()),
-                    ),
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .rounded(px(8.))
+                    .bg(rgb(t::CHIP))
+                    .border_1()
+                    .border_color(ink(0x12))
+                    .child(segment(Layout::Table, "Table", cx))
+                    .child(segment(Layout::Board, "Board", cx)),
             )
             .child(
                 div()
+                    .id("log")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(2.))
-                            .p(px(2.))
-                            .rounded(px(8.))
-                            .bg(rgb(t::CHIP))
-                            .border_1()
-                            .border_color(ink(0x12))
-                            .child(segment(Layout::Table, "Table", cx))
-                            .child(segment(Layout::Board, "Board", cx)),
-                    )
-                    .child(
-                        div()
-                            .id("log")
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(11.))
-                            .py(px(6.))
-                            .rounded(px(8.))
-                            .bg(rgb(t::ACCENT))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(tint(t::ACCENT, 0xe0)))
-                            .child(icon("icons/plus.svg", 11., t::SURFACE))
-                            .child(text(10.5, FontWeight::SEMIBOLD, rgb(t::SURFACE)).child("Log"))
-                            .on_click(cx.listener(|this, _, _, _| this.log_application())),
-                    ),
-            )
+                    .gap(px(4.))
+                    .px(px(11.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .bg(rgb(t::ACCENT))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(tint(t::ACCENT, 0xe0)))
+                    .child(icon("icons/plus.svg", 11., t::SURFACE))
+                    .child(text(10.5, FontWeight::SEMIBOLD, rgb(t::SURFACE)).child("Log"))
+                    .on_click(cx.listener(|this, _, _, _| this.log_application())),
+            );
+        page_header(self.title(), self.model.subtitle.clone(), actions)
     }
 
-    fn kpi_bar(&self, cx: &mut Context<Self>) -> Div {
-        let k = self.model.kpis;
-        let stat = |color: u32, value: u32, label: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .child(dot(5., rgb(color)))
-                .child(mono(12., FontWeight::BOLD, rgb(t::INK)).child(value.to_string()))
-                .child(text(10.5, FontWeight::NORMAL, rgb(t::INK_2)).child(label))
-        };
-        let chips = Filter::ALL.map(|filter| {
-            let on = filter == self.filter;
-            div()
-                .id(filter.label())
-                .px(px(8.))
-                .py(px(3.))
-                .rounded_full()
-                .cursor_pointer()
-                .bg(rgb(if on { t::INK } else { t::CHIP }))
-                .child(if on {
-                    text(9.5, FontWeight::SEMIBOLD, rgb(t::SURFACE)).child(filter.label())
-                } else {
-                    text(9.5, FontWeight::MEDIUM, rgb(t::INK_2)).child(filter.label())
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
+    /// "Tracker" over its sections; Job Hunter and Tailor CV are their own sidebar entries.
+    fn title(&self) -> &'static str {
+        if Nav::ALL.contains(&self.nav) {
+            "Tracker"
+        } else {
+            self.nav.label()
+        }
+    }
+
+    /// Section tabs (only under "Tracker") and the search over the listed applications.
+    fn section_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let tabs = div().flex().gap(px(4.)).when(Nav::ALL.contains(&self.nav), |d| {
+            d.children(Nav::ALL.map(|nav| self.section_tab(nav, cx)))
         });
         div()
             .flex()
             .justify_between()
             .items_center()
+            .gap(px(12.))
             .px(px(20.))
-            .py(px(10.))
+            .py(px(8.))
             .border_b_1()
             .border_color(ink(0x10))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(18.))
-                    .child(stat(t::INDIGO, k.sent, "Sent"))
-                    .child(stat(t::AMBER, k.active, "Active"))
-                    .child(stat(t::ACCENT, k.interviews, "Interview"))
-                    .child(stat(t::TEAL, k.offers, "Offers")),
-            )
-            .child(div().flex().gap(px(4.)).children(chips))
+            .child(tabs)
+            .child(self.search_box(window, cx))
+    }
+
+    fn section_tab(&self, nav: Nav, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = nav == self.nav;
+        let count = self.model.count(nav).to_string();
+        div()
+            .id(nav.label())
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(9.))
+            .py(px(4.))
+            .rounded_full()
+            .cursor_pointer()
+            .bg(rgb(if on { t::INK } else { t::CHIP }))
+            .when(!on, |d| d.hover(|s| s.bg(ink(0x14))))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_nav(nav, cx)))
+            .child(if on {
+                text(10., FontWeight::SEMIBOLD, rgb(t::SURFACE)).child(nav.label())
+            } else {
+                text(10., FontWeight::MEDIUM, rgb(t::INK_2)).child(nav.label())
+            })
+            .child(if on {
+                mono(9.5, FontWeight::MEDIUM, tint(t::SURFACE, 0xb0)).child(count)
+            } else {
+                mono(9.5, FontWeight::MEDIUM, rgb(t::INK_3)).child(count)
+            })
     }
 
     fn visible_rows(&self) -> Vec<&Row> {
         self.model
-            .visible(self.nav, self.filter, &self.search.text)
+            .visible(self.nav, &self.search.text)
             .collect()
     }
 
