@@ -1,6 +1,6 @@
-//! Who the island talks to and how it proves it. M2.7: the API token lives in
-//! the login keychain (or `CAREER_ISLAND_TOKEN` for dev); M2.8 writes it during
-//! onboarding. Resolution is cheap; `sync` re-resolves every retry.
+//! Who the island talks to and how it proves it: the API token comes from
+//! `CAREER_ISLAND_TOKEN`, the login keychain, or `~/.career-island/token`, put there
+//! outside the app. Resolution is cheap; `sync` re-resolves every retry.
 
 use career_core::Settings;
 
@@ -9,18 +9,6 @@ use career_core::Settings;
 pub struct Session {
     pub api_url: String,
     pub token: String,
-}
-
-/// Where the token came from, in priority order.
-#[allow(dead_code)] // M2.8 onboarding surfaces the source in its debug UI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TokenSource {
-    /// `CAREER_ISLAND_TOKEN` (dev, tests).
-    Env,
-    /// Login keychain, service `career-island` / account `api-token`.
-    Keychain,
-    /// `~/.career-island/token` — escape hatch when keychain is unavailable.
-    File,
 }
 
 const KEYCHAIN_SERVICE: &str = "career-island";
@@ -50,50 +38,11 @@ pub fn resolve(settings: &Settings, home: Option<&std::path::Path>) -> Option<Se
     Some(Session { api_url, token })
 }
 
-
-/// Persist the token where `resolve` will find it. Keychain first; falls back
-/// to the file with 0600 permissions when keychain write fails.
-#[allow(dead_code)] // M2.8 onboarding calls this after sign-in.
-pub fn store_token(token: &str, home: Option<&std::path::Path>) -> Result<(), String> {
-    match keychain_save(token) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            eprintln!("session: keychain save failed ({e}); using token file");
-            file_save(token, home)
-        }
-    }
-}
-
-/// Remove every stored token (sign-out).
-#[allow(dead_code)] // M2.8 onboarding.
-pub fn clear(home: Option<&std::path::Path>) {
-    keychain_delete();
-    if let Some(p) = token_file(home) {
-        let _ = std::fs::remove_file(p);
-    }
-}
-
 fn keychain_load() -> Option<String> {
     security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
         .filter(|t| !t.is_empty())
-}
-
-fn keychain_save(token: &str) -> Result<(), String> {
-    security_framework::passwords::set_generic_password(
-        KEYCHAIN_SERVICE,
-        KEYCHAIN_ACCOUNT,
-        token.as_bytes(),
-    )
-    .map_err(|e| format!("keychain: {e}"))
-}
-
-fn keychain_delete() {
-    let _ = security_framework::passwords::delete_generic_password(
-        KEYCHAIN_SERVICE,
-        KEYCHAIN_ACCOUNT,
-    );
 }
 
 fn token_file(home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
@@ -105,18 +54,4 @@ fn file_load(home: Option<&std::path::Path>) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|t| !t.is_empty())
-}
-
-fn file_save(token: &str, home: Option<&std::path::Path>) -> Result<(), String> {
-    let path = token_file(home).ok_or("no HOME for token file")?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, token).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
 }

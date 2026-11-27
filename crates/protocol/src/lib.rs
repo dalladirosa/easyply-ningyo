@@ -168,6 +168,39 @@ pub struct SetStatusRequest {
     pub status: ApplicationStatus,
 }
 
+/// `POST /v1/applications` body: an application the user sent on their own, logged from the
+/// hover card's Quick Log. Answered with `LoggedApplication`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogApplicationRequest {
+    pub company: String,
+    pub role: String,
+    /// One of `LOGGABLE_STAGES`.
+    pub status: ApplicationStatus,
+    /// The day it was sent, in the user's timezone; it counts toward that day's momentum.
+    pub applied_on: chrono::NaiveDate,
+    /// Work mode or place ("Remote", "Berlin · Hybrid").
+    pub location: Option<String>,
+    pub compensation: Option<Compensation>,
+    /// The posting.
+    pub url: Option<String>,
+    /// Appended to the application's notes.
+    pub note: Option<String>,
+}
+
+/// Stages Quick Log offers: an application the user sent is at least submitted.
+pub const LOGGABLE_STAGES: [ApplicationStatus; 4] = [
+    ApplicationStatus::Submitted,
+    ApplicationStatus::Assessment,
+    ApplicationStatus::Interview,
+    ApplicationStatus::Offer,
+];
+
+/// `POST /v1/applications` answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoggedApplication {
+    pub id: Uuid,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {

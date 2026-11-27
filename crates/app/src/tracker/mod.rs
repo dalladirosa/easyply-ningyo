@@ -7,7 +7,7 @@ mod model;
 mod theme;
 mod view;
 
-use crate::island::{DashboardDest, Goals, Input};
+use crate::island::{Goals, Input};
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use career_protocol::{ApplicationStatus, IslandSnapshot};
 use gpui::{
@@ -253,17 +253,15 @@ impl TrackerWindow {
         cx.notify();
     }
 
-    /// "Log" / "Log Application": the dashboard's Applications page, like the hover card's
-    /// "Log ⌘N".
+    /// "Log" / "Log Application": the hover card's Quick Log form, like its "+ Log ⌘N".
     fn log_application(&self) {
-        let _ = self.inputs.send(Input::OpenDashboard(DashboardDest::Page("applications")));
+        let _ = self.inputs.send(Input::OpenQuickLog);
     }
 
-    /// "Open ↗": the posting in the browser, else the dashboard's full record.
+    /// "Open ↗": the posting in the browser; nothing to open without one.
     fn open_selected(&self, cx: &mut Context<Self>) {
-        match self.selected.and_then(|id| self.model.row(id)).and_then(|r| r.url.clone()) {
-            Some(url) => cx.open_url(&url),
-            None => self.log_application(),
+        if let Some(url) = self.selected.and_then(|id| self.model.row(id)).and_then(|r| r.url.clone()) {
+            cx.open_url(&url);
         }
     }
 

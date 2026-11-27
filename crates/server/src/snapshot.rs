@@ -75,7 +75,7 @@ pub async fn agent_summary(state: &Arc<AppState>, user: Uuid) -> AppResult<Agent
     Ok(AgentSummary { state, paused, autonomy, current })
 }
 
-async fn user_tz(db: &Db, user: Uuid) -> AppResult<String> {
+pub async fn user_tz(db: &Db, user: Uuid) -> AppResult<String> {
     Ok(sqlx::query_scalar("SELECT tz FROM users WHERE id = $1")
         .bind(user)
         .fetch_optional(db)

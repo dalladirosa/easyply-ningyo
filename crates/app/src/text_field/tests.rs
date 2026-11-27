@@ -101,54 +101,10 @@ fn other_keys_and_shortcuts() {
 }
 
 #[test]
-fn visual_rows_wraps_long_line_at_space() {
-    let (rows, r, c) = visual_rows("aaa bbb ccc", 11, 8);
-    assert_eq!(rows, ["aaa bbb ", "ccc"]);
-    assert_eq!((r, c), (1, 3));
-}
-
-#[test]
-fn visual_rows_hard_breaks_long_word() {
-    let (rows, _, _) = visual_rows("abcdefghij", 0, 4);
-    assert_eq!(rows, ["abcd", "efgh", "ij"]);
-}
-
-#[test]
-fn caret_maps_to_wrapped_row_and_col() {
-    // "aaa bbb " | "ccc": cursor 8 is the start of row 1, cursor 7 the end of row 0's text.
-    let (_, r, c) = visual_rows("aaa bbb ccc", 8, 8);
-    assert_eq!((r, c), (1, 0));
-    let (_, r, c) = visual_rows("aaa bbb ccc", 7, 8);
-    assert_eq!((r, c), (0, 7));
-    let (_, r, c) = visual_rows("ab\ncd efgh", 8, 4);
-    assert_eq!((r, c), (2, 2));
-}
-
-#[test]
-fn caret_at_end_of_line_with_newline() {
-    let (rows, r, c) = visual_rows("ab\ncd", 2, 10);
-    assert_eq!(rows, ["ab", "cd"]);
-    assert_eq!((r, c), (0, 2));
-    let (rows, r, c) = visual_rows("ab\n", 3, 10);
-    assert_eq!(rows, ["ab", ""]);
-    assert_eq!((r, c), (1, 0));
-}
-
-#[test]
 fn single_line_window_follows_caret() {
     assert_eq!(single_line_window("abc", 3, 10), ("abc".into(), 3));
     assert_eq!(single_line_window("abcdefghij", 10, 4), ("ghij".into(), 4));
     assert_eq!(single_line_window("abcdefghij", 2, 4), ("abcd".into(), 2));
-}
-
-#[test]
-fn visual_rows_multibyte_safe() {
-    let (rows, r, c) = visual_rows("Café au lait", 12, 5);
-    assert_eq!(rows, ["Café ", "au ", "lait"]);
-    assert_eq!((r, c), (2, 4));
-    let (rows, r, c) = visual_rows("データ分析です", 7, 3);
-    assert_eq!(rows, ["データ", "分析で", "す"]);
-    assert_eq!((r, c), (2, 1));
 }
 
 #[test]

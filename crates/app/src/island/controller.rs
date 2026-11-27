@@ -2,62 +2,25 @@
 //! side effect leaves as an `Effect`; the shell between them only pumps pointers and timers.
 
 use crate::hover::Zone;
-use crate::island::geometry::{Placement, COMPACT, EXPANDED};
+use crate::island::geometry::{Placement, COMPACT, LOG, WINDOW};
 use crate::island::title::{self, TitleInput, TrayVisual};
-use career_protocol::IslandSnapshot;
+use career_protocol::{IslandSnapshot, LogApplicationRequest};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Compact,
-    Expanded,
+    /// The Quick Log form ("+ Log ⌘N").
+    Log,
 }
 
 impl Mode {
     pub fn size(self) -> (f32, f32) {
         match self {
             Mode::Compact => COMPACT,
-            Mode::Expanded => EXPANDED,
+            Mode::Log => LOG,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    Overview,
-    Applications,
-    Approvals,
-    Activity,
-    Agent,
-}
-
-impl Tab {
-    pub const ALL: [Tab; 5] = [
-        Tab::Overview,
-        Tab::Applications,
-        Tab::Approvals,
-        Tab::Activity,
-        Tab::Agent,
-    ];
-
-
-    /// Menu-bar tab label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Tab::Overview => "Overview",
-            Tab::Applications => "Applications",
-            Tab::Approvals => "Approvals",
-            Tab::Activity => "Activity",
-            Tab::Agent => "Agent",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Link {
-    Approval(String),
-    Application(String),
-    Agent,
 }
 
 #[derive(Clone, Debug)]
@@ -70,7 +33,6 @@ pub enum Input {
     Hotkey,
     MenuItem(String),
     Escape,
-    CardClicked,
     PinToggled,
     Snapshot(Box<IslandSnapshot>),
     /// Server reachability flips (M2 drives this).
@@ -78,20 +40,22 @@ pub enum Input {
     Online(bool),
     /// A poll beat; the controller decides from elapsed time what to do.
     Tick,
-    DeepLink(Link),
     /// A text field gained or lost editing focus inside the panel (M4 fields send this).
     #[allow(dead_code)]
     Editing(bool),
-    /// Server-driven "open the dashboard" (M3 events route here) and the card's "Log" link.
-    OpenDashboard(DashboardDest),
-    /// The card's "Tracker ↗" link: open the full tracker window.
+    /// Open the full tracker window: the card's "Tracker ↗" link and "need you" badge, and
+    /// notification links.
     OpenTracker,
+    /// "+ Log ⌘N" (card or tracker): show the Quick Log form.
+    OpenQuickLog,
+    /// Quick Log's Save with a validated request.
+    SaveLog(Box<LogApplicationRequest>),
+    /// The server answered a `LogApplication` effect.
+    LogSaved { ok: bool },
     /// The tracker's "Move Stage" picked a new status for an application.
     MoveStage { id: uuid::Uuid, status: career_protocol::ApplicationStatus },
     /// An API effect finished; `ok=false` marks the client offline.
     ApiDone { ok: bool },
-    /// Local toggle used before the server exists: pause/resume the agent flag.
-    ToggleAgent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,15 +64,13 @@ pub enum TrayButton {
     Right,
 }
 
-/// Where a dashboard open should land.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DashboardDest {
-    Page(&'static str),
-    Approval(String),
-    Application(String),
-    /// M6's Agent page destination.
-    #[allow(dead_code)]
-    Agent,
+/// How a Quick Log save ended, for the form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogOutcome {
+    /// Recorded; the form starts over.
+    Saved,
+    /// Not recorded; the form keeps the draft and says so.
+    Failed,
 }
 
 /// Everything the shell must do; it never guesses.
@@ -129,11 +91,9 @@ pub enum Effect {
     Notify(Notice),
     /// Rebuild the native menu from this spec.
     RebuildMenu(MenuSpec),
-    /// Open the dashboard window on a page (PopUp must be closed first).
-    OpenDashboard(DashboardDest),
     /// Open or focus the full tracker window (PopUp must be closed first).
     OpenTracker,
-    /// Make the panel key (hotkey/click/deep link only).
+    /// Make the panel key (hotkey, menu, Quick Log only).
     FocusPanel,
     /// Ask the server to pause/resume (M3; recorded intent meanwhile).
     SetAgentPaused(bool),
@@ -147,6 +107,12 @@ pub enum Effect {
     MoveStage { id: uuid::Uuid, status: career_protocol::ApplicationStatus },
     /// Move an application locally (demo mode only, in-memory).
     DemoMoveStage { id: uuid::Uuid, status: career_protocol::ApplicationStatus },
+    /// Ask the server to record a Quick Log; it answers with `Input::LogSaved`.
+    LogApplication(Box<LogApplicationRequest>),
+    /// Record a Quick Log locally (demo mode only, in-memory).
+    DemoLogApplication(Box<LogApplicationRequest>),
+    /// Tell the Quick Log form how its save ended.
+    QuickLog(LogOutcome),
     /// Quit the app (menu Quit).
     Quit,
 }
@@ -230,7 +196,6 @@ pub struct Controller {
     online: bool,
     signed_in: bool,
     hover: Hover,
-    tab: Tab,
     pinned: bool,
     editing: bool,
     icon: Option<Zone>,
@@ -249,7 +214,6 @@ impl Controller {
             online: true,
             signed_in: true,
             hover: Hover::Closed,
-            tab: Tab::Overview,
             editing: false,
             icon: None,
             panel_zone: None,
@@ -269,11 +233,6 @@ impl Controller {
             _ => None,
         }
     }
-
-    pub fn tab(&self) -> Tab {
-        self.tab
-    }
-
 
     pub fn pinned(&self) -> bool {
         self.pinned
@@ -386,23 +345,16 @@ impl Controller {
                     }
                 }
             }
-            I::CardClicked => match self.hover {
-                Hover::Open { .. } => self.expand(),
-                _ => vec![],
-            },
             I::Hotkey => match self.hover {
-                Hover::Open { mode: Mode::Expanded } => self.close(),
+                Hover::Open { .. } => self.close(),
                 _ => {
-                    let mut fx = self.open(Mode::Expanded);
+                    let mut fx = self.open(Mode::Compact);
                     fx.push(Effect::FocusPanel);
                     fx
                 }
             },
             I::Escape => match self.hover {
-                Hover::Open { mode: Mode::Expanded } => {
-                    self.hover = Hover::Open { mode: Mode::Compact };
-                    vec![Effect::Resize(Mode::Compact)]
-                }
+                Hover::Open { mode: Mode::Log } => self.to_compact(),
                 Hover::Open { mode: Mode::Compact } => self.close(),
                 _ => vec![],
             },
@@ -420,15 +372,42 @@ impl Controller {
             }
             I::Tick => self.pointer_step(now),
             I::MenuItem(id) => self.menu(&id),
-            I::DeepLink(link) => self.deep_link(link),
-            I::OpenDashboard(dest) => {
-                let mut fx = self.close();
-                fx.push(Effect::OpenDashboard(dest));
-                fx
-            }
             I::OpenTracker => {
                 let mut fx = self.close();
                 fx.push(Effect::OpenTracker);
+                fx
+            }
+            I::OpenQuickLog => {
+                let mut fx = match self.hover {
+                    Hover::Open { mode: Mode::Log } => vec![],
+                    Hover::Open { .. } => {
+                        self.hover = Hover::Open { mode: Mode::Log };
+                        vec![Effect::Resize(Mode::Log)]
+                    }
+                    Hover::Closed | Hover::Warming { .. } => self.open(Mode::Log),
+                };
+                fx.push(Effect::FocusPanel);
+                fx
+            }
+            I::SaveLog(req) => match self.hover {
+                Hover::Open { mode: Mode::Log } if self.snapshot.as_ref().is_some_and(|s| s.demo) => {
+                    let mut fx = vec![
+                        Effect::DemoLogApplication(req),
+                        Effect::QuickLog(LogOutcome::Saved),
+                    ];
+                    fx.extend(self.to_compact());
+                    fx
+                }
+                Hover::Open { mode: Mode::Log } => vec![Effect::LogApplication(req)],
+                // The form is gone (closed meanwhile): nothing to save from.
+                _ => vec![],
+            },
+            I::LogSaved { ok: false } => vec![Effect::QuickLog(LogOutcome::Failed)],
+            I::LogSaved { ok: true } => {
+                let mut fx = vec![Effect::QuickLog(LogOutcome::Saved)];
+                if self.hover == (Hover::Open { mode: Mode::Log }) {
+                    fx.extend(self.to_compact());
+                }
                 fx
             }
             I::MoveStage { id, status } => {
@@ -443,12 +422,6 @@ impl Controller {
                     self.online = false;
                 }
                 self.title_effects()
-            }
-            I::ToggleAgent => {
-                self.agent_paused = !self.agent_paused;
-                let mut fx = vec![Effect::SetAgentPaused(self.agent_paused)];
-                fx.extend(self.title_effects());
-                fx
             }
         }
     }
@@ -475,7 +448,9 @@ impl Controller {
                 }
             },
             Hover::Open { mode } => {
-                if self.pinned || self.editing {
+                // Typing into Quick Log must not be lost to a stray pointer: it stays until
+                // saved or dismissed.
+                if self.pinned || self.editing || mode == Mode::Log {
                     self.outside_since = None;
                     return vec![];
                 }
@@ -492,11 +467,7 @@ impl Controller {
                 let since = *self.outside_since.get_or_insert(now);
                 if now.duration_since(since) >= self.settings.collapse_grace {
                     match mode {
-                        Mode::Expanded => {
-                            self.hover = Hover::Open { mode: Mode::Compact };
-                            self.outside_since = None;
-                            vec![Effect::Resize(Mode::Compact)]
-                        }
+                        Mode::Log => self.to_compact(),
                         Mode::Compact => self.close(),
                     }
                 } else {
@@ -521,9 +492,11 @@ impl Controller {
         ]
     }
 
-    fn expand(&mut self) -> Vec<Effect> {
-        self.hover = Hover::Open { mode: Mode::Expanded };
-        vec![Effect::Resize(Mode::Expanded)]
+    /// Back to the overview card (Esc, "← Overview", a finished Quick Log).
+    fn to_compact(&mut self) -> Vec<Effect> {
+        self.hover = Hover::Open { mode: Mode::Compact };
+        self.outside_since = None;
+        vec![Effect::Resize(Mode::Compact)]
     }
 
     pub fn close(&mut self) -> Vec<Effect> {
@@ -544,12 +517,7 @@ impl Controller {
 
     fn menu(&mut self, id: &str) -> Vec<Effect> {
         match id {
-            "open_island" => self.open(Mode::Expanded),
-            "open_dashboard" => {
-                let mut fx = self.close();
-                fx.push(Effect::OpenDashboard(DashboardDest::Page("overview")));
-                fx
-            }
+            "open_island" => self.open(Mode::Compact),
             "pause" | "resume" => {
                 self.agent_paused = !self.agent_paused;
                 let mut fx = vec![Effect::SetAgentPaused(self.agent_paused)];
@@ -557,26 +525,14 @@ impl Controller {
                 fx
             }
             "run_discovery" => vec![Effect::RunDiscovery],
-            "settings" => {
-                let mut fx = self.close();
-                fx.push(Effect::OpenDashboard(DashboardDest::Page("settings")));
-                fx
-            }
             "quit" => {
                 let mut fx = self.close();
                 fx.push(Effect::Quit);
                 fx
             }
-            id if id.starts_with("approval:") => {
-                let id = id.trim_start_matches("approval:").to_string();
+            id if id.starts_with("approval:") || id.starts_with("app:") => {
                 let mut fx = self.close();
-                fx.push(Effect::OpenDashboard(DashboardDest::Approval(id)));
-                fx
-            }
-            id if id.starts_with("app:") => {
-                let id = id.trim_start_matches("app:").to_string();
-                let mut fx = self.close();
-                fx.push(Effect::OpenDashboard(DashboardDest::Application(id)));
+                fx.push(Effect::OpenTracker);
                 fx
             }
             id if id.starts_with("approve:") => vec![Effect::DemoResolveApproval {
@@ -589,18 +545,6 @@ impl Controller {
             }],
             _ => vec![],
         }
-    }
-
-    fn deep_link(&mut self, link: Link) -> Vec<Effect> {
-        let tab = match &link {
-            Link::Approval(_) => Tab::Approvals,
-            Link::Application(_) => Tab::Applications,
-            Link::Agent => Tab::Agent,
-        };
-        self.tab = tab;
-        let mut fx = self.open(Mode::Expanded);
-        fx.push(Effect::FocusPanel);
-        fx
     }
 
     /// New approvals and activity items since the last snapshot become notifications.
@@ -653,10 +597,10 @@ impl Controller {
         fx
     }
 
-    /// Where the card sits inside the window for a mode: top-centred in the 640-wide window.
+    /// Where the card sits inside the window for a mode: top-centred in the `WINDOW`.
     pub fn card_rect(mode: Mode) -> (f32, f32, f32, f32) {
         let (w, h) = mode.size();
-        ((EXPANDED.0 - w) / 2.0, 0.0, w, h)
+        ((WINDOW.0 - w) / 2.0, 0.0, w, h)
     }
 }
 
@@ -775,25 +719,6 @@ mod tests {
     }
 
     #[test]
-    fn expanded_shrinks_first_then_closes() {
-        let mut c = ctl();
-        let t0 = now();
-        c.step(Input::MenuItem("open_island".into()), t0);
-        assert_eq!(c.mode(), Some(Mode::Expanded));
-        c.set_panel_zone(Some(Zone { x0: 0.0, y0: 40.0, x1: 640.0, y1: 460.0 }));
-        let t1 = t0 + Duration::from_secs(1);
-        c.step(Input::PointerSample { at: (900.0, 900.0) }, t1);
-        let fx = c.step(Input::PointerSample { at: (900.0, 900.0) }, t1 + Duration::from_millis(500));
-        assert_eq!(fx, vec![Effect::Resize(Mode::Compact)]);
-        // The outside clock starts on the first post-shrink sample, so a close needs one
-        // more sample a full grace later.
-        let fx = c.step(Input::PointerSample { at: (900.0, 900.0) }, t1 + Duration::from_millis(1500));
-        assert!(fx.is_empty());
-        let fx = c.step(Input::PointerSample { at: (900.0, 900.0) }, t1 + Duration::from_millis(2000));
-        assert!(fx.contains(&Effect::Close));
-    }
-
-    #[test]
     fn pin_and_editing_block_collapse() {
         let mut c = ctl();
         let t0 = now();
@@ -801,7 +726,7 @@ mod tests {
         c.step(Input::PinToggled, t0);
         let fx = c.step(Input::PointerSample { at: (900.0, 900.0) }, t0 + Duration::from_secs(5));
         assert!(fx.is_empty());
-        assert_eq!(c.mode(), Some(Mode::Expanded));
+        assert_eq!(c.mode(), Some(Mode::Compact));
         let mut c = ctl();
         c.step(Input::MenuItem("open_island".into()), t0);
         c.step(Input::Editing(true), t0);
@@ -810,12 +735,10 @@ mod tests {
     }
 
     #[test]
-    fn escape_goes_expanded_compact_close() {
+    fn escape_closes_the_card() {
         let mut c = ctl();
         let t0 = now();
         c.step(Input::MenuItem("open_island".into()), t0);
-        let fx = c.step(Input::Escape, t0);
-        assert_eq!(fx, vec![Effect::Resize(Mode::Compact)]);
         let fx = c.step(Input::Escape, t0);
         assert!(fx.contains(&Effect::Close));
         let fx = c.step(Input::Escape, t0);
@@ -828,7 +751,7 @@ mod tests {
         let t0 = now();
         c.step(Input::TrayEnter { icon: icon() }, t0);
         let fx = c.step(Input::Hotkey, t0);
-        assert!(fx.iter().any(|e| matches!(e, Effect::Open { mode: Mode::Expanded, .. })));
+        assert!(fx.iter().any(|e| matches!(e, Effect::Open { mode: Mode::Compact, .. })));
         assert!(fx.contains(&Effect::FocusPanel));
         let fx = c.step(Input::Hotkey, t0);
         assert!(fx.contains(&Effect::Close));
@@ -875,24 +798,12 @@ mod tests {
     }
 
     #[test]
-    fn card_clicked_expands() {
+    fn approval_menu_items_open_the_tracker() {
         let mut c = ctl();
         let t0 = now();
-        c.step(Input::TrayEnter { icon: icon() }, t0);
-        c.step(Input::PointerSample { at: (110.0, 10.0) }, t0 + Duration::from_millis(200));
-        let fx = c.step(Input::CardClicked, t0);
-        assert_eq!(fx, vec![Effect::Resize(Mode::Expanded)]);
-    }
-
-    #[test]
-    fn deep_link_opens_approvals_focused() {
-        let mut c = ctl();
-        let t0 = now();
-        c.step(Input::Snapshot(Box::new(snap())), t0);
-        let fx = c.step(Input::DeepLink(Link::Approval("a1".into())), t0);
-        assert_eq!(c.tab(), Tab::Approvals);
-        assert!(fx.contains(&Effect::FocusPanel));
-        assert!(fx.iter().all(|e| !matches!(e, Effect::OpenDashboard(_))));
+        c.step(Input::MenuItem("open_island".into()), t0);
+        let fx = c.step(Input::MenuItem("approval:a1".into()), t0);
+        assert_eq!(fx, vec![Effect::Close, Effect::StopPointerPoll, Effect::OpenTracker]);
     }
 
     #[test]
@@ -906,11 +817,92 @@ mod tests {
     }
 
     #[test]
-    fn toggle_agent_flips_pause() {
+    fn pause_menu_item_flips_pause() {
         let mut c = ctl();
-        let fx = c.step(Input::ToggleAgent, now());
+        let fx = c.step(Input::MenuItem("pause".into()), now());
         assert!(fx.contains(&Effect::SetAgentPaused(true)));
-        let fx = c.step(Input::ToggleAgent, now());
+        let fx = c.step(Input::MenuItem("resume".into()), now());
         assert!(fx.contains(&Effect::SetAgentPaused(false)));
+    }
+
+    fn open_compact(c: &mut Controller) {
+        let t0 = now();
+        c.step(Input::TrayEnter { icon: icon() }, t0);
+        c.step(Input::PointerSample { at: (110.0, 10.0) }, t0 + Duration::from_millis(200));
+        assert_eq!(c.mode(), Some(Mode::Compact));
+    }
+
+    fn request() -> Box<LogApplicationRequest> {
+        Box::new(LogApplicationRequest {
+            company: "Figma".into(),
+            role: "Senior Product Designer".into(),
+            status: career_protocol::ApplicationStatus::Submitted,
+            applied_on: chrono::Local::now().date_naive(),
+            location: None,
+            compensation: None,
+            url: None,
+            note: None,
+        })
+    }
+
+    #[test]
+    fn quick_log_opens_from_the_card_and_from_closed() {
+        let mut c = ctl();
+        open_compact(&mut c);
+        let fx = c.step(Input::OpenQuickLog, now());
+        assert_eq!(fx, vec![Effect::Resize(Mode::Log), Effect::FocusPanel]);
+
+        let mut closed = ctl();
+        let fx = closed.step(Input::OpenQuickLog, now());
+        assert!(matches!(fx[0], Effect::Open { mode: Mode::Log, .. }));
+        assert_eq!(fx.last(), Some(&Effect::FocusPanel));
+    }
+
+    #[test]
+    fn quick_log_survives_the_pointer_leaving_and_esc_returns_to_the_card() {
+        let mut c = ctl();
+        open_compact(&mut c);
+        c.set_panel_zone(Some(Zone { x0: 0.0, y0: 40.0, x1: 348.0, y1: 544.0 }));
+        c.step(Input::OpenQuickLog, now());
+        let t0 = now();
+        c.step(Input::PointerSample { at: (900.0, 900.0) }, t0);
+        let fx = c.step(Input::Tick, t0 + Duration::from_secs(5));
+        assert_eq!(fx, vec![]);
+        assert_eq!(c.mode(), Some(Mode::Log));
+        assert_eq!(c.step(Input::Escape, now()), vec![Effect::Resize(Mode::Compact)]);
+    }
+
+    #[test]
+    fn quick_log_saves_remotely_and_returns_only_on_success() {
+        let mut c = ctl();
+        c.step(Input::Snapshot(Box::new(snap())), now());
+        open_compact(&mut c);
+        c.step(Input::OpenQuickLog, now());
+        assert_eq!(c.step(Input::SaveLog(request()), now()), vec![Effect::LogApplication(request())]);
+
+        assert_eq!(c.step(Input::LogSaved { ok: false }, now()), vec![Effect::QuickLog(LogOutcome::Failed)]);
+        assert_eq!(c.mode(), Some(Mode::Log), "a failed save keeps the form up");
+
+        let fx = c.step(Input::LogSaved { ok: true }, now());
+        assert_eq!(fx, vec![Effect::QuickLog(LogOutcome::Saved), Effect::Resize(Mode::Compact)]);
+    }
+
+    #[test]
+    fn quick_log_saves_locally_in_demo() {
+        let mut c = ctl();
+        let mut demo = snap();
+        demo.demo = true;
+        c.step(Input::Snapshot(Box::new(demo)), now());
+        open_compact(&mut c);
+        c.step(Input::OpenQuickLog, now());
+        let fx = c.step(Input::SaveLog(request()), now());
+        assert_eq!(fx, vec![
+            Effect::DemoLogApplication(request()),
+            Effect::QuickLog(LogOutcome::Saved),
+            Effect::Resize(Mode::Compact),
+        ]);
+        // A save that arrives after the form closed is dropped.
+        c.close();
+        assert_eq!(c.step(Input::SaveLog(request()), now()), vec![]);
     }
 }

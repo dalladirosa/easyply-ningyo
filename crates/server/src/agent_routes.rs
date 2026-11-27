@@ -10,6 +10,7 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
+use career_protocol::{LogApplicationRequest, LoggedApplication, LOGGABLE_STAGES};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/agent/paused", patch(set_paused))
         .route("/v1/agent/discovery", post(run_discovery))
         .route("/v1/sources", get(list_sources).post(add_source))
-        .route("/v1/applications", get(list_apps))
+        .route("/v1/applications", get(list_apps).post(log_application))
 }
 
 /// The island's compact line: same derivation as the snapshot, cheap.
@@ -158,6 +159,54 @@ async fn list_apps(
 ) -> AppResult<Json<Value>> {
     let apps = crate::jobs::list_applications(&state.db, auth.id, 50).await?;
     Ok(Json(json!({ "applications": apps })))
+}
+
+/// Longest company, role or mode Quick Log accepts; notes and urls get `LONG_TEXT`.
+const SHORT_TEXT: usize = 200;
+const LONG_TEXT: usize = 2000;
+
+/// `POST /v1/applications`: Quick Log records an application the user sent themselves.
+async fn log_application(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Json(mut body): Json<LogApplicationRequest>,
+) -> AppResult<(StatusCode, Json<LoggedApplication>)> {
+    let trimmed = |s: &str| s.trim().to_string();
+    let optional = |s: Option<String>| s.map(|s| trimmed(&s)).filter(|s| !s.is_empty());
+    body.company = trimmed(&body.company);
+    body.role = trimmed(&body.role);
+    body.location = optional(body.location);
+    body.url = optional(body.url);
+    body.note = optional(body.note);
+    if body.company.is_empty() || body.role.is_empty() {
+        return Err(AppError::Validation("company and role are required".into()));
+    }
+    let too_long = |s: Option<&str>, max: usize| s.is_some_and(|s| s.chars().count() > max);
+    if too_long(Some(&body.company), SHORT_TEXT)
+        || too_long(Some(&body.role), SHORT_TEXT)
+        || too_long(body.location.as_deref(), SHORT_TEXT)
+        || too_long(body.url.as_deref(), LONG_TEXT)
+        || too_long(body.note.as_deref(), LONG_TEXT)
+    {
+        return Err(AppError::Validation("a field is too long".into()));
+    }
+    if !LOGGABLE_STAGES.contains(&body.status) {
+        let allowed: Vec<&str> = LOGGABLE_STAGES.iter().map(|s| crate::jobs::status_text(*s)).collect();
+        return Err(AppError::Validation(format!("status must be one of {}", allowed.join(", "))));
+    }
+    let tz = crate::snapshot::user_tz(&state.db, auth.id).await?;
+    let app = crate::jobs::log_application(&state.db, auth.id, &tz, &body).await?;
+    let status = crate::jobs::status_text(body.status);
+    crate::events::emit(
+        &state,
+        auth.id,
+        "application.updated",
+        Some("application"),
+        Some(app.to_string()),
+        json!({"status": status, "message": format!("Logged {} · {}", body.company, body.role)}),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(LoggedApplication { id: app })))
 }
 
 #[derive(Deserialize)]
