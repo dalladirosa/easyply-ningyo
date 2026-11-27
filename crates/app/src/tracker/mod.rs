@@ -1,8 +1,11 @@
-//! The WorkCat tracker: a full window listing every application (sidebar sections, a
-//! table or board, and an inspector), opened from the hover card's "Tracker ↗" link or a
-//! left click on the tray icon. It renders the island's `IslandSnapshot`; the shell pushes
-//! each new snapshot while it is open.
+//! The WorkCat window: the tracker (sidebar sections, a table or board, and an inspector
+//! listing every application), opened from the hover card's "Tracker ↗" link or a left click
+//! on the tray icon, and the Career Memory page, opened from the tray menu or the tracker's
+//! sidebar. It renders the island's `IslandSnapshot`; the shell pushes each new snapshot
+//! while it is open.
 
+mod memory;
+mod memory_view;
 mod model;
 mod theme;
 mod view;
@@ -14,7 +17,8 @@ use gpui::{
     point, prelude::*, px, size, App, Bounds, Context, FocusHandle, Global, KeyDownEvent,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use model::{Filter, Nav, TrackerModel};
+use memory::{CareerMemory, STORY_MAX_CHARS};
+use model::{Nav, TrackerModel};
 use std::sync::mpsc::Sender;
 use uuid::Uuid;
 
@@ -26,13 +30,25 @@ enum Layout {
     Board,
 }
 
+/// What the window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Tracker,
+    CareerMemory,
+}
+
 struct OpenTracker(WindowHandle<TrackerWindow>);
 impl Global for OpenTracker {}
 
 pub struct TrackerWindow {
+    page: Page,
+    /// Bumped on each page switch so the new page's crossfade replays.
+    page_switches: usize,
     model: TrackerModel,
+    memory: CareerMemory,
+    story: TextEdit,
+    story_focus: FocusHandle,
     nav: Nav,
-    filter: Filter,
     layout: Layout,
     /// The inspected application; `None` after the inspector is closed.
     selected: Option<Uuid>,
@@ -51,19 +67,21 @@ pub struct TrackerWindow {
     inputs: Sender<Input>,
 }
 
-/// Opens the tracker on `snapshot`, or refreshes and focuses the open one.
-/// Must run on the main thread. Closing the window does not quit the app.
+/// Opens the window on `page`, or refreshes the open one, switches it to `page` and focuses
+/// it. Must run on the main thread. Closing the window does not quit the app.
 pub fn open_or_focus(
     cx: &mut App,
     snapshot: &IslandSnapshot,
     goals: Goals,
     inputs: Sender<Input>,
+    page: Page,
 ) -> Result<WindowHandle<TrackerWindow>, String> {
     if let Some(OpenTracker(handle)) = cx.try_global::<OpenTracker>() {
         let handle = *handle;
-        let shown = handle.update(cx, |t, _, cx| {
+        let shown = handle.update(cx, |t, window, cx| {
             t.goals = goals;
             t.set_snapshot(snapshot, cx);
+            t.set_page(page, window, cx);
         });
         // Err: the window was closed since; open a new one below.
         if shown.is_ok() {
@@ -72,6 +90,7 @@ pub fn open_or_focus(
         }
     }
     let model = TrackerModel::build(snapshot, goals, chrono::Local::now());
+    let memory = CareerMemory::new(snapshot.demo);
     let opened = cx
         .open_window(
             WindowOptions {
@@ -93,7 +112,7 @@ pub fn open_or_focus(
                 ..Default::default()
             },
             move |window, cx| {
-                let view = cx.new(|cx| TrackerWindow::new(model, goals, inputs, cx));
+                let view = cx.new(|cx| TrackerWindow::new(model, memory, page, goals, inputs, cx));
                 let root = view.read(cx).root_focus.clone();
                 window.focus(&root);
                 view
@@ -116,14 +135,21 @@ pub fn push_snapshot(cx: &mut App, snapshot: &IslandSnapshot) {
 impl TrackerWindow {
     fn new(
         model: TrackerModel,
+        memory: CareerMemory,
+        page: Page,
         goals: Goals,
         inputs: Sender<Input>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let story = TextEdit::new(true, STORY_MAX_CHARS).with_text(&memory.story);
         let mut t = TrackerWindow {
+            page,
+            page_switches: 0,
             model,
+            memory,
+            story,
+            story_focus: cx.focus_handle(),
             nav: Nav::All,
-            filter: Filter::All,
             layout: Layout::Table,
             selected: None,
             search: TextEdit::new(false, SEARCH_MAX_CHARS),
@@ -140,6 +166,55 @@ impl TrackerWindow {
         t
     }
 
+    /// Shows `page`; leaving a page drops the focus of its fields.
+    fn set_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if page != self.page {
+            self.page = page;
+            self.page_switches += 1;
+            self.move_menu = false;
+            window.focus(&self.root_focus);
+        }
+        cx.notify();
+    }
+
+    /// The Career Memory sidebar's Tracker, Job Hunter and Tailor CV entries.
+    fn show_tracker(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_page(Page::Tracker, window, cx);
+        self.set_nav(nav, cx);
+    }
+
+    /// "Click anywhere to write": focuses the story, the caret at its end on first focus.
+    fn focus_story(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.story_focus.is_focused(window) {
+            self.story = self.story.with_text(&self.story.text);
+            window.focus(&self.story_focus);
+        }
+        cx.notify();
+    }
+
+    fn type_story(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let shortcut = k.modifiers.platform || k.modifiers.control;
+        let next = match apply_key(&self.story, &k.key, k.key_char.as_deref(), shortcut) {
+            KeyOutcome::Changed(next) => next,
+            KeyOutcome::Paste => match cx.read_from_clipboard().and_then(|c| c.text()) {
+                Some(text) => self.story.paste(&text),
+                None => return,
+            },
+            // Esc or ⌘↩ ends editing.
+            KeyOutcome::Cancel | KeyOutcome::Submit => {
+                cx.stop_propagation();
+                window.focus(&self.root_focus);
+                cx.notify();
+                return;
+            }
+            KeyOutcome::Ignore => return,
+        };
+        cx.stop_propagation();
+        self.story = next;
+        cx.notify();
+    }
+
     fn set_snapshot(&mut self, snapshot: &IslandSnapshot, cx: &mut Context<Self>) {
         self.model = TrackerModel::build(snapshot, self.goals, chrono::Local::now());
         // A selection whose application left the snapshot falls back to the first row.
@@ -151,7 +226,7 @@ impl TrackerWindow {
 
     fn visible_ids(&self) -> Vec<Uuid> {
         self.model
-            .visible(self.nav, self.filter, &self.search.text)
+            .visible(self.nav, &self.search.text)
             .map(|r| r.id)
             .collect()
     }
@@ -166,13 +241,6 @@ impl TrackerWindow {
 
     fn set_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
         self.nav = nav;
-        self.filter = Filter::All;
-        self.reselect();
-        cx.notify();
-    }
-
-    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
-        self.filter = filter;
         self.reselect();
         cx.notify();
     }
@@ -208,15 +276,19 @@ impl TrackerWindow {
         cx.notify();
     }
 
-    /// Window-wide keys: ⌘K focuses search, ↑/↓ move the selection, Esc closes the stage
-    /// menu or clears the search.
+    /// Window-wide keys: ⌘K focuses search (from any page), ↑/↓ move the selection, Esc
+    /// closes the stage menu or clears the search.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        if k.key == "k" && k.modifiers.platform {
+            self.set_page(Page::Tracker, window, cx);
+            window.focus(&self.search_focus);
+            return;
+        }
+        if self.page != Page::Tracker {
+            return;
+        }
         match k.key.as_str() {
-            "k" if k.modifiers.platform => {
-                window.focus(&self.search_focus);
-                cx.notify();
-            }
             "up" => self.step_selection(-1, cx),
             "down" => self.step_selection(1, cx),
             "escape" if self.move_menu => self.set_move_menu(false, cx),

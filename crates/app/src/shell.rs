@@ -182,9 +182,12 @@ impl Shell {
                 self.send(Input::PinToggled);
             }
             // Debug-only: `CAREER_ISLAND_OPEN_TRACKER` opens the tracker window at start-up,
-            // as a tray left-click would.
-            if std::env::var_os("CAREER_ISLAND_OPEN_TRACKER").is_some() {
-                self.open_tracker(cx);
+            // as a tray left-click would; `CAREER_ISLAND_OPEN_MEMORY` opens it on Career
+            // Memory, as the tray menu's item would.
+            if std::env::var_os("CAREER_ISLAND_OPEN_MEMORY").is_some() {
+                self.open_tracker(crate::tracker::Page::CareerMemory, cx);
+            } else if std::env::var_os("CAREER_ISLAND_OPEN_TRACKER").is_some() {
+                self.open_tracker(crate::tracker::Page::Tracker, cx);
             }
             // Debug-only: `CAREER_ISLAND_OPEN_QUICK_LOG` opens the Quick Log form at start-up,
             // as "+ Log ⌘N" would.
@@ -312,7 +315,8 @@ impl Shell {
             Effect::RebuildMenu(spec) => self.rebuild_menu(spec),
             // The controller always emits `Close` before this effect, so the island is already
             // gone and won't cover the tracker.
-            Effect::OpenTracker => self.open_tracker(cx),
+            Effect::OpenTracker => self.open_tracker(crate::tracker::Page::Tracker, cx),
+            Effect::OpenCareerMemory => self.open_tracker(crate::tracker::Page::CareerMemory, cx),
             Effect::FocusPanel => self.focus_island(cx),
             Effect::SetAgentPaused(paused) => {
                 if let Err(e) = self.store.set_setting("agent_paused", &paused.to_string()) {
@@ -552,6 +556,8 @@ impl Shell {
         let _ = menu.append(&PredefinedMenuItem::separator());
         let island = MenuItem::with_id("open_island", "Open Island", true, None);
         let _ = menu.append(&island);
+        let memory = MenuItem::with_id("career_memory", "Career Memory", true, None);
+        let _ = menu.append(&memory);
         if !spec.approvals.is_empty() {
             let _ = menu.append(&PredefinedMenuItem::separator());
             for (id, label) in spec.approvals.iter().take(5) {
@@ -576,8 +582,8 @@ impl Shell {
         tray::set_menu(&self.tray, menu);
     }
 
-    /// Open/focus the tracker window on the latest snapshot.
-    fn open_tracker(&mut self, cx: &AsyncApp) {
+    /// Open/focus the WorkCat window on `page`, showing the latest snapshot.
+    fn open_tracker(&mut self, page: crate::tracker::Page, cx: &AsyncApp) {
         let empty;
         let snap = match &self.snapshot {
             Some(s) => s,
@@ -587,7 +593,7 @@ impl Shell {
             }
         };
         let (goals, inputs) = (self.controller.goals(), self.tx.clone());
-        match cx.update(|cx| crate::tracker::open_or_focus(cx, snap, goals, inputs)) {
+        match cx.update(|cx| crate::tracker::open_or_focus(cx, snap, goals, inputs, page)) {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => eprintln!("tracker: cannot open window: {e}"),
             Err(e) => eprintln!("tracker: app is gone: {e}"),

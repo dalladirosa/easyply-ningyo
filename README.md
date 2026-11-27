@@ -2,7 +2,10 @@
 
 A macOS menu bar app that tracks job applications: a tray icon whose state shows what the
 agent is doing, a hover card with the pipeline and a Quick Log form (⌘N), and a tracker
-window (left-click the icon) listing every application.
+window (left-click the icon) listing every application. The window's Career Memory page
+(tray menu → Career Memory, or the tracker's sidebar) shows the base CV, the career story and
+the verified building blocks tailored CVs use. It is UI only for now: demo mode shows sample
+content, otherwise it starts empty, and story edits are not saved.
 Rust, GPUI 0.2.2 and tray-icon.
 
 In Quick Log, enter annual pay separately from its currency. Choose a currency preset or
@@ -35,6 +38,7 @@ store is created.
 - `CAREER_ISLAND_AUTO_OPEN=1`: open the hover card at start-up under a fixed icon position and
   keep it open (for Macs where the notch hides the icon).
 - `CAREER_ISLAND_OPEN_TRACKER=1`: open the tracker window at start-up.
+- `CAREER_ISLAND_OPEN_MEMORY=1`: open the window on Career Memory at start-up.
 - `CAREER_ISLAND_OPEN_QUICK_LOG=1`: open the Quick Log form at start-up.
 - `CAREER_ISLAND_DEMO=1`: load the fictional demo snapshot (see `crates/app/assets/demo/`).
 
@@ -69,8 +73,8 @@ Stop a dev instance with `pkill -x career-island`.
   If another app already owns that combination, the app logs a line and runs without the hotkey.
 - Answers such as salary are stored unencrypted in the local SQLite file (0600 inside a 0700
   directory).
-- `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN`, `CAREER_ISLAND_OPEN_TRACKER` and
-  `CAREER_ISLAND_OPEN_QUICK_LOG` are for development.
+- `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN`, `CAREER_ISLAND_OPEN_TRACKER`,
+  `CAREER_ISLAND_OPEN_MEMORY` and `CAREER_ISLAND_OPEN_QUICK_LOG` are for development.
 
 ## Deploy (fly.io)
 

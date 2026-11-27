@@ -1,0 +1,451 @@
+//! Paints the app sidebar (Tracker, Career Memory, Job Hunter, Tailor CV), shared by both
+//! pages, and the Career Memory page's studio column ("Ultra-Minimal Editorial Studio": base
+//! CV strip, career story, verified building blocks).
+
+use super::memory::{story_lines, Block, StoryLine};
+use super::model::Nav;
+use super::theme::{self as t, ink, tint};
+use super::view::{dot, icon, mono, page_header, text};
+use super::{Page, TrackerWindow};
+use gpui::{
+    div, img, prelude::*, px, relative, rgb, Context, Div, FontWeight, HighlightStyle,
+    SharedString, Stateful, StyledText, Window,
+};
+
+/// Caret drawn inside the story's text so it wraps with the words around it.
+const CARET: &str = "|";
+
+/// A sidebar badge: text and colour on a tint of `tone` (or of ink for neutral counts).
+struct Badge {
+    label: String,
+    bg: gpui::Rgba,
+    fg: u32,
+}
+
+fn badge(b: Badge) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.5))
+        .py(px(1.5))
+        .rounded_full()
+        .bg(b.bg)
+        .child(mono(8., FontWeight::SEMIBOLD, rgb(b.fg)).child(b.label))
+}
+
+/// A header button, sized like the tracker's "Log". Not wired yet: the page is UI only.
+fn header_button(icon_path: &'static str, label: &'static str, dark: bool) -> Div {
+    let (bg, fg, glyph) = if dark { (t::INK, t::SURFACE, t::SURFACE) } else { (t::PANEL, t::INK, t::ACCENT) };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(11.))
+        .py(px(6.))
+        .rounded(px(8.))
+        .bg(rgb(bg))
+        .when(!dark, |d| d.border_1().border_color(ink(0x18)))
+        .child(icon(icon_path, 11., glyph))
+        .child(text(10.5, FontWeight::SEMIBOLD, rgb(fg)).child(label))
+}
+
+/// Mono small-caps label ("CAREER STORY · …").
+fn eyebrow(label: &'static str, color: u32) -> Div {
+    mono(9., FontWeight::SEMIBOLD, rgb(color)).child(label)
+}
+
+/// One story paragraph at the design's 1.6 line height; the caret, when here, in accent.
+fn paragraph(line: StoryLine<'_>, color: u32) -> Div {
+    let p = text(12., FontWeight::NORMAL, rgb(color)).line_height(relative(1.6));
+    match line.caret {
+        Some(at) => {
+            let mut s = String::with_capacity(line.text.len() + CARET.len());
+            s.push_str(&line.text[..at]);
+            s.push_str(CARET);
+            s.push_str(&line.text[at..]);
+            let caret = HighlightStyle { color: Some(rgb(t::ACCENT).into()), ..Default::default() };
+            p.child(StyledText::new(s).with_highlights([(at..at + CARET.len(), caret)]))
+        }
+        // An empty paragraph still takes a line.
+        None if line.text.is_empty() => p.child(" "),
+        None => p.child(SharedString::from(line.text.to_string())),
+    }
+}
+
+fn block_row(b: &Block) -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .items_center()
+        .gap(px(12.))
+        .px(px(2.))
+        .py(px(9.))
+        .border_b_1()
+        .border_color(ink(0x10))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(10.))
+                .child(dot(5., rgb(t::TEAL)))
+                .child(
+                    text(11., FontWeight::SEMIBOLD, rgb(t::INK))
+                        .w(px(82.))
+                        .flex_none()
+                        .truncate()
+                        .child(b.org.clone()),
+                )
+                .child(
+                    text(11., FontWeight::NORMAL, rgb(t::INK_BODY))
+                        .min_w_0()
+                        .truncate()
+                        .child(b.fact.clone()),
+                ),
+        )
+        .child(mono(9., FontWeight::MEDIUM, rgb(t::TEAL_INK)).flex_none().child(b.source.label()))
+}
+
+impl TrackerWindow {
+    /// "Ready" once a base CV is indexed; until then the page asks to be set up.
+    fn memory_badge(&self) -> Badge {
+        if self.memory.cv.is_some() {
+            Badge { label: "Ready".into(), bg: tint(t::ACCENT, 0x26), fg: t::ACCENT }
+        } else {
+            Badge { label: "Set up".into(), bg: ink(0x14), fg: t::INK_2 }
+        }
+    }
+
+    fn app_nav_item(
+        &self,
+        id: &'static str,
+        icon_path: &'static str,
+        on: bool,
+        badge_spec: Option<Badge>,
+        go: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex()
+            .justify_between()
+            .items_center()
+            .px(px(9.))
+            .py(px(8.))
+            .rounded(px(9.))
+            .cursor_pointer()
+            .when(on, |d| d.bg(tint(t::ACCENT, 0x1a)))
+            .when(!on, |d| d.hover(|s| s.bg(ink(0x08))))
+            .on_click(cx.listener(move |this, _, window, cx| go(this, window, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon(icon_path, 13., if on { t::ACCENT } else { t::INK_2 }))
+                    .child(if on {
+                        text(11., FontWeight::SEMIBOLD, rgb(t::INK)).child(id)
+                    } else {
+                        text(11., FontWeight::NORMAL, rgb(t::INK_2)).child(id)
+                    }),
+            )
+            .when_some(badge_spec, |d, b| d.child(badge(b)))
+    }
+
+    pub(super) fn app_sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let count = |nav| self.model.count(nav);
+        // Job Hunter and Tailor CV count what they open; nothing to count, no badge.
+        let some = |n: usize, label: &str, tone: u32| {
+            (n > 0).then(|| Badge { label: format!("{n} {label}"), bg: tint(tone, 0x14), fg: tone })
+        };
+        let tracker = self.page == Page::Tracker;
+        let on = |nav: Nav| tracker && self.nav == nav;
+        div()
+            .w(px(200.))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .p(px(14.))
+            .bg(rgb(t::SIDEBAR))
+            .border_r_1()
+            .border_color(ink(0x14))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    // The native traffic lights sit on the left of this row.
+                    .child(
+                        div()
+                            .h(px(17.))
+                            .flex()
+                            .justify_end()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(img("brand/workcat.svg").w(px(14.96)).h(px(17.)).flex_none())
+                            .child(text(11.5, FontWeight::SEMIBOLD, rgb(t::INK)).child("WorkCat")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(self.app_nav_item(
+                                "Tracker",
+                                "icons/lucide/layers.svg",
+                                tracker && Nav::ALL.contains(&self.nav),
+                                Some(Badge {
+                                    label: count(Nav::All).to_string(),
+                                    bg: ink(0x14),
+                                    fg: t::INK_2,
+                                }),
+                                |this, window, cx| this.show_tracker(Nav::All, window, cx),
+                                cx,
+                            ))
+                            .child(self.app_nav_item(
+                                "Career Memory",
+                                "icons/lucide/book-open.svg",
+                                !tracker,
+                                Some(self.memory_badge()),
+                                |this, window, cx| this.set_page(Page::CareerMemory, window, cx),
+                                cx,
+                            ))
+                            .child(self.app_nav_item(
+                                "Job Hunter",
+                                "icons/lucide/radar.svg",
+                                on(Nav::JobHunter),
+                                some(count(Nav::JobHunter), "new", t::ACCENT),
+                                |this, window, cx| this.show_tracker(Nav::JobHunter, window, cx),
+                                cx,
+                            ))
+                            .child(self.app_nav_item(
+                                "Tailor CV",
+                                "icons/lucide/sparkles.svg",
+                                on(Nav::TailorCv),
+                                some(count(Nav::TailorCv), "ready", t::INDIGO),
+                                |this, window, cx| this.show_tracker(Nav::TailorCv, window, cx),
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .when(!tracker, |d| d.child(self.facts_card()))
+                    .child(self.momentum_card()),
+            )
+    }
+
+    /// The Career Memory page's promise above the momentum card.
+    fn facts_card(&self) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(10.))
+            .rounded(px(10.))
+            .bg(tint(t::TEAL, 0x12))
+            .border_1()
+            .border_color(tint(t::TEAL, 0x2e))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(icon("icons/lucide/shield-check.svg", 12., t::TEAL_INK))
+                    .child(
+                        text(10., FontWeight::SEMIBOLD, rgb(t::TEAL_INK))
+                            .child("Never Invents Facts"),
+                    ),
+            )
+            .child(
+                text(9.5, FontWeight::NORMAL, rgb(t::INK_BODY))
+                    .line_height(relative(1.35))
+                    .child("Tailored CVs only use your base CV & story."),
+            )
+    }
+
+    pub(super) fn memory_studio(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(header_button("icons/lucide/mic.svg", "Speak", false))
+            .child(header_button("icons/lucide/upload.svg", "Update CV", true));
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(t::SURFACE))
+            .child(page_header(
+                "Career Memory",
+                "Your Base CV + Career Story — WorkCat tailors every application strictly from this page.",
+                actions,
+            ))
+            .child(
+                div()
+                    .id("memory-studio")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.))
+                    .p(px(20.))
+                    .child(self.cv_strip(cx))
+                    .child(self.story_editor(window, cx))
+                    .child(self.building_blocks()),
+            )
+    }
+
+    fn cv_strip(&self, cx: &mut Context<Self>) -> Div {
+        let strip = div()
+            .flex()
+            .flex_none()
+            .justify_between()
+            .items_center()
+            .gap(px(12.))
+            .px(px(14.))
+            .py(px(11.))
+            .rounded(px(11.))
+            .bg(rgb(t::PANEL))
+            .border_1()
+            .border_color(ink(0x12));
+        let Some(cv) = &self.memory.cv else {
+            return strip.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icon("icons/lucide/file-text.svg", 15., t::INK_3))
+                    .child(text(11.5, FontWeight::MEDIUM, rgb(t::INK_2)).child("No base CV yet"))
+                    .child(
+                        text(10.5, FontWeight::NORMAL, rgb(t::INK_3))
+                            .child("Update CV to index your roles and bullets"),
+                    ),
+            );
+        };
+        let tailored = self.model.count(Nav::TailorCv);
+        strip
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icon("icons/lucide/file-text.svg", 15., t::TEAL_INK))
+                    .child(
+                        mono(11.5, FontWeight::BOLD, rgb(t::INK))
+                            .min_w_0()
+                            .truncate()
+                            .child(cv.file.clone()),
+                    )
+                    .child(
+                        text(10.5, FontWeight::MEDIUM, rgb(t::TEAL_INK))
+                            .flex_none()
+                            .child(format!("✓ {} roles · {} bullets indexed", cv.roles, cv.bullets)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(text(10., FontWeight::MEDIUM, rgb(t::INK_2)).child("Preview PDF"))
+                    .when(tailored > 0, |d| {
+                        let plural = if tailored == 1 { "" } else { "s" };
+                        d.child(text(10., FontWeight::MEDIUM, rgb(t::INK_2)).child("  ·  ")).child(
+                            text(10., FontWeight::MEDIUM, rgb(t::INK_2))
+                                .id("tailored-cvs")
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(rgb(t::INK)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_tracker(Nav::TailorCv, window, cx)
+                                }))
+                                .child(format!("{tailored} tailored CV{plural} ↗")),
+                        )
+                    }),
+            )
+    }
+
+    fn story_editor(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.story_focus.is_focused(window);
+        let text_now = &self.story.text;
+        let body: Vec<Div> = if text_now.is_empty() && !focused {
+            vec![text(12., FontWeight::NORMAL, rgb(t::INK_3)).line_height(relative(1.6)).child(
+                "Tell WorkCat what your CV leaves out: side projects, impact, the context behind the numbers.",
+            )]
+        } else {
+            story_lines(text_now, focused.then_some(self.story.cursor))
+                .into_iter()
+                .enumerate()
+                .map(|(i, line)| paragraph(line, if i == 0 { t::INK } else { t::INK_BODY }))
+                .collect()
+        };
+        div()
+            .id("career-story")
+            .flex()
+            .flex_none()
+            .cursor_text()
+            .track_focus(&self.story_focus)
+            .on_click(cx.listener(|this, _, window, cx| this.focus_story(window, cx)))
+            .on_key_down(cx.listener(Self::type_story))
+            .child(div().w(px(2.5)).flex_none().bg(rgb(t::ACCENT)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_col()
+                    .gap(px(8.))
+                    .pt(px(4.))
+                    .pb(px(14.))
+                    .pl(px(16.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(eyebrow("CAREER STORY · CLICK ANYWHERE TO WRITE", t::ACCENT))
+                            .child(mono(9., FontWeight::NORMAL, rgb(t::INK_3)).child(
+                                if self.memory.demo { "Auto-saved" } else { "Not saved yet" },
+                            )),
+                    )
+                    .children(body),
+            )
+    }
+
+    fn building_blocks(&self) -> Div {
+        let blocks = &self.memory.blocks;
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .pb(px(6.))
+                    .child(eyebrow("VERIFIED BUILDING BLOCKS AVAILABLE FOR CV TAILORING", t::INK_3))
+                    .when(!blocks.is_empty(), |d| {
+                        d.child(eyebrow("All grounded · 0 invented", t::TEAL_INK))
+                    }),
+            )
+            .when(blocks.is_empty(), |d| {
+                d.child(
+                    text(11., FontWeight::NORMAL, rgb(t::INK_3))
+                        .py(px(9.))
+                        .child("Building blocks appear once your base CV is indexed."),
+                )
+            })
+            .children(blocks.iter().map(block_row))
+    }
+}

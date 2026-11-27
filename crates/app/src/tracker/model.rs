@@ -98,7 +98,8 @@ impl Stage {
     }
 }
 
-/// Sidebar sections.
+/// Tracker sections. The tabs above the table list `ALL`; `JobHunter` and `TailorCv` are app
+/// sidebar entries that open the tracker on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nav {
     All,
@@ -106,6 +107,10 @@ pub enum Nav {
     Interviews,
     Offers,
     Archived,
+    /// Roles the agent found that nobody has acted on yet.
+    JobHunter,
+    /// Tailored packages waiting for your review.
+    TailorCv,
 }
 
 impl Nav {
@@ -113,11 +118,13 @@ impl Nav {
 
     pub fn label(self) -> &'static str {
         match self {
-            Nav::All => "All Applications",
+            Nav::All => "All",
             Nav::Upcoming => "Upcoming",
             Nav::Interviews => "Interviews",
             Nav::Offers => "Offers",
             Nav::Archived => "Archived",
+            Nav::JobHunter => "Job Hunter",
+            Nav::TailorCv => "Tailor CV",
         }
     }
 
@@ -132,37 +139,8 @@ impl Nav {
             Nav::Interviews => matches!(stage, Stage::Screening | Stage::Interview),
             Nav::Offers => stage == Stage::Offer,
             Nav::Archived => stage.archived(),
-        }
-    }
-}
-
-/// Stage chips above the table; they narrow the current `Nav`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filter {
-    All,
-    Applied,
-    Interview,
-    Offer,
-}
-
-impl Filter {
-    pub const ALL: [Filter; 4] = [Filter::All, Filter::Applied, Filter::Interview, Filter::Offer];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Filter::All => "All",
-            Filter::Applied => "Applied",
-            Filter::Interview => "Interview",
-            Filter::Offer => "Offer",
-        }
-    }
-
-    pub fn contains(self, stage: Stage) -> bool {
-        match self {
-            Filter::All => true,
-            Filter::Applied => stage == Stage::Applied,
-            Filter::Interview => matches!(stage, Stage::Screening | Stage::Interview),
-            Filter::Offer => stage == Stage::Offer,
+            Nav::JobHunter => stage == Stage::Discovered,
+            Nav::TailorCv => stage == Stage::NeedsYou,
         }
     }
 }
@@ -386,14 +364,6 @@ impl Row {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Kpis {
-    pub sent: u32,
-    pub active: u32,
-    pub interviews: u32,
-    pub offers: u32,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Goal {
     pub done: u32,
@@ -419,9 +389,8 @@ pub struct Momentum {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackerModel {
     pub rows: Vec<Row>,
-    pub kpis: Kpis,
     pub momentum: Momentum,
-    /// "Q4 2026 · 39% reply rate · 2 active offers".
+    /// "Q4 2026 · 28 sent · 26 active · 39% reply rate", over the whole pipeline.
     pub subtitle: String,
 }
 
@@ -461,18 +430,11 @@ impl TrackerModel {
             .collect();
 
         let p = &snap.pipeline;
-        let kpis = Kpis {
-            sent: p.sent,
-            active: active(p),
-            interviews: p.interview,
-            offers: p.offer,
-        };
         let quarter = (now.month() - 1) / 3 + 1;
         let rest = if p.sent == 0 {
             "nothing sent yet".to_string()
         } else {
-            let plural = if p.offer == 1 { "" } else { "s" };
-            format!("{}% reply rate · {} active offer{plural}", reply_pct(p), p.offer)
+            format!("{} sent · {} active · {}% reply rate", p.sent, active(p), reply_pct(p))
         };
         let momentum = Momentum {
             days: padded_momentum(&p.momentum),
@@ -489,7 +451,6 @@ impl TrackerModel {
 
         TrackerModel {
             rows,
-            kpis,
             momentum,
             subtitle: format!("Q{quarter} {} · {rest}", now.year()),
         }
@@ -499,15 +460,10 @@ impl TrackerModel {
         self.rows.iter().filter(|r| nav.contains(r.stage)).count()
     }
 
-    pub fn visible<'a>(
-        &'a self,
-        nav: Nav,
-        filter: Filter,
-        query: &'a str,
-    ) -> impl Iterator<Item = &'a Row> + 'a {
+    pub fn visible<'a>(&'a self, nav: Nav, query: &'a str) -> impl Iterator<Item = &'a Row> + 'a {
         self.rows
             .iter()
-            .filter(move |r| nav.contains(r.stage) && filter.contains(r.stage) && r.matches(query))
+            .filter(move |r| nav.contains(r.stage) && r.matches(query))
     }
 
     pub fn row(&self, id: Uuid) -> Option<&Row> {
@@ -664,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn kpis_and_subtitle_come_from_the_whole_pipeline() {
+    fn subtitle_comes_from_the_whole_pipeline() {
         let pipeline = Pipeline {
             applied: 12,
             assessment: 7,
@@ -675,14 +631,13 @@ mod tests {
             momentum: vec![],
         };
         let m = TrackerModel::build(&snap(vec![], pipeline), GOALS, now());
-        assert_eq!(m.kpis, Kpis { sent: 28, active: 26, interviews: 5, offers: 2 });
-        assert_eq!(m.subtitle, "Q4 2026 · 39% reply rate · 2 active offers");
+        assert_eq!(m.subtitle, "Q4 2026 · 28 sent · 26 active · 39% reply rate");
         let none = TrackerModel::build(&snap(vec![], Pipeline::default()), GOALS, now());
         assert_eq!(none.subtitle, "Q4 2026 · nothing sent yet");
     }
 
     #[test]
-    fn sidebar_sections_partition_by_stage() {
+    fn sections_partition_by_stage() {
         let m = sample();
         assert_eq!(m.count(Nav::All), 6);
         // Offer, interview, screening, awaiting approval.
@@ -694,15 +649,14 @@ mod tests {
     }
 
     #[test]
-    fn filter_and_search_narrow_the_section() {
+    fn search_narrows_the_section() {
         let m = sample();
-        let names = |nav, filter, q| -> Vec<String> {
-            m.visible(nav, filter, q).map(|r| r.company.clone()).collect()
+        let names = |nav, q| -> Vec<String> {
+            m.visible(nav, q).map(|r| r.company.clone()).collect()
         };
-        assert_eq!(names(Nav::All, Filter::Applied, ""), ["Figma", "Raycast"]);
-        assert_eq!(names(Nav::All, Filter::Interview, ""), ["Stripe", "Vercel"]);
-        assert_eq!(names(Nav::All, Filter::All, "  rAY "), ["Raycast"]);
-        assert!(names(Nav::Offers, Filter::Applied, "").is_empty());
+        assert_eq!(names(Nav::Interviews, ""), ["Stripe", "Vercel"]);
+        assert_eq!(names(Nav::All, "  rAY "), ["Raycast"]);
+        assert!(names(Nav::Offers, "ray").is_empty());
     }
 
     #[test]

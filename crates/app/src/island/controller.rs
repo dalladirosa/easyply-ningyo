@@ -93,6 +93,8 @@ pub enum Effect {
     RebuildMenu(MenuSpec),
     /// Open or focus the full tracker window (PopUp must be closed first).
     OpenTracker,
+    /// Open or focus the WorkCat window on its Career Memory page (tray menu).
+    OpenCareerMemory,
     /// Make the panel key (hotkey, menu, Quick Log only).
     FocusPanel,
     /// Ask the server to pause/resume (M3; recorded intent meanwhile).
@@ -525,6 +527,11 @@ impl Controller {
                 fx
             }
             "run_discovery" => vec![Effect::RunDiscovery],
+            "career_memory" => {
+                let mut fx = self.close();
+                fx.push(Effect::OpenCareerMemory);
+                fx
+            }
             "quit" => {
                 let mut fx = self.close();
                 fx.push(Effect::Quit);
@@ -779,6 +786,16 @@ mod tests {
         c.step(Input::MenuItem("open_island".into()), t0);
         let fx = c.step(Input::OpenTracker, t0);
         assert_eq!(fx, vec![Effect::Close, Effect::StopPointerPoll, Effect::OpenTracker]);
+        assert_eq!(c.mode(), None);
+    }
+
+    #[test]
+    fn career_memory_menu_closes_the_card_then_opens_the_page() {
+        let mut c = ctl();
+        let t0 = now();
+        c.step(Input::MenuItem("open_island".into()), t0);
+        let fx = c.step(Input::MenuItem("career_memory".into()), t0);
+        assert_eq!(fx, vec![Effect::Close, Effect::StopPointerPoll, Effect::OpenCareerMemory]);
         assert_eq!(c.mode(), None);
     }
 

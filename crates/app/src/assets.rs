@@ -1,5 +1,5 @@
 //! Assets bundled into the binary: our own minimal glyphs (1.5 px lines on a 24 px grid),
-//! the Lucide glyphs (ISC, see `assets/icons/lucide/LICENSE`) the hover card and the tracker
+//! the Lucide glyphs (ISC, see `assets/icons/lucide/LICENSE`) the hover card and the WorkCat
 //! window use, and the WorkCat brand mark.
 
 use gpui::{AssetSource, Result, SharedString};
@@ -11,7 +11,7 @@ macro_rules! asset {
     };
 }
 
-const ASSETS: [(&str, &[u8]); 16] = [
+const ASSETS: [(&str, &[u8]); 22] = [
     asset!("icons/plus.svg"),
     asset!("icons/arrow-up-right.svg"),
     asset!("icons/flame.svg"),
@@ -27,6 +27,12 @@ const ASSETS: [(&str, &[u8]); 16] = [
     asset!("icons/lucide/briefcase.svg"),
     asset!("icons/lucide/link.svg"),
     asset!("icons/lucide/sticky-note.svg"),
+    asset!("icons/lucide/book-open.svg"),
+    asset!("icons/lucide/radar.svg"),
+    asset!("icons/lucide/shield-check.svg"),
+    asset!("icons/lucide/mic.svg"),
+    asset!("icons/lucide/upload.svg"),
+    asset!("icons/lucide/file-text.svg"),
     asset!("brand/workcat.svg"),
 ];
 
