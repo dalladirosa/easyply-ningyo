@@ -1,10 +1,12 @@
-//! The island's root view: one always-expanded-size transparent window whose inner card
-//! morphs between Compact and Expanded. All decisions come from the `Controller`; this
-//! view only renders the snapshot the shell hands it and forwards clicks as `Input`s.
+//! The island's root view: one transparent window whose inner card morphs between the
+//! overview card and the Quick Log form. All decisions come from the `Controller`; this view
+//! only renders the snapshot the shell hands it, owns the form's draft, and forwards clicks
+//! as `Input`s.
 
 use crate::island::compact::compact_body;
-use crate::island::controller::{DashboardDest, Goals, Input, Mode, Tab};
-use crate::island::expanded::expanded_body;
+use crate::island::controller::{Goals, Input, LogOutcome, Mode};
+use crate::island::quick_log::{Action, Field, Form, SaveState, Stage, WorkArrangement};
+use crate::island::quick_log_view::quick_log_body;
 use crate::island::{Bus, Controller};
 use crate::island::theme;
 use career_protocol::IslandSnapshot;
@@ -29,9 +31,9 @@ pub struct IslandView {
     prev_mode: Mode,
     /// Bumped on every mode change; the with_animation id re-runs the morph.
     morphs: u64,
-    tab: Tab,
-    pinned: bool,
     goals: Goals,
+    /// The Quick Log draft; kept across Esc so reopening resumes it, cleared once saved.
+    log: Form,
     focus: FocusHandle,
 }
 
@@ -43,9 +45,8 @@ impl IslandView {
             mode: Mode::Compact,
             prev_mode: Mode::Compact,
             morphs: 0,
-            tab: Tab::Overview,
-            pinned: false,
             goals,
+            log: Form::new(today()),
             focus: cx.focus_handle(),
         }
     }
@@ -74,17 +75,7 @@ impl IslandView {
         cx.notify();
     }
 
-    pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.tab = tab;
-        cx.notify();
-    }
-
-    pub fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
-        self.pinned = pinned;
-        cx.notify();
-    }
-
-    /// Hotkey/click/deep link wants this window key so Escape and typing land here.
+    /// Hotkey/menu/Quick Log wants this window key so Escape and typing land here.
     pub fn grab_focus(&self, window: &mut Window) {
         self.focus.focus(window);
     }
@@ -95,6 +86,80 @@ impl IslandView {
 
     fn send(&self, input: Input) {
         self.bus.send(input);
+    }
+
+    pub(crate) fn focus_log_field(&mut self, field: Field, cx: &mut Context<Self>) {
+        self.log.focus(field);
+        cx.notify();
+    }
+
+    pub(crate) fn select_log_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        self.log.select_stage(stage);
+        cx.notify();
+    }
+
+    pub(crate) fn select_log_currency(&mut self, currency: &str, cx: &mut Context<Self>) {
+        if self.log.save != SaveState::Saving {
+            self.log.select_currency(currency);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn select_log_work_arrangement(&mut self, arrangement: WorkArrangement, cx: &mut Context<Self>) {
+        if self.log.save != SaveState::Saving {
+            self.log.select_work_arrangement(arrangement);
+            cx.notify();
+        }
+    }
+
+    /// Save: a valid draft goes to the controller and waits; otherwise the caret moves to
+    /// the first field that needs fixing.
+    pub(crate) fn submit_log(&mut self, cx: &mut Context<Self>) {
+        if self.log.save == SaveState::Saving {
+            return;
+        }
+        match self.log.request(today()) {
+            Ok(req) => {
+                self.log.save = SaveState::Saving;
+                self.send(Input::SaveLog(Box::new(req)));
+            }
+            Err(invalid) => {
+                self.log.focus = invalid[0];
+                self.log.invalid = invalid;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The shell reports how the last save ended.
+    pub fn set_log_outcome(&mut self, outcome: LogOutcome, cx: &mut Context<Self>) {
+        match outcome {
+            LogOutcome::Saved => self.log = Form::new(today()),
+            LogOutcome::Failed => self.log.save = SaveState::Failed,
+        }
+        cx.notify();
+    }
+
+    /// Every key while the form shows: Esc backs out, ↵ saves, the rest edits the draft.
+    fn log_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        cx.stop_propagation();
+        // The draft is frozen while the server decides; only Esc still works.
+        if self.log.save == SaveState::Saving && k.key != "escape" {
+            return;
+        }
+        let cmd = k.modifiers.platform || k.modifiers.control;
+        match self.log.key(&k.key, k.key_char.as_deref(), cmd, k.modifiers.shift, today()) {
+            Action::None => {}
+            Action::Submit => return self.submit_log(cx),
+            Action::Cancel => return self.send(Input::Escape),
+            Action::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    self.log.paste(&text);
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn card_geometry(&self) -> (f32, f32, f32, f32) {
@@ -112,15 +177,9 @@ impl Render for IslandView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (x, y, w, h) = self.card_geometry();
         let (px_, py, pw, ph) = Self::card_geometry_for(self.prev_mode);
-        let body: AnyElementCompat = match self.mode {
+        let body: gpui::AnyElement = match self.mode {
             Mode::Compact => compact_body(self.snap.as_ref(), self.goals, &self.bus, cx),
-            Mode::Expanded => expanded_body(
-                self.snap.as_ref(),
-                self.tab,
-                self.pinned,
-                &self.bus,
-                cx,
-            ),
+            Mode::Log => quick_log_body(&self.log, self.snap.as_ref(), self.goals, cx),
         };
         let morphs = self.morphs;
         div()
@@ -128,12 +187,14 @@ impl Render for IslandView {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
-                if e.keystroke.key == "escape" {
+                if this.mode == Mode::Log {
+                    this.log_key(e, cx);
+                } else if e.keystroke.key == "escape" {
                     this.send(Input::Escape);
                     cx.stop_propagation();
                 } else if e.keystroke.key == "n" && e.keystroke.modifiers.platform {
-                    // ⌘N: the compact card's "Log" link.
-                    this.send(Input::OpenDashboard(DashboardDest::Page("applications")));
+                    // ⌘N: the compact card's "+ Log" link.
+                    this.send(Input::OpenQuickLog);
                     cx.stop_propagation();
                 }
             }))
@@ -155,9 +216,6 @@ impl Render for IslandView {
                     .font_family(crate::island::ISLAND_FONT)
                     .text_color(rgb(theme::TEXT))
                     .shadow_lg()
-                    .on_click(cx.listener(|this, _e, _window, _cx| {
-                        this.send(Input::CardClicked);
-                    }))
                     .child(body)
                     .with_animation(
                         ("morph", morphs),
@@ -175,5 +233,6 @@ impl Render for IslandView {
     }
 }
 
-/// The island view renders children as `AnyElement` so compact/expanded share one card type.
-type AnyElementCompat = gpui::AnyElement;
+fn today() -> chrono::NaiveDate {
+    chrono::Local::now().date_naive()
+}

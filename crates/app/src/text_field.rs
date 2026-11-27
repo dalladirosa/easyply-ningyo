@@ -1,9 +1,5 @@
-//! A reusable text field: edit logic (pure, immutable) plus a GPUI render helper.
-
-use crate::dashboard::theme;
-use gpui::{div, prelude::*, px, rgb, Div, SharedString};
-
-const ROW_HEIGHT: f32 = 18.;
+//! A reusable single- or multi-line text edit: pure, immutable key handling. Views paint it
+//! themselves (`single_line_window` picks the visible slice).
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextEdit {
@@ -124,112 +120,12 @@ pub fn apply_key(edit: &TextEdit, key: &str, key_char: Option<&str>, cmd: bool) 
     }
 }
 
-fn caret() -> Div {
-    div()
-        .w(px(2.))
-        .h(px(14.))
-        .flex_none()
-        .bg(rgb(theme::ACCENT))
-}
-
-fn row(line: &str, caret_at: Option<usize>) -> Div {
-    let base = div()
-        .h(px(ROW_HEIGHT))
-        .flex()
-        .items_center()
-        .whitespace_nowrap();
-    match caret_at {
-        Some(i) => {
-            let before: String = line.chars().take(i).collect();
-            let after: String = line.chars().skip(i).collect();
-            base.child(before).child(caret()).child(after)
-        }
-        None => base.child(line.to_string()),
-    }
-}
-
-/// Splits `text` into visual rows of at most `cols` chars and maps the char `cursor` to
-/// (row, col). Each `\n` line is cut after its last space within `cols`, else hard at `cols`.
-pub fn visual_rows(text: &str, cursor: usize, cols: usize) -> (Vec<String>, usize, usize) {
-    let cols = cols.max(1);
-    let mut rows: Vec<String> = Vec::new();
-    let mut caret = (0, 0);
-    let mut offset = 0;
-    for line in text.split('\n') {
-        let chars: Vec<char> = line.chars().collect();
-        let mut pos = 0;
-        loop {
-            let rest = chars.len() - pos;
-            let take = if rest <= cols {
-                rest
-            } else {
-                let window = &chars[pos..pos + cols];
-                window
-                    .iter()
-                    .rposition(|&c| c == ' ')
-                    .map_or(cols, |i| i + 1)
-            };
-            let start = offset + pos;
-            let last = pos + take == chars.len();
-            if cursor >= start && (cursor < start + take || (last && cursor == start + take)) {
-                caret = (rows.len(), cursor - start);
-            }
-            rows.push(chars[pos..pos + take].iter().collect());
-            pos += take;
-            if last {
-                break;
-            }
-        }
-        offset += chars.len() + 1;
-    }
-    (rows, caret.0, caret.1)
-}
-
 /// The `cols`-char slice of a single line that ends at the caret (or starts at 0 when the
 /// caret fits), with the caret's column inside it.
 pub fn single_line_window(text: &str, cursor: usize, cols: usize) -> (String, usize) {
     let start = cursor.saturating_sub(cols);
     let shown = text.chars().skip(start).take(cols).collect();
     (shown, cursor - start)
-}
-
-/// Draws the text with a caret at `cursor` when `focused`. Multi-line fields soft-wrap at
-/// `cols` chars and show `max_rows` visual rows, the last ones up to the caret's row.
-/// Single-line fields show a `cols`-char window that follows the caret.
-pub fn view(
-    edit: &TextEdit,
-    focused: bool,
-    placeholder: &str,
-    font: SharedString,
-    cols: usize,
-    max_rows: usize,
-) -> Div {
-    let base = div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .font_family(font)
-        .text_color(rgb(theme::TEXT));
-    if edit.text.is_empty() && !focused {
-        return base.child(
-            div()
-                .h(px(ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .text_color(rgb(theme::FAINT))
-                .child(placeholder.to_string()),
-        );
-    }
-    if !edit.multiline {
-        let (shown, col) = single_line_window(&edit.text, edit.cursor, cols);
-        return base.child(row(&shown, focused.then_some(col)));
-    }
-    let (rows, caret_row, caret_col) = visual_rows(&edit.text, edit.cursor, cols);
-    let first = (caret_row + 1).saturating_sub(max_rows);
-    let shown = rows.iter().enumerate().skip(first).take(max_rows);
-    shown.fold(base, |d, (i, line)| {
-        d.child(row(line, (focused && i == caret_row).then_some(caret_col)))
-    })
 }
 
 #[cfg(test)]

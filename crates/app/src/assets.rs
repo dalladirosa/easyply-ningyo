@@ -1,4 +1,4 @@
-//! Assets bundled into the binary: our own minimal tab icons (1.5 px lines on a 24 px grid),
+//! Assets bundled into the binary: our own minimal glyphs (1.5 px lines on a 24 px grid),
 //! the Lucide glyphs (ISC, see `assets/icons/lucide/LICENSE`) the hover card and the tracker
 //! window use, and the WorkCat brand mark.
 
@@ -12,11 +12,6 @@ macro_rules! asset {
 }
 
 const ASSETS: [(&str, &[u8]); 16] = [
-    asset!("icons/overview.svg"),
-    asset!("icons/jobs.svg"),
-    asset!("icons/needs-you.svg"),
-    asset!("icons/rules.svg"),
-    asset!("icons/settings.svg"),
     asset!("icons/plus.svg"),
     asset!("icons/arrow-up-right.svg"),
     asset!("icons/flame.svg"),
@@ -27,6 +22,11 @@ const ASSETS: [(&str, &[u8]); 16] = [
     asset!("icons/lucide/sparkles.svg"),
     asset!("icons/lucide/archive.svg"),
     asset!("icons/lucide/x.svg"),
+    asset!("icons/lucide/arrow-left.svg"),
+    asset!("icons/lucide/building-2.svg"),
+    asset!("icons/lucide/briefcase.svg"),
+    asset!("icons/lucide/link.svg"),
+    asset!("icons/lucide/sticky-note.svg"),
     asset!("brand/workcat.svg"),
 ];
 

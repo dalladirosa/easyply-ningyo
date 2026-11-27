@@ -4,7 +4,7 @@
 
 use crate::island::theme;
 use crate::island::view::{IslandView, CARD_RADIUS};
-use crate::island::{Bus, DashboardDest, Goals, Input, Tab, MONO_FONT};
+use crate::island::{Bus, Goals, Input, MONO_FONT};
 use crate::l10n::{plural, tr, Key};
 use career_protocol::{ActivityItem, IslandSnapshot, Pipeline};
 use chrono::{Datelike, Utc};
@@ -67,8 +67,7 @@ fn hero(snap: &IslandSnapshot, cx: &mut Context<IslandView>) -> impl IntoElement
                 .id("needs-you")
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _e, _w, cx| {
-                    this.set_tab(Tab::Approvals, cx);
-                    this.bus().send(Input::CardClicked);
+                    this.bus().send(Input::OpenTracker);
                     cx.stop_propagation();
                 }))
                 .into_any_element(),
@@ -349,7 +348,7 @@ fn footer(bus: &Rc<Bus>) -> impl IntoElement {
         // Inside the card's 1 px border, so one point less than its radius.
         .rounded_b(px(CARD_RADIUS - 1.))
         .child(
-            link("log", Input::OpenDashboard(DashboardDest::Page("applications")))
+            link("log", Input::OpenQuickLog)
                 .child(svg().path("icons/plus.svg").size(px(11.)).text_color(rgb(theme::TEXT)))
                 .child(
                     div()

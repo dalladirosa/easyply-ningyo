@@ -2,12 +2,10 @@
 //! `Controller`, then applies the `Effect`s — window, tray art, menu, notifications.
 //! It holds no policy; it only pumps.
 
-use crate::dashboard::{self, DashboardPage, Signals};
 use crate::island::geometry;
 use crate::island::title::TrayVisual;
 use crate::island::{
-    Anchor, Bus, Controller, DashboardDest, Effect, Input, IslandView, Link, MenuSpec, Mode,
-    Notice, TrayButton,
+    Anchor, Bus, Controller, Effect, Input, IslandView, MenuSpec, Mode, Notice, TrayButton,
 };
 use crate::{hotkey, notify, tray};
 use career_core::{Settings, Store};
@@ -60,7 +58,6 @@ fn drop_window_shadow(window: &gpui::Window) {
 
 pub struct Shell {
     store: Rc<Store>,
-    signals: Rc<Signals>,
     tray: tray_icon::TrayIcon,
     controller: Controller,
     tx: Sender<Input>,
@@ -82,7 +79,7 @@ pub struct Shell {
     menu: MenuSpec,
     /// The last snapshot fed through; demo actions mutate it locally.
     pub(crate) snapshot: Option<IslandSnapshot>,
-    /// Debug flag: CAREER_ISLAND_OPEN_PAGE already consumed.
+    /// Debug flag: the start-up hooks (CAREER_ISLAND_AUTO_OPEN, …) already ran.
     dev_opened: bool,
     /// How to reach the server (shared with the background sync).
     sync_settings: Option<std::sync::Arc<std::sync::RwLock<Settings>>>,
@@ -92,7 +89,6 @@ pub struct Shell {
 impl Shell {
     pub fn new(
         store: Rc<Store>,
-        signals: Rc<Signals>,
         tray: tray_icon::TrayIcon,
         controller: Controller,
         hotkey_enabled: bool,
@@ -100,7 +96,6 @@ impl Shell {
         let (tx, rx) = channel();
         Shell {
             store,
-            signals,
             tray,
             controller,
             bus: Rc::new(Bus::new(tx.clone())),
@@ -140,10 +135,21 @@ impl Shell {
 
     /// Run `call(api)` on a background thread; the answer posts `ApiDone`.
     fn call_api(&self, call: impl FnOnce(&crate::api::Api) -> Result<(), String> + Send + 'static) {
+        self.call_api_then(call, |ok| Input::ApiDone { ok });
+    }
+
+    /// Run `call(api)` on a background thread and post `done(succeeded)`. Without a session
+    /// source the call fails at once.
+    fn call_api_then(
+        &self,
+        call: impl FnOnce(&crate::api::Api) -> Result<(), String> + Send + 'static,
+        done: impl FnOnce(bool) -> Input + Send + 'static,
+    ) {
+        let tx = self.tx.clone();
         let (Some(arc), home) = (self.sync_settings.clone(), self.home.clone()) else {
+            let _ = tx.send(done(false));
             return;
         };
-        let tx = self.tx.clone();
         std::thread::spawn(move || {
             let settings = arc.read().map(|s| s.clone()).unwrap_or_default();
             let ok = crate::session::resolve(&settings, home.as_deref())
@@ -151,7 +157,7 @@ impl Shell {
                 .map(|api| call(&api))
                 .map(|r| r.is_ok())
                 .unwrap_or(false);
-            let _ = tx.send(Input::ApiDone { ok });
+            let _ = tx.send(done(ok));
         });
     }
 
@@ -169,24 +175,6 @@ impl Shell {
         let now = Instant::now();
         if !self.dev_opened {
             self.dev_opened = true;
-            // Debug-only: open the dashboard straight to a page (CAREER_ISLAND_OPEN_PAGE).
-            if let Some(page) = dashboard::dev_page() {
-                self.open_dashboard(
-                    match page {
-                        DashboardPage::Profile => DashboardDest::Page("profile"),
-                        DashboardPage::Cvs => DashboardDest::Page("cvs"),
-                        DashboardPage::Connection => DashboardDest::Page("connection"),
-                        DashboardPage::Overview => DashboardDest::Page("overview"),
-                        DashboardPage::Applications => DashboardDest::Page("applications"),
-                        DashboardPage::Approvals => DashboardDest::Page("approvals"),
-                        DashboardPage::Integrations => DashboardDest::Page("integrations"),
-                        DashboardPage::Agent => DashboardDest::Agent,
-                        DashboardPage::History => DashboardDest::Page("history"),
-                        DashboardPage::Onboarding => DashboardDest::Page("onboarding"),
-                    },
-                    cx,
-                );
-            }
             // Debug-only: `CAREER_ISLAND_AUTO_OPEN` opens the panel pinned under the
             // fallback anchor, for when the real icon hides behind the notch.
             if std::env::var_os("CAREER_ISLAND_AUTO_OPEN").is_some() {
@@ -197,6 +185,11 @@ impl Shell {
             // as a tray left-click would.
             if std::env::var_os("CAREER_ISLAND_OPEN_TRACKER").is_some() {
                 self.open_tracker(cx);
+            }
+            // Debug-only: `CAREER_ISLAND_OPEN_QUICK_LOG` opens the Quick Log form at start-up,
+            // as "+ Log ⌘N" would.
+            if std::env::var_os("CAREER_ISLAND_OPEN_QUICK_LOG").is_some() {
+                self.send(Input::OpenQuickLog);
             }
         }
 
@@ -236,17 +229,6 @@ impl Shell {
         }
         for e in effects {
             self.apply(e, cx);
-        }
-
-        // Legacy dashboard requests (a page asked to open itself through its Signals cell).
-        if let Some(page) = self.signals.open_dashboard.take() {
-            let dest = match page {
-                DashboardPage::Profile => DashboardDest::Page("profile"),
-                DashboardPage::Cvs => DashboardDest::Page("cvs"),
-                DashboardPage::Connection => DashboardDest::Page("connection"),
-                _ => DashboardDest::Page("overview"),
-            };
-            self.open_dashboard(dest, cx);
         }
     }
 
@@ -329,8 +311,7 @@ impl Shell {
             Effect::Notify(n) => self.send_notice(n),
             Effect::RebuildMenu(spec) => self.rebuild_menu(spec),
             // The controller always emits `Close` before this effect, so the island is already
-            // gone — open the dashboard on the page.
-            Effect::OpenDashboard(dest) => self.open_dashboard(dest, cx),
+            // gone and won't cover the tracker.
             Effect::OpenTracker => self.open_tracker(cx),
             Effect::FocusPanel => self.focus_island(cx),
             Effect::SetAgentPaused(paused) => {
@@ -350,8 +331,6 @@ impl Shell {
                     eprintln!("shell: cannot save settings: {e}");
                 }
                 self.hotkey = hotkey::sync(s.hotkey_enabled, self.hotkey.take());
-                let pinned = self.controller.pinned();
-                self.set_view(cx, |v, _w, cx| v.set_pinned(pinned, cx));
             }
             Effect::DemoResolveApproval { id, approved } => {
                 self.demo_resolve(&id, approved, cx);
@@ -360,6 +339,20 @@ impl Shell {
                 self.call_api(move |api| api.set_status(id, status));
             }
             Effect::DemoMoveStage { id, status } => self.demo_move(id, status, cx),
+            Effect::LogApplication(req) => {
+                self.call_api_then(
+                    move |api| {
+                        api.log_application(&req)
+                            .map(|_| ())
+                            .inspect_err(|e| eprintln!("shell: quick log not saved: {e}"))
+                    },
+                    |ok| Input::LogSaved { ok },
+                );
+            }
+            Effect::DemoLogApplication(req) => self.demo_log(&req, cx),
+            Effect::QuickLog(outcome) => {
+                self.set_view(cx, |v, _w, cx| v.set_log_outcome(outcome, cx));
+            }
             Effect::Quit => {
                 let _ = cx.update(|cx| cx.quit());
             }
@@ -410,6 +403,16 @@ impl Shell {
         if !app.timeline.is_empty() {
             app.timeline.push(StageEvent { status, label: None, at: now });
         }
+        self.set_snapshot(snap, cx);
+    }
+
+    /// Demo only: the logged application joins the snapshot as the server would add it.
+    fn demo_log(&mut self, req: &career_protocol::LogApplicationRequest, cx: &AsyncApp) {
+        let Some(mut snap) = self.snapshot.clone() else {
+            return;
+        };
+        let today = chrono::Local::now().date_naive();
+        crate::island::quick_log::apply_logged(&mut snap, req, uuid::Uuid::new_v4(), chrono::Utc::now(), today);
         self.set_snapshot(snap, cx);
     }
 
@@ -465,13 +468,7 @@ impl Shell {
                 eprintln!("shell: island window opened at {origin:?}");
                 self.view = Some(handle);
                 self.window_origin = Some(origin);
-                let tab = self.controller.tab();
-                let pinned = self.controller.pinned();
-                self.set_view(cx, |v, _w, cx| {
-                    v.open_mode(mode, cx);
-                    v.set_tab(tab, cx);
-                    v.set_pinned(pinned, cx);
-                });
+                self.set_view(cx, |v, _w, cx| v.open_mode(mode, cx));
                 // Feed the view the snapshot we already hold.
                 if let Some(snap) = self.snapshot.clone() {
                     let _ = cx.update(|cx| {
@@ -492,10 +489,10 @@ impl Shell {
         let icon = anchor
             .icon
             .or_else(|| Some(hotkey::fallback_icon(screen_width())));
-        geometry::origin(&screens, icon.as_ref(), anchor.placement, geometry::EXPANDED)
+        geometry::origin(&screens, icon.as_ref(), anchor.placement, geometry::WINDOW)
             .unwrap_or_else(|| {
                 (
-                    screen_width().unwrap_or(1440.0) / 2.0 - geometry::EXPANDED.0 / 2.0,
+                    screen_width().unwrap_or(1440.0) / 2.0 - geometry::WINDOW.0 / 2.0,
                     80.0,
                 )
             })
@@ -507,7 +504,7 @@ impl Shell {
         let Some(origin) = self.window_origin else {
             return;
         };
-        let mode = self.controller.mode().unwrap_or(Mode::Expanded);
+        let mode = self.controller.mode().unwrap_or(Mode::Log);
         let (x, y, w, h) = Controller::card_rect(mode);
         self.controller.set_panel_zone(Some(geometry::zone(
             (origin.0 + WINDOW_MARGIN + x, origin.1 + WINDOW_MARGIN + y),
@@ -554,14 +551,13 @@ impl Shell {
         let _ = menu.append(&status);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let island = MenuItem::with_id("open_island", "Open Island", true, None);
-        let dashboard = MenuItem::with_id("open_dashboard", "Open Dashboard", true, None);
-        let _ = menu.append_items(&[&island, &dashboard]);
+        let _ = menu.append(&island);
         if !spec.approvals.is_empty() {
             let _ = menu.append(&PredefinedMenuItem::separator());
             for (id, label) in spec.approvals.iter().take(5) {
                 let item = MenuItem::with_id(
                     format!("approval:{id}"),
-                    format!("Approve: {label}"),
+                    format!("Needs you: {label}"),
                     true,
                     None,
                 );
@@ -575,34 +571,9 @@ impl Shell {
         let discover = MenuItem::with_id("run_discovery", "Run discovery now", true, None);
         let _ = menu.append(&discover);
         let _ = menu.append(&PredefinedMenuItem::separator());
-        let settings = MenuItem::with_id("settings", "Settings…", true, None);
         let quit = MenuItem::with_id("quit", "Quit Career Island", true, None);
-        let _ = menu.append_items(&[&settings, &quit]);
+        let _ = menu.append(&quit);
         tray::set_menu(&self.tray, menu);
-    }
-
-    /// Open/focus the dashboard on the mapped page.
-    fn open_dashboard(&mut self, dest: DashboardDest, cx: &AsyncApp) {
-        let page = match &dest {
-            DashboardDest::Page("cvs") => DashboardPage::Cvs,
-            DashboardDest::Page("connection") | DashboardDest::Page("settings") => {
-                DashboardPage::Connection
-            }
-            DashboardDest::Page("overview") => DashboardPage::Overview,
-            DashboardDest::Page("applications") => DashboardPage::Applications,
-            DashboardDest::Page("approvals") => DashboardPage::Approvals,
-            DashboardDest::Page("integrations") => DashboardPage::Integrations,
-            DashboardDest::Page("history") => DashboardPage::History,
-            DashboardDest::Page("onboarding") => DashboardPage::Onboarding,
-            DashboardDest::Agent | DashboardDest::Page("agent") => DashboardPage::Agent,
-            _ => DashboardPage::Profile,
-        };
-        let (store, signals) = (self.store.clone(), self.signals.clone());
-        match cx.update(|cx| dashboard::open_or_focus(cx, page, store, signals)) {
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) => eprintln!("dashboard: cannot open window: {e}"),
-            Err(e) => eprintln!("dashboard: app is gone: {e}"),
-        }
     }
 
     /// Open/focus the tracker window on the latest snapshot.
@@ -623,22 +594,15 @@ impl Shell {
         }
     }
 
-    /// Parse `careerisland://` deep links into controller inputs.
+    /// `careerisland://` links (notifications) open the tracker window.
     pub fn deep_link(&mut self, url: &str) {
         let Some(rest) = url.strip_prefix("careerisland://") else {
             return;
         };
         let rest = rest.trim_end_matches('/');
-        let link = if let Some(id) = rest.strip_prefix("approval/") {
-            Link::Approval(id.to_string())
-        } else if let Some(id) = rest.strip_prefix("app/") {
-            Link::Application(id.to_string())
-        } else if rest == "agent" {
-            Link::Agent
-        } else {
-            return;
-        };
-        self.send(Input::DeepLink(link));
+        if rest.starts_with("approval/") || rest.starts_with("app/") || rest == "agent" {
+            self.send(Input::OpenTracker);
+        }
     }
 }
 

@@ -3,10 +3,13 @@
 
 use crate::hover::Zone;
 
-/// Panel content sizes in points; the window is always EXPANDED-sized and transparent, the
-/// visible rounded rect animates between the two.
+/// Panel content sizes in points; the window is always `WINDOW`-sized and transparent, the
+/// visible rounded rect animates between them.
 pub const COMPACT: (f32, f32) = (306.0, 388.0);
-pub const EXPANDED: (f32, f32) = (640.0, 420.0);
+/// Quick Log card, including the compensation and work arrangement controls.
+pub const LOG: (f32, f32) = (348.0, 644.0);
+/// The transparent window: LOG is the largest card in both directions.
+pub const WINDOW: (f32, f32) = LOG;
 
 const GAP: f32 = 6.0;
 const EDGE: f32 = 8.0;
@@ -149,6 +152,9 @@ pub mod appkit {
 mod tests {
     use super::*;
 
+    /// Any panel size; the expectations below are worked out for this one.
+    const PANEL: (f32, f32) = (640.0, 420.0);
+
     fn screen(x: f32, w: f32, h: f32, menubar: f32, notch: f32, main: bool) -> ScreenInfo {
         ScreenInfo {
             frame: Zone { x0: x, y0: 0.0, x1: x + w, y1: h },
@@ -168,13 +174,13 @@ mod tests {
         // MacBookPro18,3: 1512x982, menu bar 37 pt, notch eats ~37.
         let s = vec![screen(0.0, 1512.0, 982.0, 37.0, 37.0, true)];
         let at = icon(1300.0);
-        let (x, y) = origin(&s, Some(&at), Placement::Icon, EXPANDED).unwrap();
+        let (x, y) = origin(&s, Some(&at), Placement::Icon, PANEL).unwrap();
         // Icon-centred would overflow the right edge; the panel clamps flush inside.
         assert_eq!(x, 1512.0 - 640.0 - 8.0);
         assert_eq!(y, 43.0); // 37 + 6 gap, below the menu bar
-        let (x, y) = origin(&s, Some(&at), Placement::TopCenter, EXPANDED).unwrap();
+        let (x, y) = origin(&s, Some(&at), Placement::TopCenter, PANEL).unwrap();
         assert_eq!((x, y), (436.0, 80.0)); // (1512-640)/2, 37+37+6
-        let (x, y) = origin(&s, Some(&at), Placement::TopRight, EXPANDED).unwrap();
+        let (x, y) = origin(&s, Some(&at), Placement::TopRight, PANEL).unwrap();
         assert_eq!((x, y), (1512.0 - 640.0 - 8.0, 43.0));
     }
 
@@ -182,10 +188,10 @@ mod tests {
     fn icon_centre_clamped_inside_visible_frame() {
         let s = vec![screen(0.0, 1920.0, 1080.0, 24.0, 0.0, true)];
         let at = icon(8.0); // far left
-        let (x, y) = origin(&s, Some(&at), Placement::Icon, EXPANDED).unwrap();
+        let (x, y) = origin(&s, Some(&at), Placement::Icon, PANEL).unwrap();
         assert_eq!((x, y), (8.0, 30.0));
         let at = icon(1918.0); // far right
-        let (x, _) = origin(&s, Some(&at), Placement::Icon, EXPANDED).unwrap();
+        let (x, _) = origin(&s, Some(&at), Placement::Icon, PANEL).unwrap();
         assert_eq!(x, 1920.0 - 640.0 - 8.0);
     }
 
@@ -196,7 +202,7 @@ mod tests {
             screen(-1920.0, 1920.0, 1080.0, 24.0, 0.0, false),
         ];
         let at = icon(-1000.0);
-        let (x, y) = origin(&s, Some(&at), Placement::Icon, EXPANDED).unwrap();
+        let (x, y) = origin(&s, Some(&at), Placement::Icon, PANEL).unwrap();
         assert_eq!((x, y), (-1000.0 - 320.0, 30.0));
         assert_eq!(screen_of(&s, Some(&at)).unwrap().frame.x0, -1920.0);
     }
@@ -207,7 +213,7 @@ mod tests {
             screen(0.0, 1512.0, 982.0, 37.0, 37.0, true),
             screen(-1920.0, 1920.0, 1080.0, 24.0, 0.0, false),
         ];
-        let (x, y) = origin(&s, None, Placement::Icon, EXPANDED).unwrap();
+        let (x, y) = origin(&s, None, Placement::Icon, PANEL).unwrap();
         assert_eq!((x, y), (436.0, 80.0));
         assert!(screen_of(&s, None).unwrap().main);
     }

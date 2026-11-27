@@ -23,6 +23,16 @@ pub const ON_ACCENT: u32 = 0xffffff;
 pub const INDIGO: u32 = 0x4f46e5;
 pub const TEAL_INK: u32 = 0x0f766e;
 
+/// Quick Log inputs at rest: a sand fill inside a faint ink outline (0xRRGGBBAA).
+pub const FIELD: u32 = 0xf6efe0;
+pub const FIELD_LINE: u32 = 0x2c221e18;
+/// Quick Log's header/footer rules, shortcut keycaps and footer wash (0xRRGGBBAA).
+pub const HAIRLINE: u32 = 0x2c221e12;
+pub const KEYCAP: u32 = 0x2c221e0c;
+pub const FOOTER_WASH: u32 = 0x2c221e06;
+/// The ↵ hint on the dark Save button.
+pub const CTA_HINT: u32 = 0xe6cfaf;
+
 /// Badge text for a kind; backgrounds are the same colour at ~20% opacity (built inline).
 #[allow(dead_code)] // M4-M6 chips use these semantic names.
 pub mod badge {

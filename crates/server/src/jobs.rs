@@ -3,7 +3,10 @@
 
 use crate::db::Db;
 use crate::error::AppResult;
-use career_protocol::{ApplicationStatus, ApplicationSummary, BoardColumn, StageEvent};
+use career_protocol::{
+    ApplicationStatus, ApplicationSummary, BoardColumn, Compensation, LogApplicationRequest,
+    StageEvent,
+};
 use std::collections::HashMap;
 use sqlx::Row;
 use uuid::Uuid;
@@ -106,6 +109,50 @@ pub async fn set_status(
     Ok(done.rows_affected() > 0)
 }
 
+/// Quick Log: find or create the posting and its card, then record the user's own
+/// submission on it. `submitted_at` lands on `applied_on` in `tz` (now when that's today or
+/// later) so it counts toward that day's momentum; the note is appended to earlier notes.
+pub async fn log_application(
+    db: &Db,
+    user: Uuid,
+    tz: &str,
+    req: &LogApplicationRequest,
+) -> AppResult<Uuid> {
+    let url = req.url.as_deref().unwrap_or("");
+    let (job, _) = upsert(db, user, "manual", None, &req.role, &req.company, req.location.as_deref(), url, "").await?;
+    if req.location.is_some() {
+        sqlx::query("UPDATE jobs SET location = $3 WHERE id = $1 AND user_id = $2")
+            .bind(job)
+            .bind(user)
+            .bind(req.location.as_deref())
+            .execute(db)
+            .await?;
+    }
+    let app = open_application(db, user, job).await?;
+    let compensation = req.compensation.as_ref().map(serde_json::to_value).transpose()?;
+    sqlx::query(
+        "UPDATE applications SET status = $3, \
+           submitted_at = CASE WHEN $4 >= (now() AT TIME ZONE $5)::date THEN now() \
+                               ELSE ($4 + time '12:00') AT TIME ZONE $5 END, \
+           compensation = COALESCE($6, compensation), \
+           notes = CASE WHEN $7::text IS NULL THEN notes \
+                        WHEN notes = '' THEN $7 \
+                        ELSE notes || E'\\n' || $7 END, \
+           updated_at = now() \
+         WHERE id = $1 AND user_id = $2",
+    )
+    .bind(app)
+    .bind(user)
+    .bind(status_text(req.status))
+    .bind(req.applied_on)
+    .bind(tz)
+    .bind(compensation)
+    .bind(req.note.as_deref())
+    .execute(db)
+    .await?;
+    Ok(app)
+}
+
 /// The most recently touched cards for the island snapshot (top 50), each with its
 /// status history from the `application.updated` events.
 pub async fn list_applications(
@@ -114,7 +161,8 @@ pub async fn list_applications(
     limit: i64,
 ) -> AppResult<Vec<ApplicationSummary>> {
     let rows = sqlx::query(
-        "SELECT a.id, a.status, a.score, a.notes, a.updated_at, j.company, j.title, j.location, j.url \
+        "SELECT a.id, a.status, a.score, a.notes, a.compensation, a.updated_at, \
+                j.company, j.title, j.location, j.url \
          FROM applications a JOIN jobs j ON j.id = a.job_id \
          WHERE a.user_id = $1 \
          ORDER BY a.updated_at DESC LIMIT $2",
@@ -142,7 +190,9 @@ pub async fn list_applications(
                 updated_at: r.get("updated_at"),
                 stage_label: None,
                 url: Some(r.get::<String, _>("url")).filter(|u| !u.is_empty()),
-                compensation: None,
+                compensation: r
+                    .get::<Option<serde_json::Value>, _>("compensation")
+                    .and_then(|v| serde_json::from_value::<Compensation>(v).ok()),
                 next_step: None,
                 notes: Some(notes.trim().to_string()).filter(|n| !n.is_empty()),
                 timeline: timelines.remove(&id.to_string()).unwrap_or_default(),

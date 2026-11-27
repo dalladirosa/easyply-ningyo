@@ -4,7 +4,6 @@
 
 mod assets;
 mod api;
-mod dashboard;
 mod db_path;
 mod hotkey;
 mod hover;
@@ -20,7 +19,6 @@ mod text_field;
 mod tracker;
 mod tray;
 mod tray_icon_art;
-mod ui;
 mod window_focus;
 
 use career_core::{open_or_reset, Settings, Store};
@@ -50,7 +48,7 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
         eprintln!("career-island: {e} (lock in {}); exiting", dir.display());
         std::process::exit(1);
     });
-    let now = dashboard::now_secs();
+    let now = now_secs();
     let store = open_or_reset(path, now, tighten).unwrap_or_else(|e| {
         eprintln!("cannot open {}: {e}", path.display());
         std::process::exit(1);
@@ -59,6 +57,17 @@ fn open_store(path: &Path, source: DbSource) -> (Rc<Store>, instance::InstanceLo
         let _ = store.set_setting("migrated_from_ningyo", &now.to_string());
     }
     (Rc::new(store), lock)
+}
+
+/// Seconds since the Unix epoch; 0 (with a note) if the clock is before 1970.
+fn now_secs() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => {
+            eprintln!("clock is before 1970: {e}");
+            0
+        }
+    }
 }
 
 /// The snapshot the island renders until the server speaks (M2): demo data when
@@ -88,8 +97,7 @@ fn main() {
             let (store, lock) = open_store(&path, source);
             let settings = Settings::load(&store).unwrap_or_default();
 
-            // macOS: hide the dock icon (menu-bar-only app); the activation policy flips back
-            // transiently when a dashboard window needs focus.
+            // macOS: hide the dock icon (menu-bar-only app).
             #[cfg(target_os = "macos")]
             {
                 use objc2::MainThreadMarker;
@@ -101,11 +109,6 @@ fn main() {
                 app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
             }
 
-            let signals = Rc::new(dashboard::Signals {
-                open_dashboard: std::cell::Cell::new(None),
-                key_known: std::cell::Cell::new(None),
-                db_path: path.clone(),
-            });
             let controller = island::Controller::new(island::ControllerSettings {
                 hover_delay: Duration::from_millis(settings.island_hover_delay_ms as u64),
                 collapse_grace: Duration::from_millis(settings.island_collapse_grace_ms as u64),
@@ -123,7 +126,6 @@ fn main() {
             });
             let mut shell = shell::Shell::new(
                 store,
-                signals,
                 tray::build_tray(island::title::TrayVisual::Idle),
                 controller,
                 settings.hotkey_enabled,

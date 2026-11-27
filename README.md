@@ -1,8 +1,12 @@
 # Career Island
 
 A macOS menu bar app that tracks job applications: a tray icon whose state shows what the
-agent is doing, and a hover panel with the pipeline and anything that needs you.
+agent is doing, a hover card with the pipeline and a Quick Log form (⌘N), and a tracker
+window (left-click the icon) listing every application.
 Rust, GPUI 0.2.2 and tray-icon.
+
+In Quick Log, enter annual pay separately from its currency. Choose a currency preset or
+enter a three-letter code, and choose Remote, Hybrid, or On-site independently of location.
 
 ## Build and run
 
@@ -28,12 +32,18 @@ store is created.
 - `CAREER_ISLAND_DB=<file>`: use this database (and put the lock next to it) instead of the real
   one. Always set it when experimenting. Set but empty is an error.
 - `CAREER_ISLAND_TRAY_STATE=idle|working|needs|good|error`: force the tray icon state.
-- `CAREER_ISLAND_AUTO_OPEN=compact|expanded`: open the island at start-up under a fixed icon
-  position and keep it open (for Macs where the notch hides the icon).
-- `CAREER_ISLAND_OPEN_PAGE=<page>` (debug builds): open the dashboard window on that page at
-  start-up.
-- `CAREER_ISLAND_FAKE_PROVIDER=1` (debug builds): answer model calls with canned replies.
+- `CAREER_ISLAND_AUTO_OPEN=1`: open the hover card at start-up under a fixed icon position and
+  keep it open (for Macs where the notch hides the icon).
+- `CAREER_ISLAND_OPEN_TRACKER=1`: open the tracker window at start-up.
+- `CAREER_ISLAND_OPEN_QUICK_LOG=1`: open the Quick Log form at start-up.
 - `CAREER_ISLAND_DEMO=1`: load the fictional demo snapshot (see `crates/app/assets/demo/`).
+
+## Signing in
+
+The app has no sign-in screen. It reads the API token from `CAREER_ISLAND_TOKEN`, else the login
+keychain (service `career-island`, account `api-token`), else `~/.career-island/token`; the
+server URL comes from `CAREER_ISLAND_API_URL`, else the saved `server_url` setting, else
+`http://127.0.0.1:8080`.
 
 ## Dev scripts (`scripts/dev`)
 
@@ -59,8 +69,8 @@ Stop a dev instance with `pkill -x career-island`.
   If another app already owns that combination, the app logs a line and runs without the hotkey.
 - Answers such as salary are stored unencrypted in the local SQLite file (0600 inside a 0700
   directory).
-- `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN` and `CAREER_ISLAND_OPEN_PAGE` are for
-  development.
+- `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN`, `CAREER_ISLAND_OPEN_TRACKER` and
+  `CAREER_ISLAND_OPEN_QUICK_LOG` are for development.
 
 ## Deploy (fly.io)
 

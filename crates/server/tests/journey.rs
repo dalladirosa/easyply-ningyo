@@ -252,3 +252,59 @@ async fn manual_stage_move() {
     let (s, _) = call(&st, &other, "PATCH", &path, Some(json!({"status": "offer"}))).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn quick_log() {
+    use career_protocol::{ApplicationStatus, Compensation};
+    let st = state().await;
+    let email = format!("logger+{}@test.dev", Uuid::new_v4());
+    let token = auth::create_user(&st.db, &email, 86_400).await.unwrap();
+    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&email).fetch_one(&st.db).await.unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let url = format!("https://figma.example/careers/{}", Uuid::new_v4());
+    let body = |company: &str, status: &str, on: chrono::NaiveDate, note: Option<&str>| json!({
+        "company": company,
+        "role": "Senior Product Designer",
+        "status": status,
+        "applied_on": on,
+        "location": "Remote",
+        "compensation": {"annual": 190000, "currency": "USD", "detail": null},
+        "url": if company == "Figma" { Some(url.as_str()) } else { None },
+        "note": note,
+    });
+
+    let (s, logged) = call(&st, &token, "POST", "/v1/applications", Some(body("Figma", "submitted", today, Some("Referred by Maya")))).await;
+    assert_eq!(s, 201);
+    let id: Uuid = serde_json::from_value(logged["id"].clone()).unwrap();
+    let apps = jobs::list_applications(&st.db, user, 50).await.unwrap();
+    let card = apps.iter().find(|a| a.id == id).expect("logged card listed");
+    assert_eq!((card.company.as_str(), card.status), ("Figma", ApplicationStatus::Submitted));
+    assert_eq!(card.location.as_deref(), Some("Remote"));
+    assert_eq!(card.url.as_deref(), Some(url.as_str()));
+    assert_eq!(card.notes.as_deref(), Some("Referred by Maya"));
+    assert_eq!(card.compensation, Some(Compensation { annual: 190_000, currency: "USD".into(), detail: None }));
+    assert_eq!(card.timeline.last().map(|e| e.status), Some(ApplicationStatus::Submitted));
+
+    // Logging the same posting again updates its card and keeps the earlier note.
+    let (s, again) = call(&st, &token, "POST", "/v1/applications", Some(body("Figma", "interview", today, Some("Deck attached")))).await;
+    assert_eq!(s, 201);
+    assert_eq!(again["id"], logged["id"]);
+    let apps = jobs::list_applications(&st.db, user, 50).await.unwrap();
+    let card = apps.iter().find(|a| a.id == id).unwrap();
+    assert_eq!(card.status, ApplicationStatus::Interview);
+    assert_eq!(card.notes.as_deref(), Some("Referred by Maya\nDeck attached"));
+
+    // A backdated log counts toward its own day's momentum.
+    let (s, _) = call(&st, &token, "POST", "/v1/applications", Some(body("Linear", "submitted", today - chrono::Days::new(3), None))).await;
+    assert_eq!(s, 201);
+    let snap = snapshot::get(&st, user).await.unwrap();
+    let days = snap.pipeline.momentum.len();
+    assert_eq!((snap.pipeline.momentum[days - 1], snap.pipeline.momentum[days - 4]), (1, 1));
+    assert_eq!(snap.pipeline.sent, 2);
+
+    let (s, _) = call(&st, &token, "POST", "/v1/applications", Some(body("  ", "submitted", today, None))).await;
+    assert_eq!(s, 422);
+    let (s, _) = call(&st, &token, "POST", "/v1/applications", Some(body("Vercel", "submitting", today, None))).await;
+    assert_eq!(s, 422);
+}

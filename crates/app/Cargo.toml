@@ -5,7 +5,6 @@ edition = "2021"
 
 [dependencies]
 career-core = { path = "../core" }
-career-agent = { path = "../agent" }
 career-protocol = { path = "../protocol" }
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 tray-icon = "=0.26.1"
