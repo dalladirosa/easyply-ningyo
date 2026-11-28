@@ -1,10 +1,12 @@
 //! Blocking HTTP calls against career-server: the agent switches, the tracker's stage moves,
-//! Quick Log and Job Hunter. Every call is `Send`-safe work for a background thread; nothing touches
-//! GPUI here.
+//! Quick Log, Job Hunter, Agent Settings and Career Memory. Every call is `Send`-safe work for a
+//! background thread; nothing touches GPUI here.
 
 use crate::session::Session;
 use career_core::Settings;
+use career_protocol::facts::{FactDto, NewFactDto};
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -219,5 +221,91 @@ impl Api {
     /// POST /v1/agent/providers/{provider}/test — `{latency_ms, models}`.
     pub fn test_provider(&self, provider: &str, body: &Value) -> Result<Value, String> {
         self.json("POST", &format!("/v1/agent/providers/{provider}/test"), Some(body.clone()))
+    }
+
+    // ---- Career Memory ---------------------------------------------------------
+
+    /// GET /v1/profile/facts — every live fact.
+    pub fn list_facts(&self) -> Result<Vec<FactDto>, String> {
+        #[derive(serde::Deserialize)]
+        struct Facts {
+            facts: Vec<FactDto>,
+        }
+        self.json::<Facts>("GET", "/v1/profile/facts", None).map(|f| f.facts)
+    }
+
+    /// POST /v1/profile/facts — returns the stored fact.
+    pub fn create_fact(&self, fact: &NewFactDto) -> Result<FactDto, String> {
+        #[derive(serde::Deserialize)]
+        struct Created {
+            fact: FactDto,
+        }
+        let body = serde_json::to_value(fact).map_err(|e| e.to_string())?;
+        self.json::<Created>("POST", "/v1/profile/facts", Some(body)).map(|c| c.fact)
+    }
+
+    /// PATCH /v1/profile/facts/{id} {text}.
+    pub fn set_fact_text(&self, id: i64, text: &str) -> Result<(), String> {
+        self.send("PATCH", &format!("/v1/profile/facts/{id}"), Some(json!({ "text": text })))
+    }
+
+    /// DELETE /v1/profile/facts/{id} — tombstoned, so a re-import never brings it back.
+    pub fn delete_fact(&self, id: i64) -> Result<(), String> {
+        self.send("DELETE", &format!("/v1/profile/facts/{id}"), None)
+    }
+
+    /// GET /v1/documents — uploads, oldest first: `{documents: [{id, filename, ...}]}`.
+    pub fn list_documents(&self) -> Result<Value, String> {
+        self.json("GET", "/v1/documents", None)
+    }
+
+    /// GET /v1/documents/{id} — the uploaded file as it was sent.
+    pub fn download_document(&self, id: &str) -> Result<Vec<u8>, String> {
+        let resp = self.req("GET", &format!("/v1/documents/{id}")).call().map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        resp.into_reader().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    }
+
+    /// POST /v1/documents — one multipart `file` part; returns the document id.
+    pub fn upload_document(&self, filename: &str, content_type: &str, bytes: &[u8]) -> Result<String, String> {
+        let boundary = format!("career-island-{}", uuid::Uuid::new_v4().simple());
+        // A quote or line break would end the header early.
+        let name: String = filename.chars().map(|c| if matches!(c, '"' | '\r' | '\n') { '_' } else { c }).collect();
+        let mut body = Vec::with_capacity(bytes.len() + 256);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
+                 Content-Type: {content_type}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let resp: Value = self
+            .req("POST", "/v1/documents")
+            .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
+            .send_bytes(&body)
+            .map_err(|e| e.to_string())?
+            .into_json()
+            .map_err(|e| e.to_string())?;
+        resp["document"]["id"].as_str().map(String::from).ok_or_else(|| "upload returned no document id".into())
+    }
+
+    /// POST /v1/imports {document_ids} — extraction runs on the server; returns the batch id.
+    pub fn start_import(&self, document: &str) -> Result<String, String> {
+        let resp: Value = self.json("POST", "/v1/imports", Some(json!({ "document_ids": [document] })))?;
+        resp["import"]["id"].as_str().map(String::from).ok_or_else(|| "import returned no id".into())
+    }
+
+    /// GET /v1/imports/{id} — `{import: {status, candidates, error}}`.
+    pub fn get_import(&self, id: &str) -> Result<Value, String> {
+        self.json("GET", &format!("/v1/imports/{id}"), None)
+    }
+
+    /// POST /v1/imports/{id}/apply — accepts every candidate; returns how many facts were new.
+    pub fn apply_import(&self, id: &str) -> Result<i64, String> {
+        let resp: Value = self.json("POST", &format!("/v1/imports/{id}/apply"), None)?;
+        resp["applied"].as_i64().ok_or_else(|| "apply returned no count".into())
     }
 }

@@ -30,7 +30,7 @@ use gpui::{
     point, prelude::*, px, size, App, Bounds, Context, FocusHandle, Global, KeyDownEvent,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use memory::{CareerMemory, STORY_MAX_CHARS};
+use memory::{CareerMemory, MemorySync, STORY_MAX_CHARS};
 use model::{Nav, TrackerModel};
 use std::sync::mpsc::Sender;
 use uuid::Uuid;
@@ -63,6 +63,8 @@ pub struct TrackerWindow {
     memory: CareerMemory,
     story: TextEdit,
     story_focus: FocusHandle,
+    /// Career Memory's story saves, CV import and last result.
+    memory_sync: MemorySync,
     nav: Nav,
     layout: Layout,
     /// The inspected application; `None` after the inspector is closed.
@@ -177,6 +179,7 @@ impl TrackerWindow {
             memory,
             story,
             story_focus: cx.focus_handle(),
+            memory_sync: MemorySync::default(),
             nav: Nav::All,
             layout: Layout::Table,
             selected: None,
@@ -195,6 +198,7 @@ impl TrackerWindow {
         };
         t.selected = t.visible_ids().first().copied();
         t.hunt_shown(cx);
+        t.memory_shown(cx);
         if page == Page::AgentSettings {
             t.cfg_refresh(cx);
         }
@@ -214,6 +218,7 @@ impl TrackerWindow {
             self.agent.picker = None;
             window.focus(&self.root_focus);
             self.hunt_shown(cx);
+            self.memory_shown(cx);
             if page == Page::AgentSettings {
                 self.cfg_refresh(cx);
             }
@@ -245,22 +250,40 @@ impl TrackerWindow {
                 Some(text) => self.story.paste(&text),
                 None => return,
             },
-            // Esc or ⌘↩ ends editing.
+            // Esc or ⌘↩ ends editing and saves now.
             KeyOutcome::Cancel | KeyOutcome::Submit => {
                 cx.stop_propagation();
                 window.focus(&self.root_focus);
+                self.memory_flush(cx);
                 cx.notify();
                 return;
             }
             KeyOutcome::Ignore => return,
         };
         cx.stop_propagation();
+        let edited = next.text != self.story.text;
         self.story = next;
+        if edited {
+            self.memory_story_edited(cx);
+        }
         cx.notify();
     }
 
     fn set_snapshot(&mut self, snapshot: &IslandSnapshot, cx: &mut Context<Self>) {
         self.model = TrackerModel::build(snapshot, self.goals, chrono::Local::now());
+        // The app starts on the demo snapshot until the server answers; a window opened
+        // meanwhile must drop the fixtures once the real data arrives (or demo comes back).
+        if snapshot.demo != self.memory.demo {
+            self.memory = CareerMemory::new(snapshot.demo);
+            self.story = TextEdit::new(true, STORY_MAX_CHARS).with_text(&self.memory.story);
+            self.memory_sync = MemorySync::default();
+            self.hunter = Hunter::new(snapshot.demo, cx);
+            self.agent = AgentCfg::new(snapshot.demo, cx);
+            self.memory_shown(cx);
+            if self.page == Page::AgentSettings {
+                self.cfg_refresh(cx);
+            }
+        }
         // A selection whose application left the snapshot falls back to the first row.
         if self.selected.is_some_and(|id| self.model.row(id).is_none()) {
             self.selected = self.visible_ids().first().copied();
