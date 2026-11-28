@@ -177,7 +177,7 @@ impl Default for ControllerSettings {
             hover_delay: Duration::from_millis(150),
             collapse_grace: Duration::from_millis(400),
             placement: Placement::Icon,
-            show_status_title: true,
+            show_status_title: false,
             pinned_default: false,
             goals: Goals { daily: 3, weekly: 15 },
         }
@@ -825,7 +825,10 @@ mod tests {
 
     #[test]
     fn snapshot_updates_title_and_menu() {
-        let mut c = ctl();
+        let mut c = Controller::new(ControllerSettings {
+            show_status_title: true,
+            ..ControllerSettings::default()
+        });
         let mut s = snap();
         s.today.approvals_pending = 2;
         let fx = c.step(Input::Snapshot(Box::new(s)), now());

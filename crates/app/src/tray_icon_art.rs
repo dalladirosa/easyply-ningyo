@@ -1,232 +1,161 @@
-//! Menu bar icon art: per-pixel signed-distance drawing, no image crates.
-//! Everything is computed in unit space (0..1, y down) and scaled by `size_px`.
+//! Menu bar icon art, as designed in pen.dev ("Work Cat Trigger"): the WorkCat mark
+//! (`brand/workcat.svg`) and a status dot whose colour is the state, without the design's pill.
+//! Coloured, not a template image: a light and a dark menu bar each get their own palette
+//! ("10 — Solar Sand" and "01 — Obsidian Frost" in the design).
 
 use crate::island::title::TrayVisual;
 use std::f32::consts::TAU;
 
-const ORANGE: [f32; 3] = [255.0, 154.0, 60.0];
-const GREEN: [f32; 3] = [52.0, 211.0, 153.0];
-const RED: [f32; 3] = [225.0, 29.0, 72.0];
-/// Idle is a template image: black, alpha only; macOS tints it for the menu bar.
-const TEMPLATE_BLACK: [f32; 3] = [0.0, 0.0, 0.0];
-const DARK_GREY: [f32; 3] = [60.0, 60.0, 67.0];
-const INK: [f32; 3] = [26.0, 15.0, 5.0];
+/// Icon size in design points; the cat sits at (0, 3), the dot centre at (20.96, 11.5).
+/// The 3 pt above and below keep the cat at menu bar glyph size once macOS caps the height.
+const W: f32 = 22.96;
+const H: f32 = 23.0;
+const CAT: &str = r##"<path d="M.836 .005c.083 .036 .336 .204 .421 .26l.776 .503 2.857 1.859c1.889-.525 3.298-.515 5.179-.003 .373-.217 .889-.576 1.263-.819 .925-.608 1.855-1.209 2.787-1.805 .017 1.316 .005 2.665 .004 3.984l-.002 .99c-.001 .108-.007 .532 .016 .612 .069 .246 .281 .576 .38 .832 .165 .427 .277 .82 .356 1.268 .266 1.521-.086 3.086-.978 4.347-1.182 1.67-2.79 2.346-4.722 2.674-.029-.267-.084-.586-.129-.853 .882-.14 1.603-.323 2.402-.766 1.192-.65 2.076-1.75 2.456-3.054 .435-1.53 .115-2.815-.639-4.161 .016-.304 .004-.696 .004-1.005l.001-1.78c.003-.497 .001-.995-.006-1.492-.259 .136-.776 .492-1.04 .663l-2.027 1.315c-2.161-.629-3.239-.647-5.434 0-1.025-.647-2.036-1.343-3.062-1.984l-.002 4.293c-.384 .67-.625 1.193-.758 1.973-.218 1.302 .091 2.638 .86 3.712 1.022 1.434 2.446 2.005 4.112 2.286-.048 .274-.087 .575-.128 .852-1.563-.267-2.886-.718-4.048-1.879-1.549-1.533-2.118-3.8-1.474-5.882 .115-.385 .271-.761 .463-1.114 .161-.295 .114-.63 .114-.964v-1.147l-.002-3.715z" fill="#111827"/><path transform="translate(2.405 6.0968)" d="M5.747 0l4.396 .001v2.781c-.007 .957-.527 .969-1.298 .958l-1.594 .002c-.399 0-.97 .077-1.268-.215-.097-.097-.167-.218-.202-.352-.056-.214-.035-1.322-.035-1.606-.449-.002-.898-.003-1.347 0 .003 .391 .006 .782 .007 1.173 .002 .289-.019 .564-.237 .777-.244 .239-.506 .224-.821 .223-.193 0-.388 0-.582 0l-1.875-.001c-.419-.004-.79-.147-.859-.621-.05-.349-.026-.758-.026-1.115-.002-.668 0-1.336 .005-2.004h4.39c.005 .274 0 .558-.001 .833l1.348 .005-.001-.839z" fill="#111827"/><path transform="translate(3.145 6.8346)" d="M0 .004c.973-.006 1.947-.005 2.92 .001l-.002 2.257c-.961 .014-1.949 .003-2.913 .003l-.005-2.261z" fill="#e5e7eb"/><path transform="translate(8.8898 6.8293)" d="M.003 .009c.951-.02 1.96-.002 2.916 0l-.003 2.257c-.949 .02-1.957 .004-2.911 .002-.01-.748-.003-1.509-.002-2.259z" fill="#e5e7eb"/><path transform="translate(6.6371 13.9157)" d="M0 0l1.684 .001c-.154 .291-.311 .629-.458 .927 .142 .398 .287 .932 .421 1.349-.128 .125-.257 .258-.384 .386-.138 .142-.278 .282-.419 .421l-.808-.809c.144-.449 .285-.899 .423-1.349-.156-.302-.308-.621-.459-.926z" fill="#111827"/>"##;
 
-/// Paper plane: tip, left wing, bottom, fold notch.
-const PLANE: [(f32, f32); 4] = [(0.90, 0.12), (0.10, 0.46), (0.46, 0.58), (0.52, 0.90)];
-const RING_STEPS: u32 = 12;
-const RING_SWEEP: f32 = 0.75 * TAU;
+/// Cat ink, cat eyes, idle dot.
+const LIGHT_BAR: [&str; 3] = ["#111827", "#e5e7eb", "#0D9488"];
+const DARK_BAR: [&str; 3] = ["#F8FAFC", "#1F232C", "#10B981"];
+const ORANGE: &str = "#EA580C";
+const GREEN: &str = "#16A34A";
+const RED: &str = "#E11D48";
+const DOT_R: f32 = 2.0;
+/// Animated states breathe the dot over this many 100 ms frames.
+const PULSE_STEPS: u32 = 12;
 
-/// Straight-alpha RGBA, `size_px * size_px * 4` bytes.
-pub fn render_icon(state: TrayVisual, size_px: u32, frame: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((size_px * size_px * 4) as usize);
-    for y in 0..size_px {
-        for x in 0..size_px {
-            let p = (
-                (x as f32 + 0.5) / size_px as f32,
-                (y as f32 + 0.5) / size_px as f32,
-            );
-            out.extend_from_slice(&pixel(state, p, size_px as f32, frame));
-        }
-    }
-    out
-}
-
-fn pixel(state: TrayVisual, p: (f32, f32), px: f32, frame: u32) -> [u8; 4] {
-    let mut c = [0.0_f32; 4];
-    match state {
-        TrayVisual::Idle => paint(
-            &mut c,
-            outline(plane_sd(p, 0.9), 2.0 / px),
-            TEMPLATE_BLACK,
-            px,
-        ),
-        TrayVisual::Working => {
-            let start = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
-            paint(&mut c, plane_sd(p, 0.55), DARK_GREY, px);
-            paint(&mut c, ring_sd(p, start), ORANGE, px);
-        }
-        TrayVisual::NeedsYou(n) => {
-            paint(&mut c, square_sd(p), ORANGE, px);
-            paint(&mut c, outline(plane_sd(p, 0.6), 2.0 / px), INK, px);
-            if n > 0 {
-                // Pulse: the badge breathes over the same 12-frame cycle as the working ring.
-                let phase = (frame % RING_STEPS) as f32 / RING_STEPS as f32 * TAU;
-                paint(
-                    &mut c,
-                    dist(p, (0.76, 0.24)) - (0.17 + 0.03 * phase.cos()),
-                    RED,
-                    px,
-                );
-            }
-        }
-        TrayVisual::Good => {
-            paint(&mut c, square_sd(p), GREEN, px);
-            paint(&mut c, outline(plane_sd(p, 0.6), 2.0 / px), INK, px);
-        }
-        TrayVisual::Error => {
-            paint(&mut c, square_sd(p), RED, px);
-            // A black "!" : stem plus dot.
-            let stem = (p.0 - 0.5).abs() - 0.045
-                + ((p.1 - 0.44).abs() - 0.16).max(0.0)
-                + if p.1 > 0.60 { 1.0 } else { 0.0 };
-            paint(&mut c, stem, INK, px);
-            paint(&mut c, dist(p, (0.5, 0.70)) - 0.05, INK, px);
-        }
-    }
-    [
-        c[0] as u8,
-        c[1] as u8,
-        c[2] as u8,
-        (c[3] * 255.0).round() as u8,
-    ]
-}
-
-/// Composite `rgb` over `c` (straight alpha) with antialiased coverage from a unit-space distance.
-fn paint(c: &mut [f32; 4], sd_unit: f32, rgb: [f32; 3], px: f32) {
-    let cov = (0.5 - sd_unit * px).clamp(0.0, 1.0);
-    let a = cov + c[3] * (1.0 - cov);
-    if a <= 0.0 {
-        return;
-    }
-    for i in 0..3 {
-        c[i] = (rgb[i] * cov + c[i] * c[3] * (1.0 - cov)) / a;
-    }
-    c[3] = a;
-}
-
-fn outline(sd: f32, width: f32) -> f32 {
-    sd.abs() - width / 2.0
-}
-
-fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
-    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
-}
-
-fn square_sd(p: (f32, f32)) -> f32 {
-    let (half, r) = (0.47, 0.22);
-    let q = (
-        (p.0 - 0.5).abs() - (half - r),
-        (p.1 - 0.5).abs() - (half - r),
-    );
-    (q.0.max(0.0).powi(2) + q.1.max(0.0).powi(2)).sqrt() + q.0.max(q.1).min(0.0) - r
-}
-
-/// Orange ring around the centre, drawn only over a 270 degree arc starting at `start`.
-fn ring_sd(p: (f32, f32), start: f32) -> f32 {
-    let angle = (p.1 - 0.5).atan2(p.0 - 0.5);
-    if (angle - start).rem_euclid(TAU) > RING_SWEEP {
-        return f32::MAX;
-    }
-    (dist(p, (0.5, 0.5)) - 0.43).abs() - 0.04
-}
-
-/// Signed distance to the plane scaled about the centre; negative inside.
-fn plane_sd(p: (f32, f32), scale: f32) -> f32 {
-    let pts = PLANE.map(|(x, y)| (0.5 + (x - 0.5) * scale, 0.5 + (y - 0.5) * scale));
-    let mut d = f32::MAX;
-    let mut inside = false;
-    for i in 0..pts.len() {
-        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-        d = d.min(segment_dist(p, a, b));
-        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) {
-            inside = !inside;
-        }
-    }
-    if inside {
-        -d
+/// The icon at `height_px` tall for a light or `dark` menu bar: straight-alpha RGBA and its
+/// width in pixels.
+pub fn render_icon(state: TrayVisual, height_px: u32, frame: u32, dark: bool) -> (Vec<u8>, u32) {
+    use resvg::{tiny_skia, usvg};
+    let [ink, eye, idle] = if dark { DARK_BAR } else { LIGHT_BAR };
+    let cat = CAT.replace("#111827", ink).replace("#e5e7eb", eye);
+    let (fill, pulses) = match state {
+        TrayVisual::Idle => (idle, false),
+        TrayVisual::Working => (ORANGE, true),
+        TrayVisual::NeedsYou(n) => (RED, n > 0),
+        TrayVisual::Good => (GREEN, false),
+        TrayVisual::Error => (RED, false),
+    };
+    let phase = (frame % PULSE_STEPS) as f32 / PULSE_STEPS as f32 * TAU;
+    let r = if pulses {
+        DOT_R + 0.6 * phase.cos()
     } else {
-        d
-    }
-}
-
-fn segment_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (ab, ap) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
-    let t = ((ap.0 * ab.0 + ap.1 * ab.1) / (ab.0 * ab.0 + ab.1 * ab.1)).clamp(0.0, 1.0);
-    dist(p, (a.0 + ab.0 * t, a.1 + ab.1 * t))
+        DOT_R
+    };
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><g transform="translate(0 3)">{cat}</g><circle cx="20.96" cy="11.5" r="{r}" fill="{fill}"/></svg>"##
+    );
+    let scale = height_px as f32 / H;
+    let width_px = (W * scale).round() as u32;
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default())
+        .expect("the icon SVG is built from constants");
+    let mut pixmap = tiny_skia::Pixmap::new(width_px, height_px).expect("non-zero icon size");
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let rgba = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        })
+        .collect();
+    (rgba, width_px)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [TrayVisual; 4] = [
+    const ALL: [TrayVisual; 5] = [
         TrayVisual::Idle,
         TrayVisual::Working,
         TrayVisual::NeedsYou(2),
         TrayVisual::Good,
+        TrayVisual::Error,
     ];
 
-    fn px(buf: &[u8], size: u32, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * size + x) * 4) as usize;
+    fn px(buf: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * w + x) * 4) as usize;
         [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
     }
 
+    /// The dot centre at 46 px tall (2x).
+    fn dot(state: TrayVisual, frame: u32) -> [u8; 4] {
+        let (buf, w) = render_icon(state, 46, frame, false);
+        px(&buf, w, 42, 23)
+    }
+
     #[test]
-    fn buffer_length_matches_size() {
+    fn every_state_is_the_cat_without_background() {
         for state in ALL {
-            assert_eq!(render_icon(state, 36, 0).len(), 36 * 36 * 4, "{state:?}");
-        }
-    }
-
-    #[test]
-    fn needs_you_has_orange_centre_and_badge() {
-        let buf = render_icon(TrayVisual::NeedsYou(2), 36, 0);
-        let centre = px(&buf, 36, 18, 18);
-        assert_eq!(centre[0], 255);
-        assert!(centre[1].abs_diff(154) <= 20, "centre {centre:?}");
-        let badge = px(&buf, 36, 28, 8);
-        assert!(
-            badge[0] > 200 && badge[1] < 80 && badge[2] < 100,
-            "badge {badge:?}"
-        );
-    }
-
-    #[test]
-    fn good_news_centre_is_green() {
-        let buf = render_icon(TrayVisual::Good, 36, 0);
-        let c = px(&buf, 36, 18, 18);
-        assert!(c[1] > c[0] && c[1] > c[2] && c[3] == 255, "centre {c:?}");
-    }
-
-    #[test]
-    fn idle_corners_are_transparent() {
-        let buf = render_icon(TrayVisual::Idle, 36, 0);
-        for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
-            assert_eq!(px(&buf, 36, x, y)[3], 0, "corner ({x},{y})");
-        }
-    }
-
-    #[test]
-    fn idle_has_an_opaque_pixel() {
-        let buf = render_icon(TrayVisual::Idle, 36, 0);
-        assert!(buf.chunks(4).any(|p| p[3] == 255), "no opaque pixel");
-    }
-
-    #[test]
-    fn needs_you_frames_differ() {
-        assert_ne!(
-            render_icon(TrayVisual::NeedsYou(1), 36, 0),
-            render_icon(TrayVisual::NeedsYou(1), 36, 6)
-        );
-    }
-
-    #[test]
-    fn needs_you_centre_orange_every_frame() {
-        for frame in 0..12 {
-            let c = px(&render_icon(TrayVisual::NeedsYou(1), 36, frame), 36, 18, 18);
+            let (buf, w) = render_icon(state, 46, 0, false);
+            assert_eq!((w, buf.len()), (46, 46 * 46 * 4), "{state:?}");
+            for (x, y) in [(0, 0), (w - 1, 0), (0, 45), (w - 1, 45), (33, 23)] {
+                assert_eq!(px(&buf, w, x, y)[3], 0, "{state:?} background ({x},{y})");
+            }
             assert!(
-                c[0] == 255 && c[1].abs_diff(154) <= 20 && c[3] == 255,
-                "frame {frame}: {c:?}"
+                buf.chunks(4).any(|p| p[..3] == [17, 24, 39] && p[3] == 255),
+                "{state:?} has no cat ink"
             );
         }
     }
 
     #[test]
-    fn working_frames_differ() {
-        assert_ne!(
-            render_icon(TrayVisual::Working, 36, 0),
-            render_icon(TrayVisual::Working, 36, 3)
+    fn dot_colour_follows_state() {
+        let [r, g, b, a] = dot(TrayVisual::Idle, 0);
+        assert!(g > r && b > r && a > 200, "idle teal {:?}", [r, g, b, a]);
+        let [r, g, b, _] = dot(TrayVisual::Working, 0);
+        assert!(
+            r > 200 && g < 120 && b < 40,
+            "working orange {:?}",
+            [r, g, b]
         );
+        let [r, g, b, _] = dot(TrayVisual::NeedsYou(2), 0);
+        assert!(r > 200 && g < 60 && b > 50, "needs-you red {:?}", [r, g, b]);
+        let [r, g, b, _] = dot(TrayVisual::Good, 0);
+        assert!(g > r && g > b, "good green {:?}", [r, g, b]);
+        assert_eq!(dot(TrayVisual::Error, 0), dot(TrayVisual::NeedsYou(0), 0));
+    }
+
+    #[test]
+    fn only_busy_states_animate() {
+        let frames = |s| {
+            (
+                render_icon(s, 46, 0, false).0,
+                render_icon(s, 46, 6, false).0,
+            )
+        };
+        for state in [TrayVisual::Working, TrayVisual::NeedsYou(1)] {
+            let (a, b) = frames(state);
+            assert_ne!(a, b, "{state:?}");
+        }
+        for state in [
+            TrayVisual::Idle,
+            TrayVisual::Good,
+            TrayVisual::Error,
+            TrayVisual::NeedsYou(0),
+        ] {
+            let (a, b) = frames(state);
+            assert_eq!(a, b, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn dark_bar_gets_the_light_cat() {
+        let (buf, w) = render_icon(TrayVisual::Idle, 46, 0, true);
+        assert!(
+            buf.chunks(4)
+                .any(|p| p[..3] == [248, 250, 252] && p[3] == 255),
+            "no light cat ink"
+        );
+        assert!(
+            !buf.chunks(4).any(|p| p[..3] == [17, 24, 39]),
+            "dark ink left over"
+        );
+        let dot = px(&buf, w, 42, 23);
+        assert!(dot[1] > dot[0] && dot[1] > dot[2], "idle green {dot:?}");
     }
 }
