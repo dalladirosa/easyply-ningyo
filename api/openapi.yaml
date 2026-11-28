@@ -1,0 +1,1762 @@
+openapi: '3.0.3'
+info:
+  title: 'Career Island HTTP API'
+  version: '1.0.0'
+  description: 'Shared REST and SSE contract for the Career Island app and server. Unless noted, operations are scoped to the authenticated user. Domain errors use Error; framework-level malformed requests can return plain text.'
+security:
+  - {bearerAuth: []}
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: 'Check server health'
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+  /internal/metrics:
+    get:
+      operationId: metrics
+      summary: 'Read internal queue and service counts'
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Metrics'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/tokens:
+    post:
+      operationId: issueToken
+      summary: 'Issue a bearer token, shown once'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueTokenRequest'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssuedToken'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/snapshot:
+    get:
+      operationId: getSnapshot
+      summary: 'Fetch the island render model and replay cursor'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IslandSnapshot'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/events:
+    get:
+      operationId: streamEvents
+      summary: 'Replay events after a cursor and then follow live events'
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          description: 'Replay strictly after this sequence (up to 500 historical events); missing or unparseable values start at zero.'
+          schema: {type: integer, format: int64, default: 0}
+      responses:
+        '200':
+          description: Success
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: 'SSE frames. Each id is the decimal sequence; data is a JSON EventEnvelope. Comment frames are keep-alives.'
+              x-frame-data-schema: {$ref: '#/components/schemas/EventEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/agent/state:
+    get:
+      operationId: getAgentState
+      summary: 'Read the agent summary'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentStateResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/agent/paused:
+    patch:
+      operationId: setAgentPaused
+      summary: 'Pause or resume the agent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentPause'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentPause'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/agent/discovery:
+    post:
+      operationId: runDiscovery
+      summary: 'Queue a discovery sweep unless paused'
+      responses:
+        '202':
+          description: 'Accepted for processing'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiscoveryQueued'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/applications:
+    get:
+      operationId: listApplications
+      summary: 'List the 50 most recently touched application cards'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Applications'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+    post:
+      operationId: logApplication
+      summary: 'Log an application sent by the user'
+      description: 'Accepts submitted, assessment, interview or offer. Company and role must not be blank. Trimmed company, role and location are limited to 200 characters; URL and note to 2000. Other stages or invalid fields return 422.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LogApplicationRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoggedApplication'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/jobs:
+    post:
+      operationId: addJob
+      summary: 'Record a posting and queue a fetch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddJobRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AddedJob'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/applications/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    patch:
+      operationId: moveApplication
+      summary: 'Move an application to a manual stage'
+      description: 'Manual destinations: discovered, submitted, assessment, interview, offer, rejected, withdrawn, skipped, needs_review. Agent-owned stages return 422.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetStatusRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+    get:
+      operationId: getApplication
+      summary: 'Read a job, application, package, approvals and related mail'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApplicationDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/applications/{id}/prepare:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: prepareApplication
+      summary: 'Queue package preparation'
+      responses:
+        '202':
+          description: 'Accepted for processing'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/applications/{id}/apply-session:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: openApplySession
+      summary: 'Lease an application for assisted submission'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OpenApplySession'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/apply-sessions/{id}/abandon:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: abandonApplySession
+      summary: 'Close an open session without submitting'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/apply-sessions/{id}/evidence:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: recordEvidence
+      summary: 'Close an open session and record submission evidence'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SubmissionEvidence'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/approvals:
+    get:
+      operationId: listApprovals
+      summary: 'List pending approvals, oldest first'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PendingApprovals'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/approvals/{id}/resolve:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: resolveApproval
+      summary: 'Resolve a pending approval'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResolveApprovalRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/agent/settings:
+    get:
+      operationId: getAgentSettings
+      summary: 'Read model providers, model choices and writing voice'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+    put:
+      operationId: replaceAgentSettings
+      summary: 'Replace model choices and writing voice'
+      description: 'Model references use provider/model, must name a connected provider and are limited to 200 characters. Trimmed voice name and guide are limited to 60 and 600 characters.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentSettingsRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/agent/providers/{provider}:
+    parameters:
+      - {$ref: '#/components/parameters/ProviderName'}
+    put:
+      operationId: connectProvider
+      summary: 'Connect or update a model provider'
+      description: 'Custom providers require a public HTTPS base URL unless local providers are enabled. Pin at most 50 non-empty model IDs (each at most 200 characters); trimmed keys are limited to 4096 characters.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProviderRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+    delete:
+      operationId: disconnectProvider
+      summary: 'Remove the provider and clear its model choices'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/agent/providers/{provider}/test:
+    parameters:
+      - {$ref: '#/components/parameters/ProviderName'}
+    post:
+      operationId: testProvider
+      summary: 'Fetch the provider model list with the supplied or saved key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProviderRequest'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProviderTestResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '502': {$ref: '#/components/responses/Upstream'}
+  /v1/sources:
+    get:
+      operationId: listSources
+      summary: 'Read watchlist boards, checks and this week’s recently closed roles'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Watchlist'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+    post:
+      operationId: addSource
+      summary: 'Watch the board behind a URL and queue discovery'
+      description: 'Upserts a board; replace removes an old board. At most 10 nonblank role keywords of up to 60 trimmed characters.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddSourceRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AddedSource'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '502': {$ref: '#/components/responses/Upstream'}
+    patch:
+      operationId: updateSource
+      summary: 'Change alerts or role keywords on a watched board'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateSourceRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/sources/resolve:
+    post:
+      operationId: resolveSource
+      summary: 'Resolve a job or board URL, probe the listing and suggest role keywords'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResolveSourceRequest'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResolvedSource'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '502': {$ref: '#/components/responses/Upstream'}
+  /v1/profile/facts:
+    get:
+      operationId: listFacts
+      summary: 'Read all live profile facts'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Facts'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+    post:
+      operationId: createFact
+      summary: 'Insert or update a fact by its match key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewFactDto'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SingleFact'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/profile/facts/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/FactId'}
+    patch:
+      operationId: updateFact
+      summary: 'Edit a live fact and mark it as user-owned'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateFactRequest'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SingleFact'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+    delete:
+      operationId: deleteFact
+      summary: 'Soft-delete a fact and remember its tombstone'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/profile/tombstones:
+    post:
+      operationId: createTombstone
+      summary: 'Record a deleted fact key during migration'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TombstoneRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/documents:
+    get:
+      operationId: listDocuments
+      summary: 'List the user’s stored documents'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Documents'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+    post:
+      operationId: uploadDocument
+      summary: 'Upload an original document (at most 10 MiB)'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {$ref: '#/components/schemas/DocumentUpload'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadedDocument'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/documents/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    get:
+      operationId: downloadDocument
+      summary: 'Download the original bytes under their stored content type'
+      responses:
+        '200':
+          description: Success
+          content:
+            '*/*':
+              schema: {type: string, format: binary, x-go-type: '[]byte'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+    delete:
+      operationId: deleteDocument
+      summary: 'Delete a stored document'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/imports:
+    post:
+      operationId: startImport
+      summary: 'Start asynchronous extraction from documents'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartImportRequest'}
+      responses:
+        '202':
+          description: 'Accepted for processing'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StartedImport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/imports/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    get:
+      operationId: getImport
+      summary: 'Read extraction status and candidates'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportBatch'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/imports/{id}/candidates/{cid}:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+      - {$ref: '#/components/parameters/CandidateId'}
+    patch:
+      operationId: decideCandidate
+      summary: 'Accept or reject a pending candidate'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DecideCandidateRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/imports/{id}/apply:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: applyImport
+      summary: 'Apply accepted candidates, including those still pending'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppliedImport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/preferences:
+    get:
+      operationId: getPreferences
+      summary: 'Read stored preferences or an empty object for a new user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PreferencesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+    put:
+      operationId: replacePreferences
+      summary: 'Replace preferences; missing fields revert to their defaults'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreferencesRequest'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/integrations:
+    get:
+      operationId: listIntegrations
+      summary: 'List connected mailboxes'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Integrations'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/integrations/gmail/ticket:
+    post:
+      operationId: issueGmailTicket
+      summary: 'Issue a single-use browser start link (60 seconds)'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GmailTicket'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/integrations/gmail/start:
+    get:
+      operationId: startGmailOAuth
+      summary: 'Consume a ticket and redirect the browser to Google'
+      security: []
+      parameters:
+        - name: t
+          in: query
+          description: 'Single-use ticket from the authenticated start link.'
+          required: true
+          schema: {type: string}
+      responses:
+        '303':
+          description: 'See Other'
+          headers:
+            Location:
+              required: true
+              description: 'Google authorization URL with state and PKCE challenge.'
+              schema: {type: string}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/integrations/gmail/callback:
+    get:
+      operationId: finishGmailOAuth
+      summary: 'Exchange the authorization code and show a static result page'
+      description: 'Invalid or expired state returns 400 with the expired-link page. Browser redirects do not require a bearer header.'
+      security: []
+      parameters:
+        - name: state
+          in: query
+          description: 'Single-use state from the authorization redirect.'
+          schema: {type: string}
+        - {name: code, in: query, description: 'Authorization code from Google.', schema: {type: string}}
+        - name: error
+          in: query
+          description: 'If present, show the expired-link page instead of exchanging a code.'
+          schema: {type: string}
+      responses:
+        '200':
+          description: 'Connected page, or the expired-link page after a provider cancellation.'
+          content:
+            text/html:
+              schema: {type: string}
+        '400':
+          description: 'Expired-link page for invalid or expired state.'
+          content:
+            text/html:
+              schema: {type: string}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/DomainValidation'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '502': {$ref: '#/components/responses/Upstream'}
+  /v1/integrations/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    patch:
+      operationId: setIntegrationEnabled
+      summary: 'Enable or disable a mailbox integration'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IntegrationEnabled'}
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+    delete:
+      operationId: deleteIntegration
+      summary: 'Revoke the token if possible and remove the mailbox'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/integrations/{id}/sync:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: syncIntegration
+      summary: 'Queue a mail sync for this connection'
+      responses:
+        '202':
+          description: 'Accepted for processing'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/emails:
+    get:
+      operationId: listEmails
+      summary: 'List up to 50 messages, newest first'
+      parameters:
+        - name: kind
+          in: query
+          description: 'Optional exact kind filter. Unrecognized values match no mail.'
+          schema: {type: string}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Emails'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/interviews:
+    get:
+      operationId: listInterviews
+      summary: 'List up to 50 interviews in scheduling order'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Interviews'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/notifications:
+    get:
+      operationId: listNotifications
+      summary: 'List up to 50 notifications, newest first'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Notifications'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/notifications/{id}/read:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    post:
+      operationId: markNotificationRead
+      summary: 'Mark a notification read; missing IDs are a no-op'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      description: 'Resource ID'
+      required: true
+      schema: {type: string, format: uuid, x-go-type: string}
+    CandidateId:
+      name: cid
+      in: path
+      description: 'Import candidate ID'
+      required: true
+      schema: {type: string, format: uuid, x-go-type: string}
+    FactId:
+      name: id
+      in: path
+      description: 'Numeric profile fact ID'
+      required: true
+      schema: {type: integer, format: int64}
+    ProviderName:
+      name: provider
+      in: path
+      description: 'Provider key. The server recognizes commandcode and custom; other keys return 422.'
+      required: true
+      schema: {type: string}
+  responses:
+    Unauthorized:
+      description: 'A valid bearer token is required.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NotFound:
+      description: 'Resource not found for this user.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: 'Conflicting state or database constraint.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Validation:
+      description: 'Invalid input: malformed or mistyped JSON, a body over the size limit, or a failed domain rule.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Internal:
+      description: 'Internal server error.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Upstream:
+      description: 'Upstream service failed.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    DomainValidation:
+      description: 'The request failed domain validation.'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    ErrorCode:
+      type: string
+      enum: [unauthorized, forbidden, not_found, method_not_allowed, conflict, validation, rate_limited, upstream, internal]
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: {$ref: '#/components/schemas/ErrorCode'}
+            message: {type: string}
+    Health:
+      type: object
+      additionalProperties: false
+      required: [ok]
+      properties:
+        ok: {type: boolean, enum: [true]}
+    Metrics:
+      type: object
+      additionalProperties: false
+      required: [queue, users, events_24h, version]
+      properties:
+        queue:
+          type: object
+          additionalProperties: false
+          required: [pending, running, dead]
+          properties:
+            pending: {type: integer, format: int64}
+            running: {type: integer, format: int64}
+            dead: {type: integer, format: int64}
+        users: {type: integer, format: int64}
+        events_24h: {type: integer, format: int64}
+        version: {type: string}
+    IssuedToken:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {type: string}
+    IssueTokenRequest:
+      type: object
+      properties:
+        name: {type: string, nullable: true}
+    EventEnvelope:
+      type: object
+      additionalProperties: false
+      required: [seq, kind, entity_id]
+      properties:
+        seq: {type: integer, format: int64}
+        kind: {type: string}
+        entity_id: {type: string, nullable: true}
+    ApplicationStatus:
+      type: string
+      enum: [discovered, evaluated, shortlisted, preparing, awaiting_approval, prepared, ready_to_submit, submitting, submitted, unconfirmed, manual_handoff, assessment, interview, offer, rejected, skipped, failed, needs_review, withdrawn, closed]
+    BoardColumn:
+      type: string
+      enum: [discovered, shortlisted, preparing, awaiting_approval, attention, applied, assessment, interview, offer, rejected, withdrawn, skipped, closed]
+    AgentState:
+      type: string
+      enum: [idle, searching, evaluating, preparing, awaiting_approval, submitting, monitoring, paused, error]
+    AnswerSource: {type: string, enum: [verified_fact, user_preference, saved_answer, ai_suggestion, none]}
+    Risk: {type: string, enum: [low, sensitive, legal]}
+    ApprovalKind: {type: string, enum: [screening_answer, submit_application, email_review]}
+    ApprovalState: {type: string, enum: [pending, approved, skipped, expired, superseded]}
+    Compensation:
+      type: object
+      additionalProperties: false
+      required: [annual, currency, detail]
+      properties:
+        annual: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        currency: {type: string}
+        detail: {type: string, nullable: true}
+    NextStep:
+      type: object
+      additionalProperties: false
+      required: [label, detail, at, due]
+      properties:
+        label: {type: string}
+        detail: {type: string, nullable: true}
+        at: {type: string, format: date-time, nullable: true}
+        due: {type: boolean}
+    StageEvent:
+      type: object
+      additionalProperties: false
+      required: [status, label, at]
+      properties:
+        status: {$ref: '#/components/schemas/ApplicationStatus'}
+        label: {type: string, nullable: true}
+        at: {type: string, format: date-time}
+    AgentSummary:
+      type: object
+      additionalProperties: false
+      required: [state, paused, autonomy, current]
+      properties:
+        state: {$ref: '#/components/schemas/AgentState'}
+        paused: {type: boolean}
+        autonomy:
+          type: string
+          description: 'Value from preferences.policy.autonomy, default copilot.'
+        current: {type: string, nullable: true}
+    TodayCounts:
+      type: object
+      additionalProperties: false
+      required: [discovered, matched, prepared, submitted_confirmed, unconfirmed, replies, interviews, approvals_pending]
+      properties:
+        discovered: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        matched: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        prepared: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        submitted_confirmed: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        unconfirmed: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        replies: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        interviews: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        approvals_pending: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+    Pipeline:
+      type: object
+      additionalProperties: false
+      required: [applied, assessment, interview, offer, sent, responded, momentum]
+      properties:
+        applied: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        assessment: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        interview: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        offer: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        sent: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        responded: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        momentum:
+          type: array
+          items: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+          minItems: 28
+          maxItems: 28
+    ActivityItem:
+      type: object
+      additionalProperties: false
+      required: [id, at, kind, message, application_id]
+      properties:
+        id: {type: integer, format: int64}
+        at: {type: string, format: date-time}
+        kind: {type: string}
+        message: {type: string}
+        application_id: {type: string, format: uuid, x-go-type: string, nullable: true}
+    ApprovalSummary:
+      type: object
+      additionalProperties: false
+      required: [id, application_id, company, role, question, proposed_answer, answer_source, risk, explanation, deadline, allowed_next_action]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        application_id: {type: string, format: uuid, x-go-type: string, nullable: true}
+        company: {type: string}
+        role: {type: string}
+        question: {type: string}
+        proposed_answer: {type: string, nullable: true}
+        answer_source: {$ref: '#/components/schemas/AnswerSource'}
+        risk: {$ref: '#/components/schemas/Risk'}
+        explanation: {type: string}
+        deadline: {type: string, format: date-time, nullable: true}
+        allowed_next_action: {type: string}
+    ApplicationSummary:
+      type: object
+      additionalProperties: false
+      required: [id, company, role, location, status, column, score, updated_at, stage_label, url, compensation, next_step, notes, timeline]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        company: {type: string}
+        role: {type: string}
+        location: {type: string, nullable: true}
+        status: {$ref: '#/components/schemas/ApplicationStatus'}
+        column:
+          oneOf:
+            - {$ref: '#/components/schemas/BoardColumn'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*BoardColumn'
+        score: {type: integer, minimum: 0, maximum: 100, nullable: true}
+        updated_at: {type: string, format: date-time}
+        stage_label: {type: string, nullable: true}
+        url: {type: string, nullable: true}
+        compensation:
+          oneOf:
+            - {$ref: '#/components/schemas/Compensation'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*Compensation'
+        next_step:
+          oneOf:
+            - {$ref: '#/components/schemas/NextStep'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*NextStep'
+        notes: {type: string, nullable: true}
+        timeline: {type: array, items: {$ref: '#/components/schemas/StageEvent'}}
+    IslandSnapshot:
+      type: object
+      additionalProperties: false
+      required: [seq, generated_at, demo, agent, today, latest, activity, approvals, applications, pipeline]
+      properties:
+        seq: {type: integer, format: int64}
+        generated_at: {type: string, format: date-time}
+        demo: {type: boolean}
+        agent: {$ref: '#/components/schemas/AgentSummary'}
+        today: {$ref: '#/components/schemas/TodayCounts'}
+        latest:
+          oneOf:
+            - {$ref: '#/components/schemas/ActivityItem'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*ActivityItem'
+        activity: {type: array, items: {$ref: '#/components/schemas/ActivityItem'}, maxItems: 20}
+        approvals: {type: array, items: {$ref: '#/components/schemas/ApprovalSummary'}, maxItems: 20}
+        applications: {type: array, items: {$ref: '#/components/schemas/ApplicationSummary'}, maxItems: 50}
+        pipeline: {$ref: '#/components/schemas/Pipeline'}
+    AgentStateResponse:
+      type: object
+      additionalProperties: false
+      required: [agent]
+      properties:
+        agent: {$ref: '#/components/schemas/AgentSummary'}
+    AgentPause:
+      type: object
+      required: [paused]
+      properties:
+        paused: {type: boolean}
+    DiscoveryQueued:
+      type: object
+      additionalProperties: false
+      required: [task]
+      properties:
+        task:
+          type: object
+          additionalProperties: false
+          required: [id, kind]
+          properties:
+            id: {type: string, format: uuid, x-go-type: string}
+            kind: {type: string, enum: [discovery]}
+    Applications:
+      type: object
+      additionalProperties: false
+      required: [applications]
+      properties:
+        applications: {type: array, items: {$ref: '#/components/schemas/ApplicationSummary'}, maxItems: 50}
+    QuickLogCompensation:
+      type: object
+      required: [annual, currency]
+      properties:
+        annual: {type: integer, minimum: 0, maximum: 4294967295, x-go-type: uint32}
+        currency: {type: string}
+        detail: {type: string, nullable: true}
+    LoggedApplication:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+    LogApplicationRequest:
+      type: object
+      required: [company, role, status, applied_on]
+      properties:
+        company: {type: string}
+        role: {type: string}
+        status: {$ref: '#/components/schemas/ApplicationStatus'}
+        applied_on: {type: string, format: date, x-go-type: string}
+        location: {type: string, nullable: true}
+        compensation:
+          oneOf:
+            - {$ref: '#/components/schemas/QuickLogCompensation'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: QuickLogCompensation
+        url: {type: string, nullable: true}
+        note: {type: string, nullable: true}
+    AddedJob:
+      type: object
+      additionalProperties: false
+      required: [job, application]
+      properties:
+        job: {type: string, format: uuid, x-go-type: string}
+        application: {type: string, format: uuid, x-go-type: string}
+    AddJobRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: 'An HTTP(S) job link; other schemes return 422.'
+        note:
+          type: string
+          nullable: true
+          description: 'Limited to 1000 characters after trimming.'
+    SetStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: {$ref: '#/components/schemas/ApplicationStatus'}
+    PackageAnswer:
+      type: object
+      additionalProperties: false
+      required: [field, label, category, risk, value, source]
+      properties:
+        field: {type: string}
+        label: {type: string}
+        category: {type: string}
+        risk: {$ref: '#/components/schemas/Risk'}
+        value: {type: string, nullable: true}
+        source: {$ref: '#/components/schemas/AnswerSource'}
+    ApplicationApproval:
+      type: object
+      additionalProperties: false
+      required: [id, kind, question, category, proposed, state]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        kind: {$ref: '#/components/schemas/ApprovalKind'}
+        question: {type: string}
+        category: {type: string}
+        proposed: {type: string, nullable: true}
+        state: {$ref: '#/components/schemas/ApprovalState'}
+    ApplicationEmail:
+      type: object
+      additionalProperties: false
+      required: [id, sender, subject, received_at]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        sender: {type: string}
+        subject: {type: string}
+        received_at: {type: string, format: date-time, nullable: true}
+    ApplicationDetail:
+      type: object
+      additionalProperties: false
+      required: [id, title, company, location, url, status, score, package, reasons, compensation, notes, submitted_at, approvals, emails, updated_at]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        title: {type: string}
+        company: {type: string}
+        location: {type: string, nullable: true}
+        url: {type: string}
+        status: {$ref: '#/components/schemas/ApplicationStatus'}
+        score: {type: integer, minimum: 0, maximum: 100, nullable: true}
+        package: {type: array, items: {$ref: '#/components/schemas/PackageAnswer'}, nullable: true}
+        reasons: {type: array, items: {type: string}}
+        compensation:
+          oneOf:
+            - {$ref: '#/components/schemas/Compensation'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*Compensation'
+        notes: {type: string}
+        submitted_at:
+          type: string
+          description: 'PostgreSQL timestamptz text, not necessarily RFC 3339.'
+          nullable: true
+        approvals: {type: array, items: {$ref: '#/components/schemas/ApplicationApproval'}, maxItems: 50}
+        emails: {type: array, items: {$ref: '#/components/schemas/ApplicationEmail'}, maxItems: 10}
+        updated_at:
+          type: string
+          description: 'PostgreSQL timestamptz text, not necessarily RFC 3339.'
+    OpenApplySession:
+      type: object
+      additionalProperties: false
+      required: [session_id, url]
+      properties:
+        session_id: {type: string, format: uuid, x-go-type: string}
+        url: {type: string}
+    EvidenceKind: {type: string, enum: [confirmation_page, submit_clicked_no_confirmation, user_reported]}
+    SubmissionEvidence:
+      type: object
+      required: [kind]
+      properties:
+        kind: {$ref: '#/components/schemas/EvidenceKind'}
+        url: {type: string, nullable: true}
+        matched_text: {type: string, nullable: true}
+    PendingApproval:
+      type: object
+      additionalProperties: false
+      required: [id, application_id, kind, question, category, proposed_answer, answer_source, risk, expires_at]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        application_id: {type: string, format: uuid, x-go-type: string, nullable: true}
+        kind: {$ref: '#/components/schemas/ApprovalKind'}
+        question: {type: string}
+        category: {type: string}
+        proposed_answer: {type: string, nullable: true}
+        answer_source: {$ref: '#/components/schemas/AnswerSource'}
+        risk: {$ref: '#/components/schemas/Risk'}
+        expires_at: {type: string, format: date-time, nullable: true}
+    PendingApprovals:
+      type: object
+      additionalProperties: false
+      required: [approvals]
+      properties:
+        approvals: {type: array, items: {$ref: '#/components/schemas/PendingApproval'}, maxItems: 50}
+    ApprovalDecision: {type: string, enum: [approve, skip, skip_application]}
+    ResolveApprovalRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: {$ref: '#/components/schemas/ApprovalDecision'}
+        answer: {type: string, nullable: true}
+        save_for_reuse: {type: boolean, nullable: true}
+    ProviderKey: {type: string, enum: [commandcode, custom]}
+    ConnectedProvider:
+      type: object
+      additionalProperties: false
+      required: [provider, base_url, key_hint, models, updated_at]
+      properties:
+        provider: {$ref: '#/components/schemas/ProviderKey'}
+        base_url: {type: string}
+        key_hint:
+          type: string
+          description: 'Last four characters of the saved key (or fewer).'
+        models: {type: array, items: {type: string}}
+        updated_at: {type: string, format: date-time}
+    AgentSettings:
+      type: object
+      additionalProperties: false
+      required: [primary, scout, voice, providers, default, allow_local]
+      properties:
+        primary: {type: string, nullable: true}
+        scout: {type: string, nullable: true}
+        voice:
+          type: object
+          additionalProperties: false
+          required: [name, guide]
+          properties:
+            name: {type: string}
+            guide: {type: string}
+        providers: {type: array, items: {$ref: '#/components/schemas/ConnectedProvider'}}
+        default:
+          type: object
+          additionalProperties: false
+          required: [provider, model]
+          properties:
+            provider: {type: string}
+            model: {type: string}
+        allow_local: {type: boolean}
+    AgentSettingsRequest:
+      type: object
+      properties:
+        primary: {type: string, nullable: true}
+        scout: {type: string, nullable: true}
+        voice_name: {type: string, default: ''}
+        voice_guide: {type: string, default: ''}
+    ProviderRequest:
+      type: object
+      properties:
+        base_url: {type: string, nullable: true}
+        api_key:
+          type: string
+          nullable: true
+          description: 'Omit to reuse the stored key; required for first connection.'
+        models: {type: array, items: {type: string}, default: []}
+    ProviderTestResult:
+      type: object
+      additionalProperties: false
+      required: [latency_ms, models]
+      properties:
+        latency_ms: {type: integer, format: int64, minimum: 0}
+        models: {type: array, items: {type: string}}
+    BoardPlatform: {type: string, enum: [greenhouse, lever, ashby]}
+    SourceCheck:
+      type: object
+      additionalProperties: false
+      required: [checked_at, ok, status_code, error, failing_since, open_count, matching_count]
+      properties:
+        checked_at: {type: string, format: date-time}
+        ok: {type: boolean}
+        status_code: {type: integer, format: int32, nullable: true}
+        error: {type: string, nullable: true}
+        failing_since: {type: string, format: date-time, nullable: true}
+        open_count: {type: integer, format: int32}
+        matching_count: {type: integer, format: int32}
+    ClosedRole:
+      type: object
+      additionalProperties: false
+      required: [title, closed_at, draft]
+      properties:
+        title: {type: string}
+        closed_at: {type: string, format: date-time}
+        draft: {type: boolean}
+    WatchedSource:
+      type: object
+      additionalProperties: false
+      required: [ats, token, company, roles, alert, check, closed]
+      properties:
+        ats:
+          type: string
+          description: 'Usually greenhouse, lever or ashby; read from preferences.policy.sources.'
+        token: {type: string}
+        company: {type: string, nullable: true}
+        roles: {type: array, items: {type: string}}
+        alert: {type: boolean}
+        check:
+          oneOf:
+            - {$ref: '#/components/schemas/SourceCheck'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*SourceCheck'
+        closed: {type: array, items: {$ref: '#/components/schemas/ClosedRole'}, maxItems: 3}
+    Watchlist:
+      type: object
+      additionalProperties: false
+      required: [sources]
+      properties:
+        sources: {type: array, items: {$ref: '#/components/schemas/WatchedSource'}}
+    SourceKey:
+      type: object
+      required: [ats, token]
+      properties:
+        ats: {type: string}
+        token: {type: string}
+    AddedSource:
+      type: object
+      additionalProperties: false
+      required: [source, jobs]
+      properties:
+        source:
+          type: object
+          additionalProperties: false
+          required: [ats, token, company]
+          properties:
+            ats: {$ref: '#/components/schemas/BoardPlatform'}
+            token: {type: string}
+            company: {type: string, nullable: true}
+        jobs: {type: integer, format: int32}
+    AddSourceRequest:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+        roles: {type: array, items: {type: string}, default: []}
+        alert: {type: boolean, default: false}
+        replace:
+          oneOf:
+            - {$ref: '#/components/schemas/SourceKey'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: SourceKey
+    UpdateSourceRequest:
+      type: object
+      required: [ats, token]
+      properties:
+        ats: {type: string}
+        token: {type: string}
+        alert: {type: boolean, nullable: true}
+        roles: {type: array, items: {type: string}, nullable: true}
+    ListingState: {type: string, enum: [board, open, closed]}
+    ResolvedSource:
+      type: object
+      additionalProperties: false
+      required: [ats, token, company, listing, title, open_count, matching_count, roles]
+      properties:
+        ats: {$ref: '#/components/schemas/BoardPlatform'}
+        token: {type: string}
+        company: {type: string}
+        listing: {$ref: '#/components/schemas/ListingState'}
+        title: {type: string, nullable: true}
+        open_count: {type: integer, format: int32}
+        matching_count: {type: integer, format: int32}
+        roles: {type: array, items: {type: string}, maxItems: 5}
+    ResolveSourceRequest:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+    FactKind:
+      type: string
+      enum: [contact, summary, role, bullet, skill, education, told, not_true, certification, project, language, link, location, work_authorization]
+    ProfileSection: {type: string, enum: [contact, summary, experience, skills, education, told_user, extras]}
+    RoleMeta:
+      type: object
+      additionalProperties: false
+      properties:
+        org: {type: string}
+        title: {type: string}
+        dates: {type: string}
+        role_ref: {type: string}
+    RoleMetaInput:
+      type: object
+      properties:
+        org: {type: string, nullable: true}
+        title: {type: string, nullable: true}
+        dates: {type: string, nullable: true}
+        role_ref: {type: string, nullable: true}
+    FactDto:
+      type: object
+      additionalProperties: false
+      required: [id, section, kind, text, source, user_owned, differs]
+      properties:
+        id: {type: integer, format: int64}
+        section: {$ref: '#/components/schemas/ProfileSection'}
+        kind: {$ref: '#/components/schemas/FactKind'}
+        text: {type: string}
+        role_meta: {$ref: '#/components/schemas/RoleMeta'}
+        source: {type: string}
+        user_owned: {type: boolean}
+        differs: {type: boolean}
+        answers: {type: string}
+    NewFactDto:
+      type: object
+      required: [kind, text]
+      properties:
+        kind: {$ref: '#/components/schemas/FactKind'}
+        text: {type: string}
+        role_meta:
+          oneOf:
+            - {$ref: '#/components/schemas/RoleMetaInput'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: RoleMetaInput
+        source: {type: string, nullable: true, default: user}
+        answers: {type: string, nullable: true}
+    SingleFact:
+      type: object
+      additionalProperties: false
+      required: [fact]
+      properties:
+        fact: {$ref: '#/components/schemas/FactDto'}
+    Facts:
+      type: object
+      additionalProperties: false
+      required: [facts]
+      properties:
+        facts: {type: array, items: {$ref: '#/components/schemas/FactDto'}}
+    UpdateFactRequest:
+      type: object
+      properties:
+        text: {type: string, nullable: true}
+        role_meta:
+          oneOf:
+            - {$ref: '#/components/schemas/RoleMetaInput'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: RoleMetaInput
+    TombstoneRequest:
+      type: object
+      required: [key]
+      properties:
+        key: {type: string, minLength: 1}
+    Document:
+      type: object
+      additionalProperties: false
+      required: [id, filename, content_type, byte_len]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        filename: {type: string}
+        content_type: {type: string}
+        byte_len: {type: integer, format: int32}
+    Documents:
+      type: object
+      additionalProperties: false
+      required: [documents]
+      properties:
+        documents: {type: array, items: {$ref: '#/components/schemas/Document'}}
+    UploadedDocument:
+      type: object
+      additionalProperties: false
+      required: [document]
+      properties:
+        document:
+          type: object
+          additionalProperties: false
+          required: [id, filename]
+          properties:
+            id: {type: string, format: uuid, x-go-type: string}
+            filename: {type: string}
+    DocumentUpload:
+      type: object
+      required: [file]
+      properties:
+        file: {type: string, format: binary, x-go-type: '[]byte'}
+    CandidateDecision: {type: string, enum: [pending, accept, reject]}
+    CandidateDto:
+      type: object
+      additionalProperties: false
+      required: [id, section, kind, text, match_key, decision]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        section: {$ref: '#/components/schemas/ProfileSection'}
+        kind: {$ref: '#/components/schemas/FactKind'}
+        text: {type: string}
+        role_meta: {$ref: '#/components/schemas/RoleMeta'}
+        match_key: {type: string}
+        decision: {$ref: '#/components/schemas/CandidateDecision'}
+    ImportStatus: {type: string, enum: [pending, extracting, extracted, reviewed, applied, failed]}
+    ImportBatchDto:
+      type: object
+      additionalProperties: false
+      required: [id, status, candidates]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        status: {$ref: '#/components/schemas/ImportStatus'}
+        candidates: {type: array, items: {$ref: '#/components/schemas/CandidateDto'}}
+        error: {type: string}
+    ImportBatch:
+      type: object
+      additionalProperties: false
+      required: [import]
+      properties:
+        import: {$ref: '#/components/schemas/ImportBatchDto'}
+    StartedImport:
+      type: object
+      additionalProperties: false
+      required: [import]
+      properties:
+        import:
+          type: object
+          additionalProperties: false
+          required: [id, status, candidates]
+          properties:
+            id: {type: string, format: uuid, x-go-type: string}
+            status: {type: string, enum: [extracting]}
+            candidates: {type: array, items: {$ref: '#/components/schemas/CandidateDto'}, maxItems: 0}
+    StartImportRequest:
+      type: object
+      required: [document_ids]
+      properties:
+        document_ids: {type: array, items: {type: string, format: uuid, x-go-type: string}}
+    DecideCandidateRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [accept, reject]}
+    AppliedImport:
+      type: object
+      additionalProperties: false
+      required: [applied]
+      properties:
+        applied: {type: integer, format: int64}
+    RemoteMode: {type: string, enum: [any, remote, hybrid, onsite]}
+    Preferences:
+      type: object
+      additionalProperties: false
+      required: [roles, seniority, locations, remote, salary_min, salary_currency, visa_needed, exclusions, policy]
+      properties:
+        roles: {type: array, items: {type: string}}
+        seniority: {type: string, nullable: true}
+        locations: {type: array, items: {type: string}}
+        remote: {$ref: '#/components/schemas/RemoteMode'}
+        salary_min: {type: integer, format: int32, nullable: true}
+        salary_currency: {type: string, nullable: true}
+        visa_needed: {type: boolean, nullable: true}
+        exclusions: {type: array, items: {type: string}}
+        policy:
+          nullable: true
+          description: 'Opaque user policy stored verbatim as JSON. Known keys include autonomy, paused and sources.'
+    PreferencesRequest:
+      type: object
+      properties:
+        roles: {type: array, items: {type: string}, default: []}
+        seniority: {type: string, nullable: true}
+        locations: {type: array, items: {type: string}, default: []}
+        remote:
+          oneOf:
+            - {$ref: '#/components/schemas/RemoteMode'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: RemoteMode
+          description: 'Defaults to any when absent or null.'
+        salary_min: {type: integer, format: int32, nullable: true}
+        salary_currency: {type: string, nullable: true}
+        visa_needed: {type: boolean, nullable: true}
+        exclusions: {type: array, items: {type: string}, default: []}
+        policy:
+          nullable: true
+          description: 'Opaque user policy stored verbatim as JSON. Known keys include autonomy, paused and sources.'
+          default: {}
+    PreferencesResponse:
+      oneOf:
+        - {$ref: '#/components/schemas/Preferences'}
+        - {type: object, maxProperties: 0, additionalProperties: false}
+      description: 'An empty object before the first save, otherwise the complete stored preferences.'
+      # A nil embedded pointer serializes as {}, a saved preference as the full object.
+      x-go-type: 'struct { *Preferences }'
+    IntegrationStatus: {type: string, enum: [connected, reconnect_required, revoked, error]}
+    Integration:
+      type: object
+      additionalProperties: false
+      required: [id, provider, address, status, enabled, last_synced_at, last_error]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        provider: {type: string, enum: [gmail]}
+        address: {type: string}
+        status: {$ref: '#/components/schemas/IntegrationStatus'}
+        enabled: {type: boolean}
+        last_synced_at:
+          type: string
+          description: 'UTC timestamp (YYYY-MM-DDTHH:MM:SSZ), or an empty string before the first sync.'
+        last_error: {type: string, nullable: true}
+    Integrations:
+      type: object
+      additionalProperties: false
+      required: [integrations]
+      properties:
+        integrations: {type: array, items: {$ref: '#/components/schemas/Integration'}}
+    GmailTicket:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: {type: string}
+    IntegrationEnabled:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    EmailKind: {type: string, enum: [other, recruiter, interview, rejection, newsletter, irrelevant, job]}
+    Email:
+      type: object
+      additionalProperties: false
+      required: [id, sender, subject, snippet, received_at, kind, match_score]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        sender: {type: string}
+        subject: {type: string}
+        snippet: {type: string}
+        received_at: {type: string, format: date-time, nullable: true}
+        kind: {$ref: '#/components/schemas/EmailKind'}
+        match_score: {type: integer, format: int32, nullable: true}
+    Emails:
+      type: object
+      additionalProperties: false
+      required: [emails]
+      properties:
+        emails: {type: array, items: {$ref: '#/components/schemas/Email'}, maxItems: 50}
+    Interview:
+      type: object
+      additionalProperties: false
+      required: [id, company, role, scheduled_at, location]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        company: {type: string}
+        role: {type: string}
+        scheduled_at: {type: string, format: date-time, nullable: true}
+        location: {type: string}
+    Interviews:
+      type: object
+      additionalProperties: false
+      required: [interviews]
+      properties:
+        interviews: {type: array, items: {$ref: '#/components/schemas/Interview'}, maxItems: 50}
+    NotificationKind:
+      type: string
+      enum: [job_opportunity, email_review, approval_due, interview, system, recruiter, deadline_reminder, daily_report, watch.match]
+    Notification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, title, body, priority, entity_kind, entity_id, unread]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        kind: {$ref: '#/components/schemas/NotificationKind'}
+        title: {type: string}
+        body: {type: string}
+        priority: {type: integer, format: int32}
+        entity_kind: {type: string, nullable: true}
+        entity_id: {type: string, nullable: true}
+        unread: {type: boolean}
+    Notifications:
+      type: object
+      additionalProperties: false
+      required: [notifications]
+      properties:
+        notifications: {type: array, items: {$ref: '#/components/schemas/Notification'}, maxItems: 50}
+    'Null':
+      type: object
+      nullable: true
+      enum: [null]
+      description: 'Only JSON null (OpenAPI 3.0 has no null type).'
+      x-go-type: any

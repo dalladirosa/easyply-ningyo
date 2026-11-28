@@ -4,8 +4,9 @@ A macOS menu bar app that tracks job applications: a tray icon whose state shows
 agent is doing, a hover card with the pipeline and a Quick Log form (⌘N), and a tracker
 window (left-click the icon) listing every application. The window's Career Memory page
 (tray menu → Career Memory, or the tracker's sidebar) shows the base CV, the career story and
-the verified building blocks tailored CVs use. It is UI only for now: demo mode shows sample
-content, otherwise it starts empty, and story edits are not saved.
+the verified building blocks tailored CVs use, all from the server: Update CV uploads a PDF,
+.docx or text file and adds what the agent extracts from it, Remove drops a wrong block for good,
+and the story saves itself a moment after you stop typing. Demo mode shows sample content.
 Rust, GPUI 0.2.2 and tray-icon.
 
 In Quick Log, enter annual pay separately from its currency. Choose a currency preset or
@@ -20,6 +21,32 @@ target/release/career-island
 
 Tests and lints: `cargo test --workspace`, `cargo clippy --workspace --all-targets`.
 Only one instance runs at a time: a second launch logs a line and exits with status 1.
+
+## The server
+
+Everything runs locally. The server (`server/`, Go) holds applications, the profile and the
+agent's work in Postgres (Docker), runs discovery, scoring, application drafts and Gmail checks
+in the background, and serves the app over HTTP and an event stream on `127.0.0.1:8080`.
+
+```
+docker compose up -d db
+scripts/install-local.sh            # build, install as a launch agent, start
+scripts/install-local.sh uninstall  # stop and remove the launch agent (data kept)
+```
+
+The launch agent (`com.career-island.server`) starts at login and keeps running when the app
+is quit. It uses the `careerisland` database, keeps its encryption key in the login keychain
+(`career-island` / `encryption-key`) and logs to `~/Library/Logs/career-island/server.log`.
+Connect a model provider in Agent Settings (⌘,) before importing a CV: the server has no
+default model, so nothing is extracted or scored until you do.
+
+Development: `scripts/dev-env.sh start|serve|token` runs a second server against
+`career_dev` with canned AI answers. Settings are environment variables (`.env.example`).
+Server tests: `cd server && go test ./...` (storage tests need
+`TEST_DATABASE_URL=postgres://career:career@127.0.0.1:5433/career`), and the black-box API
+suite, which also checks every request and response against `api/openapi.yaml`:
+`scripts/contract-test.sh`. After changing the spec, regenerate the Go models with
+`cd server && go generate ./internal/apigen`.
 
 ## Where the data lives
 
@@ -44,10 +71,11 @@ store is created.
 
 ## Signing in
 
-The app has no sign-in screen. It reads the API token from `CAREER_ISLAND_TOKEN`, else the login
-keychain (service `career-island`, account `api-token`), else `~/.career-island/token`; the
-server URL comes from `CAREER_ISLAND_API_URL`, else the saved `server_url` setting, else
-`http://127.0.0.1:8080`.
+The app has no sign-in screen. The installed server writes a token for the local account to
+`~/.career-island/token` (0600) on start-up and replaces it if it stops working. The app reads
+the token from `CAREER_ISLAND_TOKEN`, else the login keychain (service `career-island`, account
+`api-token`), else that file; the server URL comes from `CAREER_ISLAND_API_URL`, else the saved
+`server_url` setting, else `http://127.0.0.1:8080`.
 
 ## Dev scripts (`scripts/dev`)
 
@@ -75,20 +103,3 @@ Stop a dev instance with `pkill -x career-island`.
   directory).
 - `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN`, `CAREER_ISLAND_OPEN_TRACKER`,
   `CAREER_ISLAND_OPEN_MEMORY` and `CAREER_ISLAND_OPEN_QUICK_LOG` are for development.
-
-## Deploy (fly.io)
-
-`Dockerfile` builds `career-server`; `fly.toml` runs it behind fly's TLS with a
-`/health` check. One-time setup:
-
-```sh
-fly apps create career-island
-fly postgres create --name career-island-db
-fly postgres attach career-island-db   # sets DATABASE_URL
-fly secrets set ENCRYPTION_KEY="$(openssl rand -base64 32)" AI_API_KEY="sk-…"
-fly deploy
-```
-
-Create the first user from a shell: `fly ssh console -C "career-server create-user --email you@x.com"`.
-`BIND_ADDR` defaults to `0.0.0.0:8080` in the image; `AI_PROVIDER=fixture` works for a
-cost-free smoke deploy (deterministic extraction/scores).
