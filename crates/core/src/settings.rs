@@ -65,7 +65,7 @@ impl Default for Settings {
             island_hover_delay_ms: 150,
             island_collapse_grace_ms: 400,
             island_placement: "icon".into(),
-            island_show_status_title: true,
+            island_show_status_title: false,
             island_pinned: false,
             agent_paused: false,
             server_url: String::new(),
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(s.pdf_capable, None);
         assert_eq!(s.island_hover_delay_ms, 150);
         assert_eq!(s.island_placement, "icon");
-        assert!(s.island_show_status_title);
+        assert!(!s.island_show_status_title);
         assert!(!s.agent_paused);
         assert!(s.server_url.is_empty());
         assert_eq!((s.island_daily_goal, s.island_weekly_goal), (3, 15));
@@ -208,7 +208,7 @@ mod tests {
         let s = Settings::load(&store).unwrap();
         assert_eq!(s.island_hover_delay_ms, 150);
         assert_eq!(s.island_placement, "icon");
-        assert!(s.island_show_status_title);
+        assert!(!s.island_show_status_title);
         assert_eq!(s.island_daily_goal, 3);
     }
 }

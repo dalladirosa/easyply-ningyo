@@ -9,27 +9,25 @@ use tray_icon::{Icon, Rect, TrayIcon, TrayIconBuilder};
 /// Rendered at 2x so it stays sharp on Retina menu bars.
 const ICON_PX: u32 = 36;
 
-fn icon(state: TrayVisual, frame: u32) -> Result<Icon, tray_icon::BadIcon> {
-    Icon::from_rgba(render_icon(state, ICON_PX, frame), ICON_PX, ICON_PX)
+fn icon(state: TrayVisual, frame: u32, dark: bool) -> Result<Icon, tray_icon::BadIcon> {
+    let (rgba, width) = render_icon(state, ICON_PX, frame, dark);
+    Icon::from_rgba(rgba, width, ICON_PX)
 }
 
 /// Must be called on the main thread. Without a tray icon the app has no UI, so a failure
 /// prints one line and exits 1.
 pub fn build_tray(state: TrayVisual) -> TrayIcon {
-    let built = icon(state, 0).map_err(|e| e.to_string()).and_then(|first| {
-        let builder = TrayIconBuilder::new();
-        // Only Idle is a template (alpha-only, tinted by macOS); coloured states keep their colours.
-        let builder = if state == TrayVisual::Idle {
-            builder.with_icon_templated(first)
-        } else {
-            builder.with_icon(first)
-        };
-        builder
-            // Left-click opens the island; the menu stays on right-click.
-            .with_menu_on_left_click(false)
-            .build()
-            .map_err(|e| e.to_string())
-    });
+    // The bar's appearance is unknown until the item exists; the first frame tick repaints it.
+    let built = icon(state, 0, false)
+        .map_err(|e| e.to_string())
+        .and_then(|first| {
+            TrayIconBuilder::new()
+                .with_icon(first)
+                // Left-click opens the island; the menu stays on right-click.
+                .with_menu_on_left_click(false)
+                .build()
+                .map_err(|e| e.to_string())
+        });
     built.unwrap_or_else(|e| {
         eprintln!("career-island: cannot create the menu bar icon: {e}");
         std::process::exit(1);
@@ -38,21 +36,45 @@ pub fn build_tray(state: TrayVisual) -> TrayIcon {
 
 /// A frame that cannot be built is skipped; the next tick tries again.
 pub fn set_state(tray: &TrayIcon, state: TrayVisual, frame: u32) {
-    let icon = match icon(state, frame) {
+    let icon = match icon(state, frame, menu_bar_is_dark(tray)) {
         Ok(icon) => Some(icon),
         Err(e) => {
             eprintln!("tray: cannot build icon frame: {e}");
             return;
         }
     };
-    let result = if state == TrayVisual::Idle {
-        tray.set_icon_templated(icon)
-    } else {
-        tray.set_icon(icon)
-    };
-    if let Err(e) = result {
+    if let Err(e) = tray.set_icon(icon) {
         eprintln!("tray: set_icon failed: {e}");
     }
+}
+
+/// The status item's own appearance, which follows the real menu bar (wallpaper tint,
+/// full-screen apps) rather than the system light/dark setting.
+fn menu_bar_is_dark(tray: &TrayIcon) -> bool {
+    use objc2_app_kit::{
+        NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight,
+    };
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(button) = tray.ns_status_item().and_then(|item| item.button(mtm)) else {
+        return false;
+    };
+    // SAFETY: AppKit's appearance-name constants are immutable statics.
+    let (aqua, dark, light_v, dark_v) = unsafe {
+        (
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua,
+            NSAppearanceNameVibrantLight,
+            NSAppearanceNameVibrantDark,
+        )
+    };
+    let names = objc2_foundation::NSArray::from_slice(&[aqua, dark, light_v, dark_v]);
+    button
+        .effectiveAppearance()
+        .bestMatchFromAppearancesWithNames(&names)
+        .is_some_and(|best| &*best == dark || &*best == dark_v)
 }
 
 /// The menu-bar status title; `None` clears it (setting off or icon-only).
