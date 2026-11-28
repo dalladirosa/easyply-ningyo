@@ -146,19 +146,19 @@ impl Shell {
         done: impl FnOnce(bool) -> Input + Send + 'static,
     ) {
         let tx = self.tx.clone();
-        let (Some(arc), home) = (self.sync_settings.clone(), self.home.clone()) else {
+        let source = self.api_source();
+        if source.settings.is_none() {
             let _ = tx.send(done(false));
             return;
-        };
+        }
         std::thread::spawn(move || {
-            let settings = arc.read().map(|s| s.clone()).unwrap_or_default();
-            let ok = crate::session::resolve(&settings, home.as_deref())
-                .map(|sess| crate::api::Api::new(&sess))
-                .map(|api| call(&api))
-                .map(|r| r.is_ok())
-                .unwrap_or(false);
+            let ok = source.api().map(|api| call(&api).is_ok()).unwrap_or(false);
             let _ = tx.send(done(ok));
         });
+    }
+
+    fn api_source(&self) -> crate::api::ApiSource {
+        crate::api::ApiSource { settings: self.sync_settings.clone(), home: self.home.clone() }
     }
 
     pub(crate) fn send(&self, input: Input) {
@@ -592,8 +592,8 @@ impl Shell {
                 &empty
             }
         };
-        let (goals, inputs) = (self.controller.goals(), self.tx.clone());
-        match cx.update(|cx| crate::tracker::open_or_focus(cx, snap, goals, inputs, page)) {
+        let (goals, inputs, source) = (self.controller.goals(), self.tx.clone(), self.api_source());
+        match cx.update(|cx| crate::tracker::open_or_focus(cx, snap, goals, inputs, source, page)) {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => eprintln!("tracker: cannot open window: {e}"),
             Err(e) => eprintln!("tracker: app is gone: {e}"),

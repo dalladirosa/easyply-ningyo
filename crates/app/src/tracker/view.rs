@@ -212,6 +212,18 @@ impl Render for TrackerWindow {
                 enter(self.app_sidebar(cx), 0, reduce).into_any_element(),
                 enter(self.memory_studio(window, cx), 1, reduce).into_any_element(),
             ],
+            Page::JobHunter => vec![
+                enter(self.app_sidebar(cx), 0, reduce).into_any_element(),
+                enter(self.hunt_workspace(window, cx), 1, reduce).into_any_element(),
+            ],
+            Page::AgentSettings => vec![
+                enter(self.app_sidebar(cx), 0, reduce).into_any_element(),
+                enter(self.cfg_page(window, cx), 1, reduce).into_any_element(),
+            ],
+        };
+        let modal = match self.page {
+            Page::AgentSettings => self.cfg_modal(window, cx),
+            _ => self.hunt_modal(window, cx).or_else(|| self.hunt_rules_sheet(window, cx)).or_else(|| self.hunt_watch_modal(window, cx)),
         };
         let page = div().size_full().flex().children(columns);
         // The first page arrives with the window's entrance; only switches crossfade.
@@ -228,6 +240,7 @@ impl Render for TrackerWindow {
         div()
             .id("tracker")
             .size_full()
+            .relative()
             .flex()
             .bg(rgb(t::SURFACE))
             .font_family(t::SANS)
@@ -237,6 +250,7 @@ impl Render for TrackerWindow {
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(page)
+            .children(modal)
     }
 }
 

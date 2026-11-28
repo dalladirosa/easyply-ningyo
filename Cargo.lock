@@ -1037,6 +1037,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel 2.3.1",
  "block2",
+ "career-agent",
  "career-core",
  "career-protocol",
  "chrono",

@@ -63,7 +63,7 @@ pub async fn run(state: &Arc<AppState>, user: Uuid, payload: &serde_json::Value)
         intent is one of: application_confirmation|rejection|recruiter_response|\
         assessment_invitation|interview_invitation|offer|job_opportunity|unrelated";
     let user_msg = format!("From: {sender}\nSubject: {subject}\n\n{body}");
-    let out = state.provider.complete(system, &user_msg).await?;
+    let out = crate::ai::for_user(state, user, crate::ai::Role::Scout).await?.complete(system, &user_msg).await?;
     let c: Classification = serde_json::from_str(prose_wrapped(&out.text))
         .unwrap_or(Classification {
             intent: "unrelated".into(),

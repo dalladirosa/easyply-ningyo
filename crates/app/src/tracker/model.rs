@@ -230,7 +230,7 @@ pub struct Comp {
     pub detail: Option<String>,
 }
 
-fn comp(c: &career_protocol::Compensation) -> Comp {
+pub(super) fn comp(c: &career_protocol::Compensation) -> Comp {
     let unit = match c.currency.as_str() {
         "USD" => "$".to_string(),
         "EUR" => "€".to_string(),
