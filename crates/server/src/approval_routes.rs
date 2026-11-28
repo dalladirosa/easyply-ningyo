@@ -214,9 +214,10 @@ async fn get_application(
 ) -> AppResult<Json<Value>> {
     let row = sqlx::query_as::<
         _,
-        (Uuid, String, String, Option<String>, String, String, Option<i16>, Option<serde_json::Value>, Option<String>),
+        (Uuid, String, String, Option<String>, String, String, Option<i16>, Option<serde_json::Value>, Option<String>, Option<serde_json::Value>, Option<serde_json::Value>, String, Option<String>),
     >(
-        "SELECT a.id, j.title, j.company, j.location, j.url, a.status, a.score, a.package, a.updated_at::text \
+        "SELECT a.id, j.title, j.company, j.location, j.url, a.status, a.score, a.package, a.updated_at::text, a.score_reasons, \
+         a.compensation, a.notes, a.submitted_at::text \
          FROM applications a JOIN jobs j ON j.id = a.job_id \
          WHERE a.id = $1 AND a.user_id = $2",
     )
@@ -224,7 +225,7 @@ async fn get_application(
     .bind(auth.id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((app, title, company, location, url, status, score, package, updated)) = row else {
+    let Some((app, title, company, location, url, status, score, package, updated, reasons, compensation, notes, submitted_at)) = row else {
         return Err(AppError::NotFound);
     };
     let approvals = sqlx::query_as::<_, (Uuid, String, String, String, Option<String>, String)>(
@@ -256,7 +257,8 @@ async fn get_application(
         .collect();
     Ok(Json(json!({
         "id": app, "title": title, "company": company, "location": location,
-        "url": url, "status": status, "score": score, "package": package,
+        "url": url, "status": status, "score": score, "package": package, "reasons": reasons,
+        "compensation": compensation, "notes": notes, "submitted_at": submitted_at,
         "approvals": ap, "emails": em, "updated_at": updated,
     })))
 }

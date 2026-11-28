@@ -1,16 +1,29 @@
 //! The WorkCat window: the tracker (sidebar sections, a table or board, and an inspector
 //! listing every application), opened from the hover card's "Tracker ↗" link or a left click
-//! on the tray icon, and the Career Memory page, opened from the tray menu or the tracker's
-//! sidebar. It renders the island's `IslandSnapshot`; the shell pushes each new snapshot
+//! on the tray icon; the Career Memory page, opened from the tray menu or the sidebar; and the
+//! Job Hunter page (the agent's queue of matches, Fit Brief and Review & Apply). It renders the island's `IslandSnapshot`; the shell pushes each new snapshot
 //! while it is open.
 
+mod agent;
+mod agent_modal;
+mod agent_view;
+mod hunter;
+mod hunter_demo;
+mod hunter_detail;
+mod hunter_rules;
+mod hunter_view;
+mod hunter_watch;
+mod hunter_watch_view;
 mod memory;
 mod memory_view;
 mod model;
 mod theme;
 mod view;
 
+use crate::api::ApiSource;
 use crate::island::{Goals, Input};
+use agent::AgentCfg;
+use hunter::Hunter;
 use crate::text_field::{apply_key, KeyOutcome, TextEdit};
 use career_protocol::{ApplicationStatus, IslandSnapshot};
 use gpui::{
@@ -35,6 +48,8 @@ enum Layout {
 pub enum Page {
     Tracker,
     CareerMemory,
+    JobHunter,
+    AgentSettings,
 }
 
 struct OpenTracker(WindowHandle<TrackerWindow>);
@@ -65,6 +80,12 @@ pub struct TrackerWindow {
     goals: Goals,
     /// Into the shell's pump: stage moves and dashboard opens go through the controller.
     inputs: Sender<Input>,
+    /// The Job Hunter page's queue, selection and fields.
+    hunter: Hunter,
+    /// The Agent Settings page's tab, data and modal.
+    agent: AgentCfg,
+    /// Session for the Job Hunter and Agent Settings pages' own server calls.
+    source: ApiSource,
 }
 
 /// Opens the window on `page`, or refreshes the open one, switches it to `page` and focuses
@@ -74,6 +95,7 @@ pub fn open_or_focus(
     snapshot: &IslandSnapshot,
     goals: Goals,
     inputs: Sender<Input>,
+    source: ApiSource,
     page: Page,
 ) -> Result<WindowHandle<TrackerWindow>, String> {
     if let Some(OpenTracker(handle)) = cx.try_global::<OpenTracker>() {
@@ -91,6 +113,7 @@ pub fn open_or_focus(
     }
     let model = TrackerModel::build(snapshot, goals, chrono::Local::now());
     let memory = CareerMemory::new(snapshot.demo);
+    let demo = snapshot.demo;
     let opened = cx
         .open_window(
             WindowOptions {
@@ -112,7 +135,11 @@ pub fn open_or_focus(
                 ..Default::default()
             },
             move |window, cx| {
-                let view = cx.new(|cx| TrackerWindow::new(model, memory, page, goals, inputs, cx));
+                let view = cx.new(|cx| {
+                    let hunter = Hunter::new(demo, cx);
+                    let agent = AgentCfg::new(demo, cx);
+                    TrackerWindow::new(model, memory, page, goals, inputs, (hunter, agent, source), cx)
+                });
                 let root = view.read(cx).root_focus.clone();
                 window.focus(&root);
                 view
@@ -139,6 +166,7 @@ impl TrackerWindow {
         page: Page,
         goals: Goals,
         inputs: Sender<Input>,
+        (hunter, agent, source): (Hunter, AgentCfg, ApiSource),
         cx: &mut Context<Self>,
     ) -> Self {
         let story = TextEdit::new(true, STORY_MAX_CHARS).with_text(&memory.story);
@@ -161,8 +189,15 @@ impl TrackerWindow {
             move_menu: false,
             goals,
             inputs,
+            hunter,
+            agent,
+            source,
         };
         t.selected = t.visible_ids().first().copied();
+        t.hunt_shown(cx);
+        if page == Page::AgentSettings {
+            t.cfg_refresh(cx);
+        }
         t
     }
 
@@ -172,12 +207,21 @@ impl TrackerWindow {
             self.page = page;
             self.page_switches += 1;
             self.move_menu = false;
+            self.hunter.add = None;
+            self.hunter.rules = None;
+            self.hunter.watch_modal = None;
+            self.agent.modal = None;
+            self.agent.picker = None;
             window.focus(&self.root_focus);
+            self.hunt_shown(cx);
+            if page == Page::AgentSettings {
+                self.cfg_refresh(cx);
+            }
         }
         cx.notify();
     }
 
-    /// The Career Memory sidebar's Tracker, Job Hunter and Tailor CV entries.
+    /// The sidebar's Tracker and Tailor CV entries.
     fn show_tracker(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         self.set_page(Page::Tracker, window, cx);
         self.set_nav(nav, cx);
@@ -221,6 +265,8 @@ impl TrackerWindow {
         if self.selected.is_some_and(|id| self.model.row(id).is_none()) {
             self.selected = self.visible_ids().first().copied();
         }
+        // Any server change may move the hunter's queue (drafted, answered, submitted).
+        self.hunt_shown(cx);
         cx.notify();
     }
 
@@ -283,6 +329,33 @@ impl TrackerWindow {
         if k.key == "k" && k.modifiers.platform {
             self.set_page(Page::Tracker, window, cx);
             window.focus(&self.search_focus);
+            return;
+        }
+        // ⌘, opens Agent Settings from any page, like a macOS app's Settings.
+        if k.key == "," && k.modifiers.platform {
+            self.cfg_show(agent::CfgTab::General, window, cx);
+            return;
+        }
+        if self.page == Page::AgentSettings {
+            match k.key.as_str() {
+                "escape" if self.agent.modal.is_some() => self.cfg_close_modal(window, cx),
+                "escape" if self.agent.picker.is_some() => {
+                    self.agent.picker = None;
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.page == Page::JobHunter {
+            match k.key.as_str() {
+                "j" | "down" => self.hunt_step(1, cx),
+                "k" | "up" => self.hunt_step(-1, cx),
+                "escape" if self.hunter.add.is_some() => self.hunt_close_add(window, cx),
+                "escape" if self.hunter.rules.is_some() => self.hunt_close_rules(window, cx),
+                "escape" if self.hunter.watch_modal.is_some() => self.hunt_close_watch(window, cx),
+                _ => {}
+            }
             return;
         }
         if self.page != Page::Tracker {

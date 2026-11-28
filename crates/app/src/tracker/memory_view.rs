@@ -1,5 +1,5 @@
-//! Paints the app sidebar (Tracker, Career Memory, Job Hunter, Tailor CV), shared by both
-//! pages, and the Career Memory page's studio column ("Ultra-Minimal Editorial Studio": base
+//! Paints the app sidebar (Tracker, Career Memory, Job Hunter, Tailor CV), shared by every
+//! page, and the Career Memory page's studio column ("Ultra-Minimal Editorial Studio": base
 //! CV strip, career story, verified building blocks).
 
 use super::memory::{story_lines, Block, StoryLine};
@@ -207,7 +207,7 @@ impl TrackerWindow {
                             .child(self.app_nav_item(
                                 "Career Memory",
                                 "icons/lucide/book-open.svg",
-                                !tracker,
+                                self.page == Page::CareerMemory,
                                 Some(self.memory_badge()),
                                 |this, window, cx| this.set_page(Page::CareerMemory, window, cx),
                                 cx,
@@ -215,9 +215,9 @@ impl TrackerWindow {
                             .child(self.app_nav_item(
                                 "Job Hunter",
                                 "icons/lucide/radar.svg",
-                                on(Nav::JobHunter),
-                                some(count(Nav::JobHunter), "new", t::ACCENT),
-                                |this, window, cx| this.show_tracker(Nav::JobHunter, window, cx),
+                                self.page == Page::JobHunter,
+                                some(self.hunter.queue.len().max(count(Nav::JobHunter)), "new", t::ACCENT),
+                                |this, window, cx| this.set_page(Page::JobHunter, window, cx),
                                 cx,
                             ))
                             .child(self.app_nav_item(
@@ -235,8 +235,10 @@ impl TrackerWindow {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .when(!tracker, |d| d.child(self.facts_card()))
-                    .child(self.momentum_card()),
+                    .when(matches!(self.page, Page::CareerMemory | Page::JobHunter), |d| d.child(self.facts_card()))
+                    .when(self.page == Page::JobHunter, |d| d.child(self.hunt_goals_pill()))
+                    .when(self.page != Page::JobHunter, |d| d.child(self.momentum_card()))
+                    .child(self.cfg_nav(cx)),
             )
     }
 

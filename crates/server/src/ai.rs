@@ -30,6 +30,48 @@ pub trait Provider: Send + Sync {
     async fn complete(&self, system: &str, user: &str) -> AppResult<Completion>;
 }
 
+/// Which job a model call does: drafting answers and reading CVs (primary) or the
+/// background scans that score jobs and sort mail (scout).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Primary,
+    Scout,
+}
+
+/// The provider for `user`'s `role`: the model they chose in Agent Settings (scout falls
+/// back to primary), else the server's default provider.
+pub async fn for_user(state: &crate::AppState, user: uuid::Uuid, role: Role) -> AppResult<Arc<dyn Provider>> {
+    let pick: Option<String> = sqlx::query_scalar(match role {
+        Role::Primary => "SELECT primary_model FROM agent_settings WHERE user_id = $1",
+        Role::Scout => "SELECT COALESCE(scout_model, primary_model) FROM agent_settings WHERE user_id = $1",
+    })
+    .bind(user)
+    .fetch_optional(&state.db)
+    .await?
+    .flatten();
+    // Model ids can hold '/' ("z-ai/glm-5"); the provider name never does.
+    let Some((provider, model)) = pick.as_deref().and_then(|m| m.split_once('/')) else {
+        return Ok(state.provider.clone());
+    };
+    let row: Option<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT base_url, api_key_enc FROM agent_providers WHERE user_id = $1 AND provider = $2")
+            .bind(user)
+            .bind(provider)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((base, enc)) = row else {
+        return Ok(state.provider.clone());
+    };
+    let key = String::from_utf8(state.crypto.open(&enc)?).map_err(|e| AppError::Internal(e.into()))?;
+    // A user-supplied endpoint: no redirects, so a call can't be bounced onto a private address.
+    let http = reqwest::Client::builder()
+        .user_agent("career-island/0.1")
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| AppError::Internal(e.into()))?;
+    Ok(Arc::new(OpenAiProvider { http, key, model: model.to_string(), base }))
+}
+
 /// Picks `AI_PROVIDER` from config; `fixture` is always available, `openai` needs a key.
 pub fn from_config(config: &Config, http: reqwest::Client) -> Arc<dyn Provider> {
     match config.ai_provider.as_str() {

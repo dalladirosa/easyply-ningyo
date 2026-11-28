@@ -84,7 +84,7 @@ pub async fn run_extract(state: &Arc<AppState>, user: Uuid, batch: Uuid) -> AppR
     let system = "Extract career facts. Return ONLY JSON: \
         {\"candidates\":[{\"kind\":\"role|bullet|skill|education|contact|summary|certification|project|language|link|location|work_authorization|told\",\"text\":\"...\",\"role\":{\"org\":\"\",\"title\":\"\",\"dates\":\"\"}}]}";
     let user_msg = format!("Documents:\n{corpus}");
-    let completion = state.provider.complete(system, &user_msg).await?;
+    let completion = crate::ai::for_user(state, user, crate::ai::Role::Primary).await?.complete(system, &user_msg).await?;
     let candidates = parse_candidates(&completion.text)?;
     for c in &candidates {
         imports::add_candidate(

@@ -12,7 +12,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// One `evaluate:{app}` task: profile + requirements in, status out.
-pub async fn run(state: &Arc<AppState>, user: Uuid, app: Uuid) -> AppResult<()> {
+/// `predraft`: a watched board alerted on this role, so a shortlist is drafted right away.
+pub async fn run(state: &Arc<AppState>, user: Uuid, app: Uuid, predraft: bool) -> AppResult<()> {
     // Load the card and its job. Only discovered/evaluated cards re-score;
     // anything further along is the user's call to move.
     let row = sqlx::query(
@@ -33,7 +34,8 @@ pub async fn run(state: &Arc<AppState>, user: Uuid, app: Uuid) -> AppResult<()> 
     let title: String = row.get("title");
     let company: String = row.get("company");
 
-    let req = crate::requirements::for_job(&state.db, &state.provider, job).await?;
+    let scout = crate::ai::for_user(state, user, crate::ai::Role::Scout).await?;
+    let req = crate::requirements::for_job(&state.db, &scout, job).await?;
     let scored = score(state, user, &title, &company, &req).await?;
 
     // Eligibility floors the score: excluded domains or visa/location blocks
@@ -52,6 +54,11 @@ pub async fn run(state: &Arc<AppState>, user: Uuid, app: Uuid) -> AppResult<()> 
     .bind(json!(scored.reasons))
     .execute(&state.db)
     .await?;
+    // Job Hunter's "Prepare for Manual Apply" mode: draft every new shortlist right away.
+    // The draft still pauses for approval; nothing is submitted.
+    if next == "shortlisted" && (predraft || autonomy(state, user).await?.as_deref() == Some("prepare")) {
+        crate::queue::enqueue(&state.db, user, &format!("prepare:{app}"), json!({})).await?;
+    }
 
     crate::events::emit(
         state,
@@ -111,7 +118,7 @@ async fn score(
         "Profile:\n{profile_text}\n\nRole: {title} at {company}\nRequirements: {}",
         serde_json::to_string(req).unwrap_or_default()
     );
-    let c = state.provider.complete(system, &user_msg).await?;
+    let c = crate::ai::for_user(state, user, crate::ai::Role::Scout).await?.complete(system, &user_msg).await?;
     Ok(parse_scored(&c.text))
 }
 
@@ -123,6 +130,15 @@ fn parse_scored(text: &str) -> Scored {
             .unwrap_or(Scored { score: 0, eligible: true, reasons: vec![] }),
         _ => Scored { score: 0, eligible: true, reasons: vec![] },
     }
+}
+
+/// `preferences.policy.autonomy`, when set.
+async fn autonomy(state: &Arc<AppState>, user: Uuid) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT policy->>'autonomy' FROM preferences WHERE user_id = $1")
+        .bind(user)
+        .fetch_optional(&state.db)
+        .await?
+        .flatten())
 }
 
 /// Hard blockers from the user's exclusion list + visa/remote needs.

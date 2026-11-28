@@ -79,7 +79,8 @@ async fn handle(state: &Arc<AppState>, task: &Task) -> anyhow::Result<()> {
                 .strip_prefix("evaluate:")
                 .and_then(|s| uuid::Uuid::parse_str(s).ok())
                 .ok_or_else(|| anyhow::anyhow!("bad evaluate task kind {k}"))?;
-            crate::evaluate::run(state, task.user_id, app).await.map_err(|e| anyhow::anyhow!(e))
+            let predraft = task.payload["predraft"] == true;
+            crate::evaluate::run(state, task.user_id, app, predraft).await.map_err(|e| anyhow::anyhow!(e))
         }
         k if k.starts_with("prepare:") => {
             let app: uuid::Uuid = k

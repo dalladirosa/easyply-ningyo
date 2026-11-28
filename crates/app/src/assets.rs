@@ -11,7 +11,7 @@ macro_rules! asset {
     };
 }
 
-const ASSETS: [(&str, &[u8]); 22] = [
+const ASSETS: [(&str, &[u8]); 35] = [
     asset!("icons/plus.svg"),
     asset!("icons/arrow-up-right.svg"),
     asset!("icons/flame.svg"),
@@ -33,6 +33,19 @@ const ASSETS: [(&str, &[u8]); 22] = [
     asset!("icons/lucide/mic.svg"),
     asset!("icons/lucide/upload.svg"),
     asset!("icons/lucide/file-text.svg"),
+    asset!("icons/lucide/check.svg"),
+    asset!("icons/lucide/send.svg"),
+    asset!("icons/lucide/refresh-cw.svg"),
+    asset!("icons/lucide/sliders-horizontal.svg"),
+    asset!("icons/lucide/link-2.svg"),
+    asset!("icons/lucide/circle-check.svg"),
+    asset!("icons/lucide/lock.svg"),
+    asset!("icons/lucide/terminal.svg"),
+    asset!("icons/lucide/chevron-down.svg"),
+    asset!("icons/lucide/zap.svg"),
+    asset!("icons/lucide/bell.svg"),
+    asset!("icons/lucide/bell-plus.svg"),
+    asset!("icons/lucide/triangle-alert.svg"),
     asset!("brand/workcat.svg"),
 ];
 

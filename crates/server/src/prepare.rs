@@ -255,15 +255,19 @@ async fn resolve_answer(
     }
     // 3. AI suggestion for required low-risk-or-higher fields.
     if required {
-        let system = "Answer a job application question from the profile. Return ONLY json \
-                      {\"answer\":\"<short answer or ''>\",\"confidence\":0-1}";
+        let mut system = "Answer a job application question from the profile. Return ONLY json \
+                          {\"answer\":\"<short answer or ''>\",\"confidence\":0-1}"
+            .to_string();
+        if let Some(voice) = crate::agent_settings::voice(state, user).await? {
+            system.push_str(&format!("\nWrite in the applicant's voice — {voice}"));
+        }
         let prof = facts
             .iter()
             .map(|(k, t)| format!("{k}: {t}"))
             .collect::<Vec<_>>()
             .join("\n");
         let user_msg = format!("Question: {label}\nField: {field}\n\nProfile:\n{prof}");
-        if let Ok(out) = state.provider.complete(system, &user_msg).await {
+        if let Ok(out) = crate::ai::for_user(state, user, crate::ai::Role::Primary).await?.complete(&system, &user_msg).await {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&unwrap_fence(&out.text)) {
                 if let Some(ans) = v["answer"].as_str().filter(|s| !s.is_empty()) {
                     a.value = Some(ans.to_string());

@@ -22,6 +22,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/tokens", post(issue_token))
         .route("/internal/metrics", get(metrics))
         .merge(crate::agent_routes::routes())
+        .merge(crate::agent_settings::routes())
+        .merge(crate::watchlist::routes())
         .merge(crate::profile_routes::routes())
         .merge(crate::mail_routes::routes())
         .merge(crate::approval_routes::routes())

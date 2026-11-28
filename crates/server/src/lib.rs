@@ -6,6 +6,8 @@
 #![allow(dead_code)]
 
 pub mod agent_routes;
+pub mod agent_settings;
+pub mod watchlist;
 pub mod ai;
 pub mod approval_routes;
 pub mod auth;

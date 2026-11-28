@@ -20,6 +20,10 @@ pub struct Config {
     pub seed_demo: bool,
     /// `ALLOW_DEMO` — allow demo data in non-dev environments.
     pub allow_demo: bool,
+    /// `ALLOW_LOCAL_PROVIDERS` — when `1`, users may point a custom model provider at
+    /// http or private-network addresses (self-hosted Ollama). Off on shared servers: the
+    /// server itself calls that URL.
+    pub allow_local_providers: bool,
     /// `ENCRYPTION_KEY` — 32-byte base64 key for source_documents at-rest encryption.
     /// Optional in config: only `Crypto::from_env` (serve/seed-demo) actually needs it.
     pub encryption_key: Option<String>,
@@ -58,6 +62,7 @@ impl Config {
             ai_model: opt("AI_MODEL").unwrap_or_else(|| "gpt-4o-mini".into()),
             seed_demo: env::var("SEED_DEMO").as_deref() == Ok("1"),
             allow_demo: env::var("ALLOW_DEMO").as_deref() == Ok("1"),
+            allow_local_providers: env::var("ALLOW_LOCAL_PROVIDERS").as_deref() == Ok("1"),
             encryption_key: opt("ENCRYPTION_KEY"),
             token_ttl_secs: opt("TOKEN_TTL_SECS")
                 .and_then(|v| v.parse().ok())

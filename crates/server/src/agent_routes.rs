@@ -20,8 +20,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/agent/state", get(get_state))
         .route("/v1/agent/paused", patch(set_paused))
         .route("/v1/agent/discovery", post(run_discovery))
-        .route("/v1/sources", get(list_sources).post(add_source))
         .route("/v1/applications", get(list_apps).post(log_application))
+        .route("/v1/jobs", post(add_job_by_url))
 }
 
 /// The island's compact line: same derivation as the snapshot, cheap.
@@ -76,82 +76,6 @@ async fn run_discovery(
 }
 
 /// `GET /v1/sources`: the `policy.sources` watchlist.
-async fn list_sources(
-    State(state): State<Arc<AppState>>,
-    auth: AuthUser,
-) -> AppResult<Json<Value>> {
-    let sources = crate::sources::read_sources(&state.db, auth.id).await?;
-    let items: Vec<Value> = sources
-        .iter()
-        .map(|(ats, token)| json!({ "ats": ats, "token": token }))
-        .collect();
-    Ok(Json(json!({ "sources": items })))
-}
-
-#[derive(Deserialize)]
-struct AddSource {
-    url: String,
-}
-
-/// `POST /v1/sources {url}`: parse a board URL into `{ats, token}`, verify one
-/// listing GET works, then append to `policy.sources` and queue a discovery run.
-async fn add_source(
-    State(state): State<Arc<AppState>>,
-    auth: AuthUser,
-    Json(body): Json<AddSource>,
-) -> AppResult<(StatusCode, Json<Value>)> {
-    let url = body.url.trim();
-    let (ats, token) = parse_source_url(url)
-        .ok_or_else(|| AppError::Validation(
-            "expected a Greenhouse, Lever or Ashby board url".into(),
-        ))?;
-    // One listing call proves the token before we watch it.
-    let n = match ats.as_str() {
-        "greenhouse" => crate::sources::greenhouse(&state.http, &token).await?.len(),
-        "lever" => crate::sources::lever(&state.http, &token).await?.len(),
-        _ => crate::sources::ashby(&state.http, &token).await?.len(),
-    };
-    sqlx::query(
-        "INSERT INTO preferences (user_id, policy) VALUES ($1, '{\"sources\": []}'::jsonb) \
-         ON CONFLICT (user_id) DO NOTHING",
-    )
-    .bind(auth.id)
-    .execute(&state.db)
-    .await?;
-    sqlx::query(
-        "UPDATE preferences SET policy = jsonb_set(policy, '{sources}', \
-           COALESCE(policy->'sources', '[]'::jsonb) || jsonb_build_object('ats', $2, 'token', $3), true), \
-           updated_at = now() WHERE user_id = $1",
-    )
-    .bind(auth.id)
-    .bind(&ats)
-    .bind(&token)
-    .execute(&state.db)
-    .await?;
-    let _ = crate::queue::enqueue(&state.db, auth.id, "discovery", json!({})).await;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "source": { "ats": ats, "token": token }, "jobs": n })),
-    ))
-}
-
-fn parse_source_url(url: &str) -> Option<(String, String)> {
-    for (host, ats) in [
-        ("boards.greenhouse.io", "greenhouse"),
-        ("job-boards.greenhouse.io", "greenhouse"),
-        ("jobs.lever.co", "lever"),
-        ("jobs.ashbyhq.com", "ashby"),
-    ] {
-        if let Some(rest) = url.split(&format!("{host}/")).nth(1) {
-            let token = rest.split('/').next()?.to_string();
-            if !token.is_empty() {
-                return Some((ats.to_string(), token));
-            }
-        }
-    }
-    None
-}
-
 /// Board cards, most recently touched first (the island's 50).
 async fn list_apps(
     State(state): State<Arc<AppState>>,
@@ -212,7 +136,12 @@ async fn log_application(
 #[derive(Deserialize)]
 struct AddByUrl {
     url: String,
+    /// Referral or context the agent should weigh ("Referred by Maya…").
+    #[serde(default)]
+    note: Option<String>,
 }
+
+const NOTE_MAX_CHARS: usize = 1_000;
 
 /// "Add job": record the url and queue a fetch+evaluate task for it.
 async fn add_job_by_url(
@@ -224,8 +153,20 @@ async fn add_job_by_url(
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(AppError::Validation("an http(s) job url is required".into()));
     }
+    let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    if note.is_some_and(|n| n.chars().count() > NOTE_MAX_CHARS) {
+        return Err(AppError::Validation(format!("note is limited to {NOTE_MAX_CHARS} characters")));
+    }
     let job = crate::jobs::add_by_url(&state.db, auth.id, url).await?;
     let app = crate::jobs::open_application(&state.db, auth.id, job).await?;
+    if let Some(note) = note {
+        sqlx::query("UPDATE applications SET notes = $3 WHERE id = $1 AND user_id = $2")
+            .bind(app)
+            .bind(auth.id)
+            .bind(note)
+            .execute(&state.db)
+            .await?;
+    }
     crate::queue::enqueue(
         &state.db,
         auth.id,
