@@ -235,9 +235,9 @@ impl TrackerWindow {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .when(matches!(self.page, Page::CareerMemory | Page::JobHunter), |d| d.child(self.facts_card()))
-                    .when(self.page == Page::JobHunter, |d| d.child(self.hunt_goals_pill()))
-                    .when(self.page != Page::JobHunter, |d| d.child(self.momentum_card()))
+                    // The same footer on every page.
+                    .child(self.facts_card())
+                    .child(self.momentum_card())
                     .child(self.cfg_nav(cx)),
             )
     }

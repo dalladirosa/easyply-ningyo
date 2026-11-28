@@ -361,23 +361,6 @@ impl TrackerWindow {
             ))
     }
 
-    /// The sidebar's compact goals line on this page: "Daily 2/3 · Wk 11/15".
-    pub(super) fn hunt_goals_pill(&self) -> Div {
-        let m = &self.model.momentum;
-        div()
-            .flex()
-            .justify_between()
-            .items_center()
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(9.))
-            .bg(rgb(t::SURFACE))
-            .border_1()
-            .border_color(ink(0x12))
-            .child(mono(9.5, FontWeight::SEMIBOLD, rgb(t::INDIGO)).child(format!("Daily {}/{}", m.daily.done, m.daily.goal)))
-            .child(mono(9.5, FontWeight::SEMIBOLD, rgb(t::TEAL)).child(format!("Wk {}/{}", m.weekly.done, m.weekly.goal)))
-    }
-
     /// The Add Job URL modal over the whole window.
     pub(super) fn hunt_modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let (url, _) = self.hunter.add.as_ref()?;
