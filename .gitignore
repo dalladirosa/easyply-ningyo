@@ -2,3 +2,4 @@
 .superpowers/
 spike/**/target
 .env
+.env.dev

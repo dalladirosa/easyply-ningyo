@@ -1,6 +1,8 @@
 services:
   db:
     image: postgres:16-alpine
+    # Back up whenever Docker starts, so the local server finds it after a reboot.
+    restart: unless-stopped
     environment:
       POSTGRES_USER: career
       POSTGRES_PASSWORD: career
@@ -14,18 +16,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-
-  server:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: ["serve"]
-    env_file: .env
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:8080:8080"
 
 volumes:
   career-pg:

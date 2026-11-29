@@ -2,7 +2,7 @@
 //! page, and the Career Memory page's studio column ("Ultra-Minimal Editorial Studio": base
 //! CV strip, career story, verified building blocks).
 
-use super::memory::{story_lines, Block, StoryLine};
+use super::memory::{story_lines, Block, StoryLine, StorySave};
 use super::model::Nav;
 use super::theme::{self as t, ink, tint};
 use super::view::{dot, icon, mono, page_header, text};
@@ -32,10 +32,11 @@ fn badge(b: Badge) -> Div {
         .child(mono(8., FontWeight::SEMIBOLD, rgb(b.fg)).child(b.label))
 }
 
-/// A header button, sized like the tracker's "Log". Not wired yet: the page is UI only.
-fn header_button(icon_path: &'static str, label: &'static str, dark: bool) -> Div {
+/// A header button, sized like the tracker's "Log".
+fn header_button(id: &'static str, icon_path: &'static str, label: &'static str, dark: bool) -> Stateful<Div> {
     let (bg, fg, glyph) = if dark { (t::INK, t::SURFACE, t::SURFACE) } else { (t::PANEL, t::INK, t::ACCENT) };
     div()
+        .id(id)
         .flex()
         .items_center()
         .gap(px(4.))
@@ -71,7 +72,7 @@ fn paragraph(line: StoryLine<'_>, color: u32) -> Div {
     }
 }
 
-fn block_row(b: &Block) -> Div {
+fn block_row(b: &Block, cx: &mut Context<TrackerWindow>) -> Div {
     div()
         .flex()
         .justify_between()
@@ -103,7 +104,25 @@ fn block_row(b: &Block) -> Div {
                         .child(b.fact.clone()),
                 ),
         )
-        .child(mono(9., FontWeight::MEDIUM, rgb(t::TEAL_INK)).flex_none().child(b.source.label()))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .child(mono(9., FontWeight::MEDIUM, rgb(t::TEAL_INK)).child(b.source.label()))
+                // Wrong extraction: remove it so no tailored CV uses it (and re-imports skip it).
+                .when_some(b.id, |d, id| {
+                    d.child(
+                        mono(9., FontWeight::MEDIUM, rgb(t::INK_3))
+                            .id(("memory-remove-block", id as u64))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(t::RED)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.memory_remove(id, cx)))
+                            .child("Remove"),
+                    )
+                }),
+        )
 }
 
 impl TrackerWindow {
@@ -272,12 +291,23 @@ impl TrackerWindow {
     }
 
     pub(super) fn memory_studio(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let note = self.memory_sync.note.as_ref().map(|(ok, msg)| {
+            text(9.5, FontWeight::MEDIUM, rgb(if *ok { t::TEAL_INK } else { t::RED })).truncate().child(msg.clone())
+        });
+        let busy = self.memory_sync.busy;
         let actions = div()
             .flex()
+            .min_w_0()
             .items_center()
             .gap(px(8.))
-            .child(header_button("icons/lucide/mic.svg", "Speak", false))
-            .child(header_button("icons/lucide/upload.svg", "Update CV", true));
+            .children(note)
+            // Voice input is not built yet: the button is the design's, without an action.
+            .child(header_button("memory-speak", "icons/lucide/mic.svg", "Speak", false))
+            .child(
+                header_button("memory-update-cv", "icons/lucide/upload.svg", if busy { "Indexing…" } else { "Update CV" }, true)
+                    .when(!busy, |d| d.cursor_pointer())
+                    .on_click(cx.listener(|this, _, _, cx| this.memory_update_cv(cx))),
+            );
         div()
             .flex_1()
             .min_w_0()
@@ -302,7 +332,7 @@ impl TrackerWindow {
                     .p(px(20.))
                     .child(self.cv_strip(cx))
                     .child(self.story_editor(window, cx))
-                    .child(self.building_blocks()),
+                    .child(self.building_blocks(cx)),
             )
     }
 
@@ -359,7 +389,14 @@ impl TrackerWindow {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .child(text(10., FontWeight::MEDIUM, rgb(t::INK_2)).child("Preview PDF"))
+                    .child(
+                        text(10., FontWeight::MEDIUM, rgb(t::INK_2))
+                            .id("memory-preview-cv")
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(t::INK)))
+                            .on_click(cx.listener(|this, _, _, cx| this.memory_preview(cx)))
+                            .child(if cv.file.to_ascii_lowercase().ends_with(".pdf") { "Preview PDF" } else { "Open CV" }),
+                    )
                     .when(tailored > 0, |d| {
                         let plural = if tailored == 1 { "" } else { "s" };
                         d.child(text(10., FontWeight::MEDIUM, rgb(t::INK_2)).child("  ·  ")).child(
@@ -415,15 +452,29 @@ impl TrackerWindow {
                             .justify_between()
                             .items_center()
                             .child(eyebrow("CAREER STORY · CLICK ANYWHERE TO WRITE", t::ACCENT))
-                            .child(mono(9., FontWeight::NORMAL, rgb(t::INK_3)).child(
-                                if self.memory.demo { "Auto-saved" } else { "Not saved yet" },
-                            )),
+                            .child(mono(9., FontWeight::NORMAL, rgb(t::INK_3)).child(self.story_status())),
                     )
                     .children(body),
             )
     }
 
-    fn building_blocks(&self) -> Div {
+    /// The story's save state, beside "CAREER STORY".
+    fn story_status(&self) -> &'static str {
+        if self.memory.demo {
+            return "Auto-saved";
+        }
+        if !self.memory_saves() {
+            return "Not saved — no server";
+        }
+        match self.memory_sync.save {
+            StorySave::Saved => "Auto-saved",
+            StorySave::Pending => "Editing…",
+            StorySave::Saving => "Saving…",
+            StorySave::Failed => "Not saved",
+        }
+    }
+
+    fn building_blocks(&self, cx: &mut Context<Self>) -> Div {
         let blocks = &self.memory.blocks;
         div()
             .flex()
@@ -448,6 +499,6 @@ impl TrackerWindow {
                         .child("Building blocks appear once your base CV is indexed."),
                 )
             })
-            .children(blocks.iter().map(block_row))
+            .children(blocks.iter().map(|b| block_row(b, cx)))
     }
 }

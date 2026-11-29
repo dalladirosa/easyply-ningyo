@@ -344,7 +344,7 @@ impl TrackerWindow {
 
     /// "Seed from WorkCat story": your Career Memory story's first paragraph, to edit.
     pub(super) fn hunt_seed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let story = self.memory.story.split("\n\n").map(str::trim).find(|p| !p.is_empty());
+        let story = self.story.text.split('\n').map(str::trim).find(|p| !p.is_empty());
         let Some(seed) = story else {
             return self.hunt_say(false, "Write your story in Career Memory first");
         };

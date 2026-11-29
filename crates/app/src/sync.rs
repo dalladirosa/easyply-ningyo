@@ -46,23 +46,26 @@ fn run(tx: &Sender<Input>, sess: &Session, db_path: &Path) {
     let cache = cache_file(db_path);
 
     // Kick off with one authoritative snapshot.
-    match get_snapshot(sess) {
+    // The feed resumes after the newest event the snapshot already reflects, so a
+    // reconnect replays only what happened since, never the whole history.
+    let mut last_id: i64 = match get_snapshot(sess) {
         Ok(snap) => {
+            let seq = snap.seq;
             save_cache(&cache, &snap);
             send(tx, Input::Snapshot(Box::new(snap)));
             send(tx, Input::Online(true));
+            seq
         }
         Err(e) => {
             eprintln!("sync: snapshot fetch failed: {e}");
             send(tx, Input::Online(false));
             return;
         }
-    }
+    };
 
     // SSE: every event invalidates the snapshot; refetch (cheap, keeps one
     // code path until per-kind merging lands). `last_id` rides Last-Event-ID
     // on reconnect so server-side backfill covers the gap.
-    let mut last_id: i64 = 0;
     let mut backoff = Duration::from_secs(1);
     let mut was_offline = false;
     loop {
@@ -79,6 +82,7 @@ fn run(tx: &Sender<Input>, sess: &Session, db_path: &Path) {
         }
         match get_snapshot(sess) {
             Ok(snap) => {
+                last_id = last_id.max(snap.seq);
                 save_cache(&cache, &snap);
                 send(tx, Input::Snapshot(Box::new(snap)));
                 send(tx, Input::Online(true));
