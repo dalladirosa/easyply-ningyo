@@ -52,12 +52,14 @@ pub(super) enum ModalKind {
 }
 
 impl ModalKind {
-    /// The server's provider name, for the ones WorkCat can connect today.
-    pub fn provider(self) -> Option<&'static str> {
+    /// The server's provider name. Claude Bridge and ChatGPT run the signed-in CLI on this
+    /// Mac (`claude`, `codex`); the server needs no key for them.
+    pub fn provider(self) -> &'static str {
         match self {
-            ModalKind::CommandCode => Some("commandcode"),
-            ModalKind::Custom => Some("custom"),
-            _ => None,
+            ModalKind::ClaudeBridge => "claude",
+            ModalKind::ChatGpt => "codex",
+            ModalKind::CommandCode => "commandcode",
+            ModalKind::Custom => "custom",
         }
     }
 }
@@ -140,11 +142,23 @@ pub(super) fn model_refs(data: &Value) -> Vec<String> {
         .collect()
 }
 
-/// "commandcode/z-ai/glm-4.6" -> "commandcode / z-ai/glm-4.6".
+/// "commandcode/z-ai/glm-4.6" -> "Command Code · z-ai/glm-4.6": the connection by name, so
+/// models from several connected subscriptions read apart in one list.
 pub(super) fn pretty(r: &str) -> String {
     match r.split_once('/') {
-        Some((p, m)) => format!("{p} / {m}"),
+        Some((p, m)) => format!("{} · {m}", provider_label(p)),
         None => r.to_string(),
+    }
+}
+
+/// The display name of a provider key.
+fn provider_label(p: &str) -> &str {
+    match p {
+        "claude" => "Claude",
+        "codex" => "ChatGPT",
+        "commandcode" => "Command Code",
+        "custom" => "Custom",
+        other => other,
     }
 }
 
@@ -157,14 +171,17 @@ pub(super) fn effective(data: &Value, route: Route) -> String {
     };
     match own {
         Some(r) => pretty(r),
+        None if data["default"]["provider"] == "none" => "no model — connect a provider".into(),
         None => format!("server default / {}", default_model(data)),
     }
 }
 
-/// The server's fallback model ("fixture" means canned answers, not a real model).
+/// The server's fallback model: "fixture" means canned answers, "none" means there is no
+/// model until a provider is connected.
 pub(super) fn default_model(data: &Value) -> String {
     match data["default"]["provider"].as_str() {
         Some("fixture") | None => "demo answers".into(),
+        Some("none") => "no model".into(),
         Some(p) => format!("{p} {}", data["default"]["model"].as_str().unwrap_or("")).trim().to_string(),
     }
 }
@@ -271,7 +288,7 @@ impl TrackerWindow {
     }
 
     pub(super) fn cfg_open_modal(&mut self, kind: ModalKind, connect_tabs: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let saved = kind.provider().and_then(|p| provider(&self.agent.data, p)).cloned();
+        let saved = provider(&self.agent.data, kind.provider()).cloned();
         let pinned: Vec<String> = saved
             .as_ref()
             .map(|p| p["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect())
@@ -346,7 +363,7 @@ impl TrackerWindow {
 
     pub(super) fn cfg_test(&mut self, cx: &mut Context<Self>) {
         let Some(m) = &self.agent.modal else { return };
-        let Some(name) = m.kind.provider() else { return };
+        let name = m.kind.provider();
         if m.use_login && m.login_key.is_none() && !self.agent.demo {
             return self.cfg_say(false, "No Command Code login found — run `cmd login` in Terminal, or paste an API key");
         }
@@ -385,7 +402,7 @@ impl TrackerWindow {
     /// Saves the provider; with no model chosen yet, its first pinned model becomes primary.
     pub(super) fn cfg_save_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = &self.agent.modal else { return };
-        let Some(name) = m.kind.provider() else { return };
+        let name = m.kind.provider();
         let body = Self::modal_body(m);
         let mut settings = settings_body(&self.agent.data);
         let adopt = settings["primary"].is_null().then(|| m.pinned.first().map(|f| format!("{name}/{f}"))).flatten();
@@ -405,7 +422,7 @@ impl TrackerWindow {
     }
 
     pub(super) fn cfg_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self.agent.modal.as_ref().and_then(|m| m.kind.provider()) else { return };
+        let Some(name) = self.agent.modal.as_ref().map(|m| m.kind.provider()) else { return };
         if self.cfg_api().is_some() {
             self.cfg_close_modal(window, cx);
         }
@@ -520,24 +537,30 @@ mod tests {
     #[test]
     fn routes_fall_back_like_the_server() {
         let mut d = demo_settings();
-        assert_eq!(effective(&d, Route::Primary), "commandcode / kimi-k2");
-        assert_eq!(effective(&d, Route::Scout), "commandcode / glm-4.6");
+        assert_eq!(effective(&d, Route::Primary), "Command Code · kimi-k2");
+        assert_eq!(effective(&d, Route::Scout), "Command Code · glm-4.6");
         d["scout"] = Value::Null;
-        assert_eq!(effective(&d, Route::Scout), "commandcode / kimi-k2", "scout falls back to primary");
+        assert_eq!(effective(&d, Route::Scout), "Command Code · kimi-k2", "scout falls back to primary");
         d["primary"] = Value::Null;
         assert_eq!(effective(&d, Route::Primary), "server default / demo answers");
         d["default"] = json!({"provider": "openai", "model": "gpt-4o-mini"});
         assert_eq!(default_model(&d), "openai gpt-4o-mini");
+        // The installed server has no model of its own until a provider is connected.
+        d["default"] = json!({"provider": "none", "model": "gpt-4o-mini"});
+        assert_eq!(effective(&d, Route::Primary), "no model — connect a provider");
     }
 
     #[test]
-    fn model_refs_keep_slashes_in_model_ids() {
+    fn models_from_every_connected_provider_share_one_list() {
         let d = json!({"providers": [
+            {"provider": "claude", "models": ["sonnet"]},
+            {"provider": "codex", "models": ["gpt-6.2-sol"]},
             {"provider": "commandcode", "models": ["kimi-k2", "z-ai/glm-5"]},
             {"provider": "custom", "models": []},
         ]});
-        assert_eq!(model_refs(&d), ["commandcode/kimi-k2", "commandcode/z-ai/glm-5"]);
-        assert_eq!(pretty("commandcode/z-ai/glm-5"), "commandcode / z-ai/glm-5");
+        assert_eq!(model_refs(&d), ["claude/sonnet", "codex/gpt-6.2-sol", "commandcode/kimi-k2", "commandcode/z-ai/glm-5"]);
+        assert_eq!(pretty("codex/gpt-6.2-sol"), "ChatGPT · gpt-6.2-sol");
+        assert_eq!(pretty("commandcode/z-ai/glm-5"), "Command Code · z-ai/glm-5", "model ids keep their slashes");
         assert!(provider(&d, "custom").is_some() && provider(&d, "nope").is_none());
     }
 
@@ -550,10 +573,10 @@ mod tests {
     }
 
     #[test]
-    fn only_command_code_and_custom_connect_today() {
-        assert_eq!(ModalKind::CommandCode.provider(), Some("commandcode"));
-        assert_eq!(ModalKind::Custom.provider(), Some("custom"));
-        assert_eq!(ModalKind::ClaudeBridge.provider(), None);
-        assert_eq!(ModalKind::ChatGpt.provider(), None);
+    fn every_provider_kind_connects_under_its_server_name() {
+        assert_eq!(ModalKind::CommandCode.provider(), "commandcode");
+        assert_eq!(ModalKind::Custom.provider(), "custom");
+        assert_eq!(ModalKind::ClaudeBridge.provider(), "claude");
+        assert_eq!(ModalKind::ChatGpt.provider(), "codex");
     }
 }

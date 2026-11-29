@@ -183,9 +183,12 @@ impl Shell {
             }
             // Debug-only: `CAREER_ISLAND_OPEN_TRACKER` opens the tracker window at start-up,
             // as a tray left-click would; `CAREER_ISLAND_OPEN_MEMORY` opens it on Career
-            // Memory, as the tray menu's item would.
+            // Memory, as the tray menu's item would; `CAREER_ISLAND_OPEN_AGENT` on Agent
+            // Settings, as ⌘, would.
             if std::env::var_os("CAREER_ISLAND_OPEN_MEMORY").is_some() {
                 self.open_tracker(crate::tracker::Page::CareerMemory, cx);
+            } else if std::env::var_os("CAREER_ISLAND_OPEN_AGENT").is_some() {
+                self.open_tracker(crate::tracker::Page::AgentSettings, cx);
             } else if std::env::var_os("CAREER_ISLAND_OPEN_TRACKER").is_some() {
                 self.open_tracker(crate::tracker::Page::Tracker, cx);
             }

@@ -666,6 +666,8 @@ func (e ProfileSection) Valid() bool {
 
 // Defines values for ProviderKey.
 const (
+	ProviderKeyClaude      ProviderKey = "claude"
+	ProviderKeyCodex       ProviderKey = "codex"
 	ProviderKeyCommandcode ProviderKey = "commandcode"
 	ProviderKeyCustom      ProviderKey = "custom"
 )
@@ -673,6 +675,10 @@ const (
 // Valid indicates whether the value is a known member of the ProviderKey enum.
 func (e ProviderKey) Valid() bool {
 	switch e {
+	case ProviderKeyClaude:
+		return true
+	case ProviderKeyCodex:
+		return true
 	case ProviderKeyCommandcode:
 		return true
 	case ProviderKeyCustom:
@@ -965,9 +971,10 @@ type Compensation struct {
 
 // ConnectedProvider defines model for ConnectedProvider.
 type ConnectedProvider struct {
+	// BaseURL API base URL, or for claude and codex the path of the CLI the server runs.
 	BaseURL string `json:"base_url"`
 
-	// KeyHint Last four characters of the saved key (or fewer).
+	// KeyHint Last four characters of the saved key (or fewer); empty for claude and codex.
 	KeyHint   string      `json:"key_hint"`
 	Models    []string    `json:"models"`
 	Provider  ProviderKey `json:"provider"`
@@ -1328,8 +1335,10 @@ type ProviderKey string
 
 // ProviderRequest defines model for ProviderRequest.
 type ProviderRequest struct {
-	// APIKey Omit to reuse the stored key; required for first connection.
-	APIKey  *string   `json:"api_key"`
+	// APIKey Omit to reuse the stored key; required for first connection to commandcode or custom. Ignored for claude and codex.
+	APIKey *string `json:"api_key"`
+
+	// BaseURL API base URL (custom), or the absolute path to the claude or codex CLI (optional; found automatically).
 	BaseURL *string   `json:"base_url"`
 	Models  *[]string `json:"models,omitempty"`
 }

@@ -24,7 +24,9 @@ import (
 // CommandCodeBaseURL is Command Code's OpenAI-compatible gateway.
 const CommandCodeBaseURL = "https://api.commandcode.ai/provider/v1"
 
-var providers = []string{"commandcode", "custom"}
+// providers are the names Agent Settings connects: two API gateways, and two subscription
+// CLIs (see cli.go) whose base_url is the CLI's path and which store no key.
+var providers = []string{"commandcode", "custom", "claude", "codex"}
 
 const (
 	keyMaxChars        = 4096
@@ -192,10 +194,23 @@ type providerBody struct {
 }
 
 // resolve returns the base URL and key for a save or test: the body's, else the stored one.
+// A subscription CLI has a path instead of a URL (found automatically when not given) and
+// no key.
 func (m *Models) resolve(ctx context.Context, user, provider string, body providerBody) (string, string, error) {
 	savedBase, savedKey, found, err := m.stored(ctx, user, provider)
 	if err != nil {
 		return "", "", err
+	}
+	if IsCLI(provider) {
+		switch {
+		case body.BaseURL != nil && strings.TrimSpace(*body.BaseURL) != "":
+			path := strings.TrimSpace(*body.BaseURL)
+			return path, "", CheckCLIPath(provider, path)
+		case found && CheckCLIPath(provider, savedBase) == nil:
+			return savedBase, "", nil
+		}
+		path, err := FindCLI(provider)
+		return path, "", err
 	}
 	base := CommandCodeBaseURL
 	if provider != "commandcode" {
@@ -302,6 +317,9 @@ func (m *Models) testProvider(w http.ResponseWriter, r *http.Request, u httpx.Us
 	if err != nil {
 		return err
 	}
+	if IsCLI(provider) {
+		return m.testCLI(w, r, provider, base)
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, base+"/models", nil)
 	if err != nil {
 		return err
@@ -333,6 +351,27 @@ func (m *Models) testProvider(w http.ResponseWriter, r *http.Request, u httpx.Us
 	}
 	sort.Strings(models)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"latency_ms": latency, "models": models})
+	return nil
+}
+
+// testCLI checks a subscription CLI end to end: it is signed in, and one locked-down run
+// answers. The run is a real request against the user's plan, and it exercises the same
+// lockdown checks as every agent call.
+func (m *Models) testCLI(w http.ResponseWriter, r *http.Request, provider, bin string) error {
+	if err := cliSignedIn(r.Context(), provider, bin); err != nil {
+		return err
+	}
+	model := "default"
+	if provider == "claude" {
+		model = "haiku" // the cheapest check against the user's plan
+	}
+	started := time.Now()
+	if _, err := m.cli.provider(provider, bin, model).Complete(r.Context(),
+		"Answer with the single word OK.", "Connection check."); err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"latency_ms": time.Since(started).Milliseconds(), "models": cliModels(provider)})
 	return nil
 }
 

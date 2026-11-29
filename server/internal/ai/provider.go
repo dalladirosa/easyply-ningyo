@@ -60,6 +60,7 @@ type Models struct {
 	box        *secret.Box
 	fallback   Provider
 	allowLocal bool
+	cli        *cliRuntime
 	// Default is the server-wide provider and model shown in Agent Settings.
 	DefaultProvider, DefaultModel string
 }
@@ -76,7 +77,7 @@ func NewModels(db *pgxpool.Pool, box *secret.Box, providerName, model, key strin
 	case "fixture":
 		fallback = Fixture{}
 	}
-	return &Models{db: db, box: box, fallback: fallback, allowLocal: allowLocal,
+	return &Models{db: db, box: box, fallback: fallback, allowLocal: allowLocal, cli: newCLIRuntime(),
 		DefaultProvider: providerName, DefaultModel: model}
 }
 
@@ -114,6 +115,10 @@ func (m *Models) ForUser(ctx context.Context, user string, role Role) (Provider,
 	}
 	if !found {
 		return m.fallback, nil
+	}
+	if IsCLI(provider) {
+		// For a subscription provider, base_url holds the CLI's path.
+		return m.cli.provider(provider, base, model), nil
 	}
 	return NewOpenAI(base, key, model, m.allowLocal), nil
 }

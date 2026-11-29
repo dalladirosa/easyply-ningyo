@@ -7,7 +7,7 @@ use super::hunter_view::{link, primary};
 use super::theme::{self as t, ink, tint};
 use super::view::{dot, icon, mono, page_header, text};
 use super::{Page, TrackerWindow};
-use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, SharedString, Stateful, Window};
+use gpui::{deferred, div, prelude::*, px, relative, rgb, Context, Div, FontWeight, KeyDownEvent, SharedString, Stateful, Window};
 use serde_json::Value;
 
 fn eyebrow(label: impl Into<SharedString>, color: u32) -> Div {
@@ -288,12 +288,28 @@ impl TrackerWindow {
 
     fn cfg_provider_row(&self, kind: ModalKind, cx: &mut Context<Self>) -> Div {
         let d = &self.agent.data;
-        let saved = kind.provider().and_then(|p| provider(d, p));
+        let saved = provider(d, kind.provider());
         let on = saved.is_some();
         let count = saved.and_then(|p| p["models"].as_array()).map_or(0, Vec::len);
         let (title, badge, sub, badge_tint): (&str, String, String, u32) = match kind {
-            ModalKind::ClaudeBridge => ("Claude Bridge", "Claude Code login".into(), "Route through your local Claude Code session (claude /login)  ·  Not available yet".into(), t::INK),
-            ModalKind::ChatGpt => ("OpenAI (ChatGPT Subscription)", "OAuth".into(), "Sign in with ChatGPT Plus / Pro instead of API billing  ·  Not available yet".into(), t::INK),
+            ModalKind::ClaudeBridge => (
+                "Claude Bridge",
+                "Claude Code login".into(),
+                match saved {
+                    Some(p) => format!("Your Claude plan, via claude on this Mac  ·  {}", pinned_names(p)),
+                    None => "Use your Claude Pro / Max plan through your local Claude Code login (claude /login)".into(),
+                },
+                t::INK,
+            ),
+            ModalKind::ChatGpt => (
+                "OpenAI (ChatGPT Subscription)",
+                "Codex login".into(),
+                match saved {
+                    Some(p) => format!("Your ChatGPT plan, via codex on this Mac  ·  {}", pinned_names(p)),
+                    None => "Use your ChatGPT Plus / Pro plan through your local Codex login (codex login)".into(),
+                },
+                t::INK,
+            ),
             ModalKind::CommandCode => (
                 "Command Code",
                 "Multi-Model".into(),
@@ -322,7 +338,6 @@ impl TrackerWindow {
         let status = match (on, kind) {
             (true, ModalKind::CommandCode) => Some(mono(9., FontWeight::SEMIBOLD, rgb(t::TEAL_INK)).child(format!("{count} models"))),
             (true, _) => Some(mono(9., FontWeight::SEMIBOLD, rgb(t::TEAL_INK)).child("Connected")),
-            (false, ModalKind::ClaudeBridge | ModalKind::ChatGpt) => Some(mono(9., FontWeight::SEMIBOLD, rgb(t::INK_3)).child("Soon")),
             _ => None,
         };
         let action = ghost(action_id, if on { "Manage →" } else { "Connect →" })
@@ -366,12 +381,15 @@ impl TrackerWindow {
 
     fn cfg_providers(&self, cx: &mut Context<Self>) -> Div {
         let active = self.agent.data["providers"].as_array().map_or(0, Vec::len);
+        // The dropdown floats over the provider list under its half of the routing panel
+        // instead of pushing the page down: drawn last, and it takes the clicks under it.
         let picker = self.agent.picker.map(|route| {
-            div()
-                .flex()
-                .gap(px(18.))
-                .child(div().flex_1().when(route == Route::Primary, |d| d.child(self.cfg_picker(route, cx))))
-                .child(div().flex_1().when(route == Route::Scout, |d| d.child(self.cfg_picker(route, cx))))
+            let menu = div().absolute().top(relative(1.)).mt(px(6.)).w(relative(0.5)).occlude();
+            let menu = match route {
+                Route::Primary => menu.left_0().pr(px(9.)),
+                Route::Scout => menu.right_0().pl(px(9.)),
+            };
+            deferred(menu.child(self.cfg_picker(route, cx))).with_priority(1)
         });
         div()
             .flex()
@@ -385,6 +403,7 @@ impl TrackerWindow {
                     .child(eyebrow("ACTIVE MODEL ROUTING", t::TEAL_INK))
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .items_center()
                             .gap(px(18.))
@@ -396,9 +415,9 @@ impl TrackerWindow {
                             .border_color(ink(0x14))
                             .child(self.cfg_route(Route::Primary, cx))
                             .child(div().w(px(1.)).h(px(34.)).flex_none().bg(ink(0x18)))
-                            .child(self.cfg_route(Route::Scout, cx)),
-                    )
-                    .children(picker),
+                            .child(self.cfg_route(Route::Scout, cx))
+                            .children(picker),
+                    ),
             )
             .child(
                 div()
@@ -469,6 +488,8 @@ impl TrackerWindow {
             .filter_map(|p| match p["provider"].as_str() {
                 Some("commandcode") => Some("Command Code"),
                 Some("custom") => Some("Custom endpoint"),
+                Some("claude") => Some("Claude Bridge"),
+                Some("codex") => Some("ChatGPT"),
                 _ => None,
             })
             .collect();

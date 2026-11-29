@@ -331,7 +331,7 @@ paths:
     put:
       operationId: connectProvider
       summary: 'Connect or update a model provider'
-      description: 'Custom providers require a public HTTPS base URL unless local providers are enabled. Pin at most 50 non-empty model IDs (each at most 200 characters); trimmed keys are limited to 4096 characters.'
+      description: 'Custom providers require a public HTTPS base URL unless local providers are enabled. The subscription providers claude and codex take no key: they run the locally installed, signed-in CLI, found automatically or at the absolute path given as base_url (its file name must be the CLI name). Pin at most 50 non-empty model IDs (each at most 200 characters); trimmed keys are limited to 4096 characters.'
       requestBody:
         required: true
         content:
@@ -359,6 +359,7 @@ paths:
     post:
       operationId: testProvider
       summary: 'Fetch the provider model list with the supplied or saved key'
+      description: 'For claude and codex this checks the CLI login and makes one locked-down request on the subscription, then returns the models the CLI offers.'
       requestBody:
         required: true
         content:
@@ -863,7 +864,7 @@ components:
     ProviderName:
       name: provider
       in: path
-      description: 'Provider key. The server recognizes commandcode and custom; other keys return 422.'
+      description: 'Provider key: commandcode, custom, claude (Claude Code subscription) or codex (ChatGPT subscription via Codex); other keys return 422.'
       required: true
       schema: {type: string}
   responses:
@@ -1296,17 +1297,19 @@ components:
         decision: {$ref: '#/components/schemas/ApprovalDecision'}
         answer: {type: string, nullable: true}
         save_for_reuse: {type: boolean, nullable: true}
-    ProviderKey: {type: string, enum: [commandcode, custom]}
+    ProviderKey: {type: string, enum: [commandcode, custom, claude, codex]}
     ConnectedProvider:
       type: object
       additionalProperties: false
       required: [provider, base_url, key_hint, models, updated_at]
       properties:
         provider: {$ref: '#/components/schemas/ProviderKey'}
-        base_url: {type: string}
+        base_url:
+          type: string
+          description: 'API base URL, or for claude and codex the path of the CLI the server runs.'
         key_hint:
           type: string
-          description: 'Last four characters of the saved key (or fewer).'
+          description: 'Last four characters of the saved key (or fewer); empty for claude and codex.'
         models: {type: array, items: {type: string}}
         updated_at: {type: string, format: date-time}
     AgentSettings:
@@ -1342,11 +1345,14 @@ components:
     ProviderRequest:
       type: object
       properties:
-        base_url: {type: string, nullable: true}
+        base_url:
+          type: string
+          nullable: true
+          description: 'API base URL (custom), or the absolute path to the claude or codex CLI (optional; found automatically).'
         api_key:
           type: string
           nullable: true
-          description: 'Omit to reuse the stored key; required for first connection.'
+          description: 'Omit to reuse the stored key; required for first connection to commandcode or custom. Ignored for claude and codex.'
         models: {type: array, items: {type: string}, default: []}
     ProviderTestResult:
       type: object

@@ -189,15 +189,48 @@ impl TrackerWindow {
             .child(self.modal_pins(m, cx))
     }
 
+    /// Claude Bridge / ChatGPT: no key; the server runs the CLI signed in on this Mac.
+    fn modal_subscription(&self, m: &ProviderModal, cx: &mut Context<Self>) -> Div {
+        let saved = super::agent::provider(&self.agent.data, m.kind.provider()).is_some();
+        let ready = saved || matches!(m.test, Some(Ok(_)));
+        let (cli, login, title, plan_note) = match m.kind {
+            ModalKind::ClaudeBridge => (
+                "claude",
+                "claude, then /login",
+                "Your Claude Code login",
+                "Runs count against your Claude plan. The agent pauses when a Claude usage window passes 80%, so the rest stays yours.",
+            ),
+            _ => (
+                "codex",
+                "codex login",
+                "Your Codex login (ChatGPT plan)",
+                "Runs count against your ChatGPT plan. Codex doesn't report usage, so keep an eye on your limits.",
+            ),
+        };
+        let account = if ready {
+            info_card(true, title, Some(cli.into()), "The server runs this CLI with every tool, plugin and MCP server turned off, so a job posting or email can't make it read files or run commands.")
+        } else {
+            info_card(false, title, None, format!("Sign in once in Terminal ({login}), then test the connection. The server finds the {cli} CLI on this Mac and never sees your password or token."))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(account)
+            .child(text(9.5, FontWeight::NORMAL, rgb(t::INK_2)).child(plan_note))
+            .child(self.modal_pins(m, cx))
+    }
+
     /// The modal over the whole window, when open.
     pub(super) fn cfg_modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let m = self.agent.modal.as_ref()?;
-        let saved = m.kind.provider().and_then(|p| super::agent::provider(&self.agent.data, p)).is_some();
+        let saved = super::agent::provider(&self.agent.data, m.kind.provider()).is_some();
         let (title, sub) = match (m.kind, m.connect_tabs) {
             (ModalKind::Custom, _) => ("Custom Endpoint", "Any OpenAI-compatible API: OpenRouter, Together, Groq, or a self-hosted gateway."),
             (_, true) => ("Connect Provider", "Use a model subscription or gateway for WorkCat's agent."),
             (ModalKind::CommandCode, false) => ("Configure Command Code", "Run frontier & open-weight models through Command Code's OpenAI-compatible gateway."),
-            _ => ("Connect Provider", "Use a model subscription or gateway for WorkCat's agent."),
+            (ModalKind::ClaudeBridge, false) => ("Claude Bridge", "Drafts and scans run on your Claude plan through Claude Code on this Mac."),
+            (ModalKind::ChatGpt, false) => ("ChatGPT Subscription", "Drafts and scans run on your ChatGPT plan through Codex on this Mac."),
         };
         let tabs = (m.connect_tabs && m.kind != ModalKind::Custom).then(|| {
             div()
@@ -208,13 +241,11 @@ impl TrackerWindow {
                 .child(segment("cfg-seg-cc", "Command Code", m.kind == ModalKind::CommandCode).on_click(cx.listener(|this, _, window, cx| this.cfg_modal_kind(ModalKind::CommandCode, window, cx))))
         });
         let body = match m.kind {
-            ModalKind::ClaudeBridge => info_card(false, "Claude Bridge isn't available yet", None, "Routing the agent through your local Claude Code login needs a bridge WorkCat doesn't ship yet. Command Code or a custom endpoint works today."),
-            ModalKind::ChatGpt => info_card(false, "ChatGPT subscription sign-in isn't available yet", None, "Signing in with ChatGPT Plus / Pro instead of an API key isn't supported yet. Use Command Code or any OpenAI-compatible endpoint with a key."),
+            ModalKind::ClaudeBridge | ModalKind::ChatGpt => self.modal_subscription(m, cx),
             ModalKind::CommandCode => self.modal_command_code(m, window, cx),
             ModalKind::Custom => self.modal_custom(m, window, cx),
         };
-        let connectable = m.kind.provider().is_some();
-        let test = connectable.then(|| {
+        let test = {
             let (label, color) = match &m.test {
                 Some(Ok(ms)) => (format!("Connected ({ms}ms)"), t::TEAL_INK),
                 Some(Err(_)) => ("Test failed — retry".to_string(), t::RED),
@@ -235,7 +266,7 @@ impl TrackerWindow {
                 .child(icon("icons/lucide/zap.svg", 11., color))
                 .child(mono(8.5, FontWeight::SEMIBOLD, rgb(color)).child(label))
                 .on_click(cx.listener(|this, _, _, cx| this.cfg_test(cx)))
-        });
+        };
         let error = match &m.test {
             Some(Err(e)) => Some(text(9., FontWeight::NORMAL, rgb(t::RED)).child(e.clone())),
             _ => None,
@@ -243,15 +274,12 @@ impl TrackerWindow {
         let save_label = match m.kind {
             ModalKind::CommandCode => "Save Command Code",
             ModalKind::Custom => "Save Endpoint",
-            _ => "Use Command Code instead →",
+            ModalKind::ClaudeBridge => "Save Claude Bridge",
+            ModalKind::ChatGpt => "Save ChatGPT",
         };
-        let save = if connectable {
-            pill("cfg-save", None, save_label, t::INK, t::SURFACE)
-                .when(self.agent.busy, |d| d.opacity(0.45))
-                .on_click(cx.listener(|this, _, window, cx| this.cfg_save_provider(window, cx)))
-        } else {
-            pill("cfg-save", None, save_label, t::ACCENT, t::SURFACE).on_click(cx.listener(|this, _, window, cx| this.cfg_modal_kind(ModalKind::CommandCode, window, cx)))
-        };
+        let save = pill("cfg-save", None, save_label, t::INK, t::SURFACE)
+            .when(self.agent.busy, |d| d.opacity(0.45))
+            .on_click(cx.listener(|this, _, window, cx| this.cfg_save_provider(window, cx)));
         Some(
             div()
                 .absolute()
@@ -301,7 +329,7 @@ impl TrackerWindow {
                                 .pt(px(12.))
                                 .border_t_1()
                                 .border_color(ink(0x14))
-                                .child(div().children(test))
+                                .child(div().child(test))
                                 .child(
                                     div()
                                         .flex()
