@@ -13,18 +13,32 @@ import (
 	"github.com/dalladirosa/easyply-ningyo/server/internal/httpx"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/jobs"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/tailor"
 )
 
 func (s *service) detail(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	ctx, id := r.Context(), r.PathValue("id")
 	var d apigen.ApplicationDetail
+	var cv []byte
 	err := s.db.QueryRow(ctx, `SELECT a.id::text, j.title, j.company, j.location, j.url, a.status,
-		a.score, a.package, a.updated_at::text, a.score_reasons, a.compensation, a.notes, a.submitted_at::text
-		FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.id = $1 AND a.user_id = $2`, id, u.ID).
+		a.score, a.package, a.updated_at::text, a.score_reasons, a.compensation, a.notes, a.submitted_at::text,
+		p.cv, p.cv_error
+		FROM applications a JOIN jobs j ON j.id = a.job_id
+		LEFT JOIN LATERAL (SELECT cv, cv_error FROM packages WHERE application_id = a.id ORDER BY version DESC LIMIT 1) p ON true
+		WHERE a.id = $1 AND a.user_id = $2`, id, u.ID).
 		Scan(&d.ID, &d.Title, &d.Company, &d.Location, &d.URL, &d.Status, &d.Score,
-			&d.Package, &d.UpdatedAt, &d.Reasons, &d.Compensation, &d.Notes, &d.SubmittedAt)
+			&d.Package, &d.UpdatedAt, &d.Reasons, &d.Compensation, &d.Notes, &d.SubmittedAt, &cv, &d.CvError)
 	if err != nil {
 		return err
+	}
+	if saved, err := decodeCV(cv); err != nil {
+		return err
+	} else if saved != nil {
+		facts, err := tailor.LoadFacts(ctx, s.db, u.ID)
+		if err != nil {
+			return err
+		}
+		d.Cv = cvView(saved, facts, d.Company)
 	}
 	rows, err := s.db.Query(ctx, `SELECT id::text, kind, question, category, proposed, state
 		FROM approvals WHERE application_id = $1 ORDER BY created_at LIMIT 50`, id)

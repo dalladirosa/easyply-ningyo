@@ -29,6 +29,7 @@ func Register(rt *httpx.Router, runner *work.Runner, queue *work.Queue, log *eve
 	rt.Authed("GET /v1/applications/{id}", s.detail)
 	rt.Authed("PATCH /v1/applications/{id}", s.move)
 	rt.Authed("POST /v1/applications/{id}/prepare", s.enqueuePrepare)
+	rt.Authed("GET /v1/applications/{id}/cv.pdf", s.cvPDF)
 	rt.Authed("GET /v1/approvals", s.list)
 	rt.Authed("POST /v1/approvals/{id}/resolve", s.resolve)
 	rt.Authed("POST /v1/applications/{id}/apply-session", s.openSession)

@@ -307,6 +307,84 @@ func (e CandidateDecision) Valid() bool {
 	}
 }
 
+// Defines values for CvLineChange.
+const (
+	CvLineChangeMoved    CvLineChange = "moved"
+	CvLineChangeReworded CvLineChange = "reworded"
+	CvLineChangeSame     CvLineChange = "same"
+)
+
+// Valid indicates whether the value is a known member of the CvLineChange enum.
+func (e CvLineChange) Valid() bool {
+	switch e {
+	case CvLineChangeMoved:
+		return true
+	case CvLineChangeReworded:
+		return true
+	case CvLineChangeSame:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CvRemovedReason.
+const (
+	CvRemovedReasonMisplaced   CvRemovedReason = "misplaced"
+	CvRemovedReasonName        CvRemovedReason = "name"
+	CvRemovedReasonNoFacts     CvRemovedReason = "no_facts"
+	CvRemovedReasonNotTrueFact CvRemovedReason = "not_true_fact"
+	CvRemovedReasonNumber      CvRemovedReason = "number"
+	CvRemovedReasonOutdated    CvRemovedReason = "outdated"
+	CvRemovedReasonUnknownFact CvRemovedReason = "unknown_fact"
+	CvRemovedReasonVerifier    CvRemovedReason = "verifier"
+)
+
+// Valid indicates whether the value is a known member of the CvRemovedReason enum.
+func (e CvRemovedReason) Valid() bool {
+	switch e {
+	case CvRemovedReasonMisplaced:
+		return true
+	case CvRemovedReasonName:
+		return true
+	case CvRemovedReasonNoFacts:
+		return true
+	case CvRemovedReasonNotTrueFact:
+		return true
+	case CvRemovedReasonNumber:
+		return true
+	case CvRemovedReasonOutdated:
+		return true
+	case CvRemovedReasonUnknownFact:
+		return true
+	case CvRemovedReasonVerifier:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CvSectionHeading.
+const (
+	CvSectionHeadingEducation  CvSectionHeading = "Education"
+	CvSectionHeadingExperience CvSectionHeading = "Experience"
+	CvSectionHeadingSkills     CvSectionHeading = "Skills"
+)
+
+// Valid indicates whether the value is a known member of the CvSectionHeading enum.
+func (e CvSectionHeading) Valid() bool {
+	switch e {
+	case CvSectionHeadingEducation:
+		return true
+	case CvSectionHeadingExperience:
+		return true
+	case CvSectionHeadingSkills:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecideCandidateRequestDecision.
 const (
 	DecideCandidateRequestDecisionAccept DecideCandidateRequestDecision = "accept"
@@ -854,14 +932,20 @@ type ApplicationDetail struct {
 	Approvals    []ApplicationApproval `json:"approvals"`
 	Company      string                `json:"company"`
 	Compensation *Compensation         `json:"compensation"`
-	Emails       []ApplicationEmail    `json:"emails"`
-	ID           string                `json:"id"`
-	Location     *string               `json:"location"`
-	Notes        string                `json:"notes"`
-	Package      *[]PackageAnswer      `json:"package"`
-	Reasons      []string              `json:"reasons"`
-	Score        *int                  `json:"score"`
-	Status       ApplicationStatus     `json:"status"`
+
+	// Cv The latest package's tailored CV, checked again against the profile as it is now; null before one is tailored or when tailoring failed.
+	Cv *TailoredCv `json:"cv"`
+
+	// CvError Why the latest package has no tailored CV.
+	CvError  *string            `json:"cv_error"`
+	Emails   []ApplicationEmail `json:"emails"`
+	ID       string             `json:"id"`
+	Location *string            `json:"location"`
+	Notes    string             `json:"notes"`
+	Package  *[]PackageAnswer   `json:"package"`
+	Reasons  []string           `json:"reasons"`
+	Score    *int               `json:"score"`
+	Status   ApplicationStatus  `json:"status"`
 
 	// SubmittedAt PostgreSQL timestamptz text, not necessarily RFC 3339.
 	SubmittedAt *string `json:"submitted_at"`
@@ -980,6 +1064,28 @@ type ConnectedProvider struct {
 	Provider  ProviderKey `json:"provider"`
 	UpdatedAt time.Time   `json:"updated_at"`
 }
+
+// CvLine defines model for CvLine.
+type CvLine struct {
+	// Change same: one fact, word for word, in its profile position; moved: one fact word for word, elsewhere; reworded: anything else.
+	Change CvLineChange `json:"change"`
+	Text   string       `json:"text"`
+}
+
+// CvLineChange same: one fact, word for word, in its profile position; moved: one fact word for word, elsewhere; reworded: anything else.
+type CvLineChange string
+
+// CvRemovedReason Why a line the model wrote is not in the CV. outdated: the profile no longer backs a line it backed when tailored.
+type CvRemovedReason string
+
+// CvSection defines model for CvSection.
+type CvSection struct {
+	Heading CvSectionHeading `json:"heading"`
+	Lines   []CvLine         `json:"lines"`
+}
+
+// CvSectionHeading defines model for CvSection.Heading.
+type CvSectionHeading string
 
 // DecideCandidateRequest defines model for DecideCandidateRequest.
 type DecideCandidateRequest struct {
@@ -1359,6 +1465,16 @@ type QuickLogCompensation struct {
 // RemoteMode defines model for RemoteMode.
 type RemoteMode string
 
+// RemovedCvLine defines model for RemovedCvLine.
+type RemovedCvLine struct {
+	// Detail number: the raw token; name: the normalised name; unknown_fact/not_true_fact: the fact id.
+	Detail *string `json:"detail"`
+
+	// Reason Why a line the model wrote is not in the CV. outdated: the profile no longer backs a line it backed when tailored.
+	Reason CvRemovedReason `json:"reason"`
+	Text   string          `json:"text"`
+}
+
 // ResolveApprovalRequest defines model for ResolveApprovalRequest.
 type ResolveApprovalRequest struct {
 	Answer       *string          `json:"answer"`
@@ -1458,6 +1574,21 @@ type SubmissionEvidence struct {
 	Kind        EvidenceKind `json:"kind"`
 	MatchedText *string      `json:"matched_text"`
 	URL         *string      `json:"url"`
+}
+
+// TailoredCv defines model for TailoredCv.
+type TailoredCv struct {
+	// File Suggested file name for the PDF.
+	File string `json:"file"`
+
+	// Gaps Job requirements no profile fact meets and no told or not-true answer covers.
+	Gaps []string `json:"gaps"`
+
+	// Proofs Distinct profile facts the CV cites.
+	Proofs   int             `json:"proofs"`
+	Removed  []RemovedCvLine `json:"removed"`
+	Sections []CvSection     `json:"sections"`
+	Summary  []CvLine        `json:"summary"`
 }
 
 // TodayCounts defines model for TodayCounts.
