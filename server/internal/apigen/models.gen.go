@@ -565,21 +565,6 @@ func (e FactKind) Valid() bool {
 	}
 }
 
-// Defines values for HealthOk.
-const (
-	HealthOkTrue HealthOk = true
-)
-
-// Valid indicates whether the value is a known member of the HealthOk enum.
-func (e HealthOk) Valid() bool {
-	switch e {
-	case HealthOkTrue:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ImportStatus.
 const (
 	ImportStatusApplied    ImportStatus = "applied"
@@ -1192,11 +1177,8 @@ type GmailTicket struct {
 
 // Health defines model for Health.
 type Health struct {
-	Ok HealthOk `json:"ok"`
+	Ok bool `json:"ok"`
 }
-
-// HealthOk defines model for Health.Ok.
-type HealthOk bool
 
 // ImportBatch defines model for ImportBatch.
 type ImportBatch struct {

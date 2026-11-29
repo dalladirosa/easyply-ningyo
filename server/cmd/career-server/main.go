@@ -50,6 +50,15 @@ func run(args []string) error {
 
 	switch args[0] {
 	case "serve":
+		// After a reboot Postgres (Docker) may come up well after the login-time launch
+		// agent: wait for it instead of exiting into launchd's restart loop.
+		if err := store.WaitReady(ctx, cfg.DatabaseURL, log, store.DefaultBackoff); err != nil {
+			if ctx.Err() != nil {
+				log.Info("stopped while waiting for Postgres")
+				return nil
+			}
+			return err
+		}
 		if cfg.LocalBootstrap {
 			if err := localBootstrap(ctx, &cfg); err != nil {
 				return fmt.Errorf("local bootstrap: %w", err)

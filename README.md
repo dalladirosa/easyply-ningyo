@@ -39,6 +39,24 @@ scripts/install-local.sh uninstall  # stop and remove the launch agent (data kep
 The launch agent (`com.career-island.server`) starts at login and keeps running when the app
 is quit. It uses the `careerisland` database, keeps its encryption key in the login keychain
 (`career-island` / `encryption-key`) and logs to `~/Library/Logs/career-island/server.log`.
+
+After a reboot nothing needs doing, provided Docker starts at login. The container
+(`restart: unless-stopped`) comes back with Docker; the launch agent starts at login, and if
+Postgres isn't up yet the server doesn't exit: it logs `waiting for Postgres` and then
+`Postgres is not answering yet; retrying` (probes back off from 1 s to 30 s), runs migrations
+once the database answers, and serves. `/health` returns 200 only while Postgres answers
+(503 `{"ok":false}` otherwise). A wrong password or missing database is not waited out: it
+exits with the error. `scripts/install-local.sh` warns, without changing anything, when Docker
+(Docker Desktop's *Start Docker Desktop when you sign in*, or OrbStack's `orbctl config set
+app.start_at_login true`) or the container's restart policy wouldn't bring Postgres back. To
+check after a reboot:
+
+```
+launchctl print gui/$(id -u)/com.career-island.server | grep -E 'state|pid|last exit'
+curl -s http://127.0.0.1:8080/health          # {"ok":true}
+docker compose -p easyply ps db               # db ... Up (healthy)
+tail -n 20 ~/Library/Logs/career-island/server.log
+```
 Connect a model provider in Agent Settings (⌘,) before importing a CV: the server has no
 default model, so nothing is extracted or scored until you do. Besides API-key gateways
 (Command Code, any OpenAI-compatible endpoint), it can use the plans you already pay for:

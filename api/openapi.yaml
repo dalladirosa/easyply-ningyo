@@ -10,10 +10,16 @@ paths:
     get:
       operationId: health
       summary: 'Check server health'
+      description: 'Healthy means the server is up and Postgres answers.'
       security: []
       responses:
         '200':
           description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: Postgres is not answering
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Health'}
@@ -941,7 +947,7 @@ components:
       additionalProperties: false
       required: [ok]
       properties:
-        ok: {type: boolean, enum: [true]}
+        ok: {type: boolean}
     Metrics:
       type: object
       additionalProperties: false

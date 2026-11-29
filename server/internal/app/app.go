@@ -72,6 +72,14 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*App, error)
 	router := httpx.NewRouter(accounts, log)
 
 	router.Public("GET /health", func(w http.ResponseWriter, r *http.Request) error {
+		// Healthy means the database answers, not just that the process runs.
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.Ping(ctx); err != nil {
+			log.Warn("health check: Postgres is not answering", "error", err)
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]bool{"ok": false})
+			return nil
+		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return nil
 	})
