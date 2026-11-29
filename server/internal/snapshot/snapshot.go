@@ -75,20 +75,6 @@ func read(ctx context.Context, db *pgxpool.Pool, user string) (apigen.IslandSnap
 	return s, tx.Commit(ctx)
 }
 
-func activity(ctx context.Context, q store.Querier, user string) ([]apigen.ActivityItem, error) {
-	rows, err := q.Query(ctx, `SELECT seq,created_at,kind,CASE WHEN jsonb_typeof(payload->'message')='string' THEN payload->>'message' ELSE kind END,
-	CASE WHEN entity_kind='application' AND entity_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN entity_id END
-	FROM events WHERE user_id=$1 ORDER BY seq DESC LIMIT 20`, user)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (apigen.ActivityItem, error) {
-		var a apigen.ActivityItem
-		err := r.Scan(&a.ID, &a.At, &a.Kind, &a.Message, &a.ApplicationID)
-		return a, err
-	})
-}
-
 func pending(ctx context.Context, q store.Querier, user string) ([]apigen.ApprovalSummary, error) {
 	rows, err := q.Query(ctx, `SELECT p.id::text,a.id::text,COALESCE(j.company,''),COALESCE(j.title,''),p.question,p.proposed,p.answer_source,p.risk,p.explanation,p.expires_at,
 	CASE WHEN p.kind='screening_answer' THEN concat('fill:',a.id,':',p.field)
