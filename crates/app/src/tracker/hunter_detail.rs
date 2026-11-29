@@ -1,10 +1,11 @@
-//! The Job Hunter detail pane: 1. Fit Brief, 2. Review & Apply, the submit-in-browser step
-//! and the submitted receipt. Fields only the design fixture carries (`tags`, `gap`, `cv`,
-//! `follow_up`) render when present; live data simply has none of them.
+//! The Job Hunter detail pane: 1. Fit Brief, 2. Review & Apply (with the tailored CV, see
+//! `cv`), the submit-in-browser step and the submitted receipt. Fields only the design
+//! fixture carries (`tags`, `gap`, `follow_up`) render when present; live data has none.
 
+use super::cv::{cv_card, cv_summary, Say};
 use super::hunter::{
     ago, comp_label, filled, first_question, id_of, parse_ts, proof, question_count, status_line, url_label, HuntField,
-    HuntTab, DEMO_NOTE, FIELDS_SHOWN,
+    HuntTab, FIELDS_SHOWN,
 };
 use super::hunter_view::{chip, link, pill, plain, primary};
 use super::model::Nav;
@@ -294,37 +295,8 @@ impl TrackerWindow {
                 .child(mono(8.5, FontWeight::MEDIUM, rgb(t::INK_3)).child(if self.hunter.inspect_all { "Show fewer ↑".to_string() } else { format!("Inspect all {verified} →") }))
                 .on_click(cx.listener(|this, _, _, cx| this.hunt_toggle_inspect(cx)))
         });
-        let cv = d["cv"].is_object().then(|| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(12.))
-                .py(px(9.))
-                .rounded(px(9.))
-                .bg(rgb(t::PANEL))
-                .border_1()
-                .border_color(ink(0x14))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(icon("icons/lucide/file-text.svg", 13., t::TEAL_INK))
-                        .child(mono(10.5, FontWeight::BOLD, rgb(t::INK)).child(d["cv"]["file"].as_str().unwrap_or("CV.pdf").to_string()))
-                        .child(text(10., FontWeight::MEDIUM, rgb(t::TEAL_INK)).child(format!("✓ {} proofs · {} invented", d["cv"]["proofs"], d["cv"]["invented"]))),
-                )
-                .child(
-                    div()
-                        .id("hunt-cv-preview")
-                        .cursor_pointer()
-                        .child(text(10., FontWeight::MEDIUM, rgb(t::INK_2)).child("Preview →"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.hunt_say(false, DEMO_NOTE);
-                            cx.notify();
-                        })),
-                )
-        });
+        let (app, file) = (id_of(d), d["cv"]["file"].as_str().unwrap_or("CV.pdf").to_string());
+        let cv = cv_card(d, cx.listener(move |this, _, _, cx| this.cv_download(app.clone(), file.clone(), Say::Hunter, cx)));
         let question = first_question(d).map(|q| self.hunt_question(q, str_of(d, "company"), window, cx));
         let ready = !fields.is_empty()
             && question_count(d) == 0
@@ -553,15 +525,14 @@ impl TrackerWindow {
                 }))
             }),
         )];
-        if let Some(cv) = d["cv"].as_object() {
-            let file = cv.get("file").and_then(Value::as_str).unwrap_or("CV.pdf");
+        if d["cv"].is_object() {
+            let (app, file) = (id.clone(), d["cv"]["file"].as_str().unwrap_or("CV.pdf").to_string());
             rows.push(row(
                 "Tailored CV Sent",
-                format!("{file} · {} verified proofs, {} invented", d["cv"]["proofs"], d["cv"]["invented"]),
+                cv_summary(&d["cv"]),
                 t::INK,
-                Some(action("hunt-open-pdf", "Open PDF →").on_click(cx.listener(|this, _, _, cx| {
-                    this.hunt_say(false, DEMO_NOTE);
-                    cx.notify();
+                Some(action("hunt-open-pdf", "Open PDF →").on_click(cx.listener(move |this, _, _, cx| {
+                    this.cv_download(app.clone(), file.clone(), Say::Hunter, cx)
                 }))),
             ));
         }

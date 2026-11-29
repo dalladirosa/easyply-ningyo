@@ -7,6 +7,7 @@
 mod agent;
 mod agent_modal;
 mod agent_view;
+mod cv;
 mod hunter;
 mod hunter_demo;
 mod hunter_detail;
@@ -88,6 +89,8 @@ pub struct TrackerWindow {
     agent: AgentCfg,
     /// Session for the Job Hunter and Agent Settings pages' own server calls.
     source: ApiSource,
+    /// The Tailor CV page's selected application and its CV.
+    cv: cv::CvPane,
 }
 
 /// Opens the window on `page`, or refreshes the open one, switches it to `page` and focuses
@@ -195,6 +198,7 @@ impl TrackerWindow {
             hunter,
             agent,
             source,
+            cv: cv::CvPane::default(),
         };
         t.selected = t.visible_ids().first().copied();
         t.hunt_shown(cx);
@@ -219,6 +223,7 @@ impl TrackerWindow {
             window.focus(&self.root_focus);
             self.hunt_shown(cx);
             self.memory_shown(cx);
+            self.cv_shown(false, cx);
             if page == Page::AgentSettings {
                 self.cfg_refresh(cx);
             }
@@ -290,6 +295,7 @@ impl TrackerWindow {
         }
         // Any server change may move the hunter's queue (drafted, answered, submitted).
         self.hunt_shown(cx);
+        self.cv_shown(true, cx);
         cx.notify();
     }
 
@@ -311,6 +317,7 @@ impl TrackerWindow {
     fn set_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
         self.nav = nav;
         self.reselect();
+        self.cv_shown(false, cx);
         cx.notify();
     }
 
@@ -327,6 +334,7 @@ impl TrackerWindow {
         self.selected = id;
         self.move_menu = false;
         window.focus(&self.root_focus);
+        self.cv_shown(false, cx);
         cx.notify();
     }
 
@@ -342,6 +350,7 @@ impl TrackerWindow {
             .map_or(0, |i| (i as isize + delta).clamp(0, ids.len() as isize - 1) as usize);
         self.selected = Some(ids[at]);
         self.move_menu = false;
+        self.cv_shown(false, cx);
         cx.notify();
     }
 
@@ -391,6 +400,7 @@ impl TrackerWindow {
             "escape" if !self.search.text.is_empty() => {
                 self.search = self.search.with_text("");
                 self.reselect();
+                self.cv_shown(false, cx);
                 window.focus(&self.root_focus);
                 cx.notify();
             }
@@ -418,6 +428,7 @@ impl TrackerWindow {
         cx.stop_propagation();
         self.search = next;
         self.reselect();
+        self.cv_shown(false, cx);
         cx.notify();
     }
 
