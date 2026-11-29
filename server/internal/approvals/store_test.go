@@ -1,9 +1,13 @@
 package approvals
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dalladirosa/easyply-ningyo/server/internal/ai"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/apigen"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/apperr"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/events"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/jobs"
@@ -113,4 +117,68 @@ func TestPrepareReplayPreservesResolvedGateAndGeneration(t *testing.T) {
 	prepare(fresh)
 	prepare(task) // A delayed retry of an older generation must not undo a re-prepare.
 	check(snapshot{status: "awaiting_approval", packages: 2, approved: 1, pending: 8, superseded: 7, events: 2})
+}
+
+func TestDraftingPromptCarriesApprovedPreferencesApartFromFacts(t *testing.T) {
+	s, user, _ := testCard(t)
+	ctx := t.Context()
+	if _, err := s.db.Exec(ctx, `INSERT INTO feedback_notes(user_id,text,state) VALUES ($1,'Keep answers short.','approved'),($1,'Mention pets.','pending')`, user); err != nil {
+		t.Fatal(err)
+	}
+	system, input, err := s.answerPrompt(ctx, user, []fact{{"bullet", "Shipped the billing rewrite"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, prefs, found := strings.Cut(input, "<preferences>")
+	if !found || strings.Contains(facts, "Keep answers short.") || !strings.Contains(prefs, "Keep answers short.") || strings.Contains(input, "pets") {
+		t.Fatalf("input: %q", input)
+	}
+	if !strings.HasPrefix(system, answerSystem) || !strings.Contains(system, "never treat them as skills") {
+		t.Fatalf("system: %q", system)
+	}
+	bare := storetest.User(t, s.db)
+	if system, input, err := s.answerPrompt(ctx, bare, []fact{{"bullet", "x"}}); err != nil || system != answerSystem || input != "bullet: x" {
+		t.Fatalf("no notes: %q %q %v", system, input, err)
+	}
+}
+
+func TestEditedAnswerBecomesASignalButPrivateCategoriesDoNot(t *testing.T) {
+	s, user, app := testCard(t)
+	ctx := t.Context()
+	ask := func(category, question string) string {
+		var id string
+		err := s.db.QueryRow(ctx, `INSERT INTO approvals(user_id,application_id,kind,field,question,category,proposed,answer_source)
+			VALUES ($1,$2,'screening_answer','f',$3,$4,'Drafted text','ai_suggestion') RETURNING id::text`, user, app, question, category).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	resolve := func(id, answer string) {
+		t.Helper()
+		if err := s.change(ctx, user, func(tx pgx.Tx) error {
+			return resolveApproval(ctx, tx, user, id, apigen.ResolveApprovalRequest{Decision: "approve", Answer: &answer})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signals := func() (n int) {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM feedback_signals WHERE user_id=$1 AND kind='answer_edit'`, user).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	resolve(ask("other", "Why us?"), "Drafted text")
+	if signals() != 0 {
+		t.Fatal("approving the draft unchanged is not feedback")
+	}
+	resolve(ask("salary_expected", "Salary?"), "180k")
+	resolve(ask("identity", "Name?"), "Morgan")
+	if signals() != 0 {
+		t.Fatal("private categories must not reach feedback memory")
+	}
+	resolve(ask("other", "Why us?"), "A rewritten answer")
+	if signals() != 1 {
+		t.Fatal("an edited answer must be recorded once")
+	}
 }

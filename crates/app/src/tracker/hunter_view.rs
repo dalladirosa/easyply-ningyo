@@ -100,6 +100,7 @@ impl TrackerWindow {
             HuntField::Tag => ("hunt-tag", h.rules.as_ref().and_then(|r| r.tag.as_ref()).unwrap_or(&empty)),
             HuntField::WatchUrl => ("hunt-watch-url", h.watch_modal.as_ref().map_or(&empty, |m| &m.url)),
             HuntField::WatchTag => ("hunt-watch-tag", h.watch_modal.as_ref().and_then(|m| m.tag.as_ref()).unwrap_or(&empty)),
+            HuntField::Reason => ("hunt-skip-reason", h.skip.as_ref().unwrap_or(&empty)),
         };
         let handle = h.focus_of(field);
         let focused = handle.is_focused(window);
@@ -122,7 +123,7 @@ impl TrackerWindow {
             .child(div().flex_1().min_w_0().overflow_hidden().child(line_field(&edit, focused, placeholder, cols, size, is_mono)))
             .map(|d| {
                 // The answer and URL lines sit inside boxes their callers draw.
-                if matches!(field, HuntField::Answer | HuntField::Url | HuntField::WatchUrl) {
+                if matches!(field, HuntField::Answer | HuntField::Url | HuntField::WatchUrl | HuntField::Reason) {
                     d
                 } else {
                     d.px(px(12.)).py(px(9.)).rounded(px(8.)).bg(rgb(t::PANEL)).border_1().border_color(if focused { tint(t::ACCENT, 0x66) } else { ink(0x16) })

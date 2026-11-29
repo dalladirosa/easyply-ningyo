@@ -179,7 +179,7 @@ paths:
     patch:
       operationId: moveApplication
       summary: 'Move an application to a manual stage'
-      description: 'Manual destinations: discovered, submitted, assessment, interview, offer, rejected, withdrawn, skipped, needs_review. Agent-owned stages return 422.'
+      description: 'Manual destinations: discovered, submitted, assessment, interview, offer, rejected, withdrawn, skipped, needs_review. Agent-owned stages return 422. A reason is accepted only with skipped (longer than 300 characters or with another status returns 422).'
       requestBody:
         required: true
         content:
@@ -313,6 +313,61 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/feedback/notes:
+    get:
+      operationId: listFeedbackNotes
+      summary: 'List preference notes learned from skips, answer edits and replies'
+      description: 'Newest first, every state. Only approved notes reach scoring and drafting prompts; none is ever used as a CV fact.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedbackNotes'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/feedback/notes/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    patch:
+      operationId: updateFeedbackNote
+      summary: 'Approve, reject or edit a preference note'
+      description: 'Send text, state or both; at least one is required. Text is trimmed to one line of at most 200 characters.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateFeedbackNoteRequest'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedbackNote'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
+    delete:
+      operationId: deleteFeedbackNote
+      summary: 'Delete a preference note'
+      responses:
+        '204':
+          description: 'No content'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/feedback/distil:
+    post:
+      operationId: distilFeedback
+      summary: 'Queue a pass that turns new signals into pending notes'
+      description: 'Runs in the background. 409 when there are no new signals to learn from.'
+      responses:
+        '202':
+          description: 'Accepted for processing'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '500': {$ref: '#/components/responses/Internal'}
   /v1/agent/settings:
     get:
@@ -1211,6 +1266,10 @@ components:
       required: [status]
       properties:
         status: {$ref: '#/components/schemas/ApplicationStatus'}
+        reason:
+          type: string
+          nullable: true
+          description: 'Why the user skipped the job; only with status skipped, at most 300 characters after trimming. Feeds feedback memory.'
     PackageAnswer:
       type: object
       additionalProperties: false
@@ -1362,6 +1421,30 @@ components:
         decision: {$ref: '#/components/schemas/ApprovalDecision'}
         answer: {type: string, nullable: true}
         save_for_reuse: {type: boolean, nullable: true}
+    FeedbackNoteState: {type: string, enum: [pending, approved, rejected]}
+    FeedbackNote:
+      type: object
+      additionalProperties: false
+      required: [id, text, state, created_at]
+      properties:
+        id: {type: string, format: uuid, x-go-type: string}
+        text: {type: string}
+        state: {$ref: '#/components/schemas/FeedbackNoteState'}
+        created_at: {type: string, format: date-time}
+    FeedbackNotes:
+      type: object
+      additionalProperties: false
+      required: [notes, new_signals, distil_after]
+      properties:
+        notes: {type: array, items: {$ref: '#/components/schemas/FeedbackNote'}, maxItems: 100}
+        new_signals: {type: integer, minimum: 0, description: 'Signals not yet distilled.'}
+        distil_after: {type: integer, minimum: 1, description: 'New signals after which the agent distils on its own.'}
+    UpdateFeedbackNoteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        text: {type: string}
+        state: {$ref: '#/components/schemas/FeedbackNoteState'}
     ProviderKey: {type: string, enum: [commandcode, custom, claude, codex]}
     ConnectedProvider:
       type: object

@@ -3,12 +3,14 @@ package approvals
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dalladirosa/easyply-ningyo/server/internal/apigen"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/apperr"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/events"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/feedback"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/httpx"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/jobs"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
@@ -59,9 +61,10 @@ func resolveApproval(ctx context.Context, tx pgx.Tx, user, id string, req apigen
 		return err
 	}
 	var app *string
-	var kind, field, category string
-	if err := tx.QueryRow(ctx, `SELECT application_id::text, kind, field, category FROM approvals
-		WHERE id=$1 AND user_id=$2 AND state='pending' FOR UPDATE`, id, user).Scan(&app, &kind, &field, &category); err != nil {
+	var kind, field, category, question string
+	var proposed *string
+	if err := tx.QueryRow(ctx, `SELECT application_id::text, kind, field, category, question, proposed FROM approvals
+		WHERE id=$1 AND user_id=$2 AND state='pending' FOR UPDATE`, id, user).Scan(&app, &kind, &field, &category, &question, &proposed); err != nil {
 		return err
 	}
 	var state string
@@ -76,6 +79,12 @@ func resolveApproval(ctx context.Context, tx pgx.Tx, user, id string, req apigen
 	if _, err := tx.Exec(ctx, `UPDATE approvals SET state=$2, answer=$3, resolved_at=now() WHERE id=$1`, id, state, req.Answer); err != nil {
 		return err
 	}
+	if state == "approved" && kind == "screening_answer" && proposed != nil && req.Answer != nil && learnsFromEdit(category) &&
+		strings.TrimSpace(*proposed) != "" && strings.TrimSpace(*req.Answer) != "" && strings.TrimSpace(*proposed) != strings.TrimSpace(*req.Answer) {
+		if err := feedback.RecordAnswerEdit(ctx, tx, user, question, category, *proposed, *req.Answer); err != nil {
+			return err
+		}
+	}
 	if req.SaveForReuse != nil && *req.SaveForReuse && req.Answer != nil {
 		if _, err := tx.Exec(ctx, `INSERT INTO saved_answers(user_id, category, answer) VALUES ($1,$2,$3)
 			ON CONFLICT (user_id,category) DO UPDATE SET answer=EXCLUDED.answer`, user, category, req.Answer); err != nil {
@@ -85,7 +94,7 @@ func resolveApproval(ctx context.Context, tx pgx.Tx, user, id string, req apigen
 	if app != nil {
 		switch {
 		case req.Decision == "skip_application":
-			err = moveApplication(ctx, tx, user, *app, jobs.Skipped)
+			err = userMove(ctx, tx, user, *app, jobs.Skipped, "")
 		case req.Decision == "approve" && kind == "submit_application":
 			err = moveApplication(ctx, tx, user, *app, jobs.ReadyToSubmit)
 		default:
@@ -107,6 +116,16 @@ func resolveApproval(ctx context.Context, tx pgx.Tx, user, id string, req apigen
 	}
 	_, err = events.Append(ctx, tx, user, "approval.resolved", "approval", id, map[string]apigen.ApprovalDecision{"decision": req.Decision})
 	return err
+}
+
+// learnsFromEdit keeps private answers out of feedback memory: identity, links, pay,
+// sponsorship and work authorization say nothing about taste, and are not sent to a model for distilling.
+func learnsFromEdit(category string) bool {
+	switch category {
+	case "identity", "link", "resume", "salary_expected", "sponsorship", "work_authorization", "submit":
+		return false
+	}
+	return true
 }
 
 // Even a skipped final ask releases an awaiting application to ready_to_submit.

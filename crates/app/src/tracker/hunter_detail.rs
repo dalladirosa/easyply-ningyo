@@ -60,7 +60,7 @@ impl TrackerWindow {
             self.hunt_submitting(&d, cx)
         } else {
             match self.hunter.tab {
-                HuntTab::Brief => self.hunt_brief(&d, cx),
+                HuntTab::Brief => self.hunt_brief(&d, window, cx),
                 HuntTab::Review => self.hunt_review(&d, window, cx),
             }
         };
@@ -127,7 +127,7 @@ impl TrackerWindow {
             )
     }
 
-    fn hunt_brief(&self, d: &Value, cx: &mut Context<Self>) -> Div {
+    fn hunt_brief(&self, d: &Value, window: &Window, cx: &mut Context<Self>) -> Div {
         let proofs: Vec<_> = d["reasons"].as_array().into_iter().flatten().filter_map(proof).collect();
         let rows: Vec<Div> = proofs
             .iter()
@@ -240,8 +240,14 @@ impl TrackerWindow {
                             .flex()
                             .items_center()
                             .gap(px(14.))
-                            .child(link("hunt-skip", "Not for me", t::INK_3).on_click(cx.listener(|this, _, _, cx| this.hunt_skip(cx))))
-                            .child(link("hunt-jd", "Open original JD →", t::INK_2).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
+                            .children(if self.hunter.skip.is_some() {
+                                vec![self.hunt_skip_why(window, cx).into_any_element()]
+                            } else {
+                                vec![
+                                    link("hunt-skip", "Not for me", t::INK_3).on_click(cx.listener(|this, _, window, cx| this.hunt_ask_why(window, cx))).into_any_element(),
+                                    link("hunt-jd", "Open original JD →", t::INK_2).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))).into_any_element(),
+                                ]
+                            }),
                     )
                     .child(
                         div()
@@ -252,6 +258,28 @@ impl TrackerWindow {
                             .child(next),
                     ),
             )
+    }
+
+    /// "Not for me" asking why: an optional reason the agent learns from, then Skip.
+    fn hunt_skip_why(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let focused = self.hunter.focus_of(HuntField::Reason).is_focused(window);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .w(px(300.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .bg(rgb(t::PANEL))
+                    .border_1()
+                    .border_color(if focused { tint(t::ACCENT, 0x66) } else { ink(0x18) })
+                    .child(self.hunt_input(HuntField::Reason, "Why not? (optional) — WorkCat learns from it", 44, window, cx)),
+            )
+            .child(link("hunt-skip-go", "Skip", t::ACCENT).on_click(cx.listener(|this, _, window, cx| this.hunt_skip(window, cx))))
+            .child(link("hunt-skip-cancel", "Cancel", t::INK_3).on_click(cx.listener(|this, _, window, cx| this.hunt_cancel_skip(window, cx))))
     }
 
     fn hunt_review(&self, d: &Value, window: &Window, cx: &mut Context<Self>) -> Div {

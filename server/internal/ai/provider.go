@@ -157,6 +157,8 @@ func (Fixture) Complete(_ context.Context, system, user string) (Completion, err
 		text = fixtureCV(user)
 	case strings.HasPrefix(system, "You check a tailored CV"):
 		text = `{"unsupported":[]}`
+	case strings.HasPrefix(system, "You distil a job seeker's own choices"):
+		text = `{"notes":["Prefers small teams over large corporations.","Keep answers short and concrete."]}`
 	case strings.Contains(system, "career facts"):
 		text = fmt.Sprintf(`{"candidates":[
 		  {"kind":"summary","text":"Fixture summary %d"},

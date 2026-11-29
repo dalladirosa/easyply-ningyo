@@ -10,8 +10,9 @@ use super::hunter::run;
 use super::{Page, TrackerWindow};
 use crate::api::ApiSource;
 use career_protocol::facts::{FactDto, FactKind, NewFactDto};
-use gpui::{Context, PathPromptOptions, SharedString};
-use serde_json::Value;
+use crate::text_field::{apply_key, KeyOutcome, TextEdit};
+use gpui::{Context, KeyDownEvent, PathPromptOptions, SharedString, Window};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,8 @@ const IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
 /// Kinds listed as building blocks; contact details, role headings and skills stay off.
 const BLOCK_KINDS: [FactKind; 5] =
     [FactKind::Bullet, FactKind::Project, FactKind::Certification, FactKind::Education, FactKind::Told];
+/// Longest preference note, in chars (the server's limit).
+pub const NOTE_MAX_CHARS: usize = 200;
 pub(super) const MEMORY_DEMO_NOTE: &str = "Demo data — connect a server to save your Career Memory";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +76,16 @@ pub struct Block {
     pub source: Source,
 }
 
+/// A preference note the agent learned from your skips, edits and replies. Only approved
+/// notes steer scoring and drafting, and none is ever a CV fact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// The server's id; `None` in demo.
+    pub id: Option<String>,
+    pub text: String,
+    pub approved: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CareerMemory {
     pub demo: bool,
@@ -82,6 +95,12 @@ pub struct CareerMemory {
     /// The story's fact id once it exists on the server.
     pub story_id: Option<i64>,
     pub blocks: Vec<Block>,
+    /// Pending and approved preference notes, newest first (rejected ones stay on the server).
+    pub notes: Vec<Note>,
+    /// Skips, edits and replies the agent has not learned from yet.
+    pub new_signals: u32,
+    /// New signals after which the agent learns on its own.
+    pub distil_after: u32,
 }
 
 impl CareerMemory {
@@ -114,12 +133,19 @@ impl CareerMemory {
                 block("WorkCat", "Native SwiftUI macOS menu bar app → 12,000 weekly active users", Source::Story),
                 block("Studio K", "0→1 mobile design language & onboarding across 3 web apps", Source::BaseCv),
             ],
+            notes: vec![
+                Note { id: None, text: "Prefers product teams under 50 people over large agencies.".into(), approved: false },
+                Note { id: None, text: "Keep drafted answers short and concrete, without buzzwords.".into(), approved: false },
+                Note { id: None, text: "Skips roles that are mostly on-call or support.".into(), approved: true },
+            ],
+            new_signals: 2,
+            distil_after: 5,
         }
     }
 
     /// The page as the server holds it: `docs` is `GET /v1/documents` (oldest first, so the
     /// last one is the base CV), `facts` the live profile facts.
-    pub fn from_server(facts: &[FactDto], docs: &Value) -> CareerMemory {
+    pub fn from_server(facts: &[FactDto], docs: &Value, feedback: &Value) -> CareerMemory {
         let story = facts.iter().find(|f| f.source == STORY_SOURCE);
         let imported = |kind| facts.iter().filter(|f| f.kind == kind && f.source == IMPORT_SOURCE).count() as u32;
         let cv = docs["documents"].as_array().and_then(|d| d.last()).map(|d| BaseCv {
@@ -151,6 +177,21 @@ impl CareerMemory {
             story: story.map(|f| f.text.clone()).unwrap_or_default(),
             story_id: story.map(|f| f.id),
             blocks,
+            notes: feedback["notes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| {
+                    let approved = match n["state"].as_str()? {
+                        "approved" => true,
+                        "pending" => false,
+                        _ => return None,
+                    };
+                    Some(Note { id: n["id"].as_str().map(String::from), text: n["text"].as_str()?.to_string(), approved })
+                })
+                .collect(),
+            new_signals: feedback["new_signals"].as_u64().unwrap_or(0) as u32,
+            distil_after: feedback["distil_after"].as_u64().unwrap_or(0) as u32,
         }
     }
 }
@@ -239,7 +280,7 @@ impl TrackerWindow {
         self.memory_api().is_some()
     }
 
-    fn memory_say(&mut self, ok: bool, msg: impl Into<SharedString>) {
+    pub(super) fn memory_say(&mut self, ok: bool, msg: impl Into<SharedString>) {
         self.memory_sync.note = Some((ok, msg.into()));
     }
 
@@ -250,7 +291,11 @@ impl TrackerWindow {
             cx,
             move || {
                 let api = source.api().ok_or("Not signed in to the server")?;
-                Ok::<_, String>(CareerMemory::from_server(&api.list_facts()?, &api.list_documents()?))
+                Ok::<_, String>(CareerMemory::from_server(
+                    &api.list_facts()?,
+                    &api.list_documents()?,
+                    &api.list_feedback_notes()?,
+                ))
             },
             |this, result, cx| {
                 match result {
@@ -451,6 +496,115 @@ impl TrackerWindow {
         cx.notify();
     }
 
+    /// Runs a note change against the server, says `done_msg`, then re-reads the page.
+    fn memory_note_act(
+        &mut self,
+        cx: &mut Context<Self>,
+        done_msg: &'static str,
+        work: impl FnOnce(&crate::api::Api) -> Result<(), String> + Send + 'static,
+    ) {
+        let Some(source) = self.memory_api() else {
+            self.memory_say(false, MEMORY_DEMO_NOTE);
+            return cx.notify();
+        };
+        run(
+            cx,
+            move || work(&source.api().ok_or("Not signed in to the server")?),
+            move |this, result, cx| {
+                match result {
+                    Ok(()) => this.memory_say(true, done_msg),
+                    Err(e) => this.memory_say(false, e),
+                }
+                this.memory_refresh(cx);
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    /// Approve (`approved`) or reject a pending note. Approved notes start steering the next
+    /// score and draft; a rejected one is kept server-side so it is not proposed again.
+    pub(super) fn memory_note_decide(&mut self, id: String, approved: bool, cx: &mut Context<Self>) {
+        if self.memory_api().is_some() {
+            if approved {
+                self.memory.notes.iter_mut().filter(|n| n.id.as_deref() == Some(&id)).for_each(|n| n.approved = true);
+            } else {
+                self.memory.notes.retain(|n| n.id.as_deref() != Some(&id));
+            }
+        }
+        let (state, msg) = if approved {
+            ("approved", "Approved — scoring and drafting will use it")
+        } else {
+            ("rejected", "Rejected — WorkCat won't propose it again")
+        };
+        self.memory_note_act(cx, msg, move |api| api.update_feedback_note(&id, &json!({ "state": state })));
+    }
+
+    pub(super) fn memory_note_delete(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.memory_api().is_some() {
+            self.memory.notes.retain(|n| n.id.as_deref() != Some(&id));
+        }
+        self.memory_note_act(cx, "Note deleted", move |api| api.delete_feedback_note(&id));
+    }
+
+    /// "Learn now": distil the new signals into pending notes in the background.
+    pub(super) fn memory_learn(&mut self, cx: &mut Context<Self>) {
+        self.memory_note_act(cx, "Learning from your recent choices — new notes appear here", |api| api.distil_feedback());
+    }
+
+    /// Opens a note's text for editing; saving keeps its approval state.
+    pub(super) fn memory_note_edit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.memory.notes.iter().find(|n| n.id.as_deref() == Some(&id)) else { return };
+        self.note_edit = Some((id, TextEdit::new(false, NOTE_MAX_CHARS).with_text(&note.text)));
+        window.focus(&self.note_focus);
+        cx.notify();
+    }
+
+    pub(super) fn memory_note_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_edit = None;
+        window.focus(&self.root_focus);
+        cx.notify();
+    }
+
+    pub(super) fn memory_note_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, edit)) = self.note_edit.take() else { return };
+        window.focus(&self.root_focus);
+        let text = edit.text.trim().to_string();
+        if text.is_empty() {
+            self.memory_say(false, "A note needs some text — delete it instead");
+            return cx.notify();
+        }
+        self.memory.notes.iter_mut().filter(|n| n.id.as_deref() == Some(&id)).for_each(|n| n.text = text.clone());
+        self.memory_note_act(cx, "Note updated", move |api| api.update_feedback_note(&id, &json!({ "text": text })));
+    }
+
+    /// Keys typed into the note being edited: Enter saves, Esc cancels.
+    pub(super) fn type_note(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, edit)) = &self.note_edit else { return };
+        let k = &e.keystroke;
+        let next = match apply_key(edit, &k.key, k.key_char.as_deref(), k.modifiers.platform || k.modifiers.control) {
+            KeyOutcome::Changed(next) => next,
+            KeyOutcome::Paste => match cx.read_from_clipboard().and_then(|c| c.text()) {
+                Some(text) => edit.paste(&text),
+                None => return,
+            },
+            KeyOutcome::Submit => {
+                cx.stop_propagation();
+                return self.memory_note_save(window, cx);
+            }
+            KeyOutcome::Cancel => {
+                cx.stop_propagation();
+                return self.memory_note_cancel(window, cx);
+            }
+            KeyOutcome::Ignore => return,
+        };
+        if let Some((_, edit)) = &mut self.note_edit {
+            *edit = next;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// Page switches land here; only Career Memory reads anything.
     pub(super) fn memory_shown(&mut self, cx: &mut Context<Self>) {
         if self.page == Page::CareerMemory {
@@ -516,12 +670,21 @@ mod tests {
             { "id": "old", "filename": "old.pdf" },
             { "id": "new", "filename": "CV_2026.pdf" },
         ] });
-        let m = CareerMemory::from_server(&facts, &docs);
+        let feedback = json!({ "new_signals": 3, "distil_after": 5, "notes": [
+            { "id": "n1", "text": "Prefers remote.", "state": "approved" },
+            { "id": "n2", "text": "Likes small teams.", "state": "pending" },
+            { "id": "n3", "text": "Dropped.", "state": "rejected" },
+        ] });
+        let m = CareerMemory::from_server(&facts, &docs, &feedback);
         assert_eq!(
             m.cv,
             Some(BaseCv { file: "CV_2026.pdf".into(), roles: 1, bullets: 1, doc: Some("new".into()) })
         );
         assert_eq!((m.story.as_str(), m.story_id), ("Line one\nLine two", Some(4)));
+        // Rejected notes stay on the server; the page lists pending and approved ones.
+        let notes: Vec<_> = m.notes.iter().map(|n| (n.id.as_deref(), n.approved)).collect();
+        assert_eq!(notes, [(Some("n1"), true), (Some("n2"), false)]);
+        assert_eq!((m.new_signals, m.distil_after), (3, 5));
         // Roles, skills and the story itself are not blocks; a blank org falls back to the kind.
         let blocks: Vec<_> = m.blocks.iter().map(|b| (b.id, b.org.as_str(), b.source)).collect();
         assert_eq!(
@@ -537,7 +700,7 @@ mod tests {
     #[test]
     fn no_upload_means_no_base_cv_even_with_facts() {
         let facts = [fact(1, FactKind::Bullet, "x", "import", None)];
-        let m = CareerMemory::from_server(&facts, &json!({ "documents": [] }));
+        let m = CareerMemory::from_server(&facts, &json!({ "documents": [] }), &json!({}));
         assert_eq!((m.cv, m.story_id, m.blocks.len()), (None, None, 1));
     }
 

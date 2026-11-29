@@ -2,7 +2,8 @@
 //! page, and the Career Memory page's studio column ("Ultra-Minimal Editorial Studio": base
 //! CV strip, career story, verified building blocks).
 
-use super::memory::{story_lines, Block, StoryLine, StorySave};
+use super::hunter_view::link;
+use super::memory::{story_lines, Block, Note, StoryLine, StorySave};
 use super::model::Nav;
 use super::theme::{self as t, ink, tint};
 use super::view::{dot, icon, mono, page_header, text};
@@ -332,7 +333,8 @@ impl TrackerWindow {
                     .p(px(20.))
                     .child(self.cv_strip(cx))
                     .child(self.story_editor(window, cx))
-                    .child(self.building_blocks(cx)),
+                    .child(self.building_blocks(cx))
+                    .child(self.preference_notes(window, cx)),
             )
     }
 
@@ -472,6 +474,157 @@ impl TrackerWindow {
             StorySave::Saving => "Saving…",
             StorySave::Failed => "Not saved",
         }
+    }
+
+    /// The notes the agent learned from your choices. Pending ones wait for your verdict;
+    /// approved ones steer scoring and drafting as preferences, never as CV facts.
+    fn preference_notes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let m = &self.memory;
+        let pending = m.notes.iter().filter(|n| !n.approved).count();
+        let ready = m.new_signals > 0 && !m.demo;
+        let head = div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .pb(px(6.))
+            .child(mono(9., FontWeight::SEMIBOLD, rgb(t::INK_3)).child(if pending > 0 {
+                format!("WHAT WORKCAT LEARNED · {pending} TO REVIEW")
+            } else {
+                "WHAT WORKCAT LEARNED".to_string()
+            }))
+            .child(if m.new_signals == 0 {
+                mono(9., FontWeight::NORMAL, rgb(t::INK_3)).child("Learns from your skips, edits and replies")
+            } else {
+                mono(9., FontWeight::MEDIUM, rgb(t::ACCENT)).child(format!(
+                    "{} new choice{} to learn from",
+                    m.new_signals,
+                    if m.new_signals == 1 { "" } else { "s" }
+                ))
+            });
+        let learn = ready.then(|| {
+            link("memory-learn", "Learn now →", t::ACCENT).on_click(cx.listener(|this, _, _, cx| this.memory_learn(cx)))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(2.))
+            .child(head)
+            .children(m.notes.iter().enumerate().map(|(i, n)| self.note_row(n, i, window, cx)))
+            .when(m.notes.is_empty(), |d| {
+                d.child(
+                    text(11., FontWeight::NORMAL, rgb(t::INK_3)).py(px(9.)).child(
+                        "Skip a job with a reason, or rewrite a drafted answer: WorkCat proposes a short note, and only the ones you approve are used.",
+                    ),
+                )
+            })
+            .children(learn.map(|l| div().flex().justify_end().pt(px(6.)).child(l)))
+    }
+
+    fn note_row(&self, n: &Note, row: usize, window: &Window, cx: &mut Context<Self>) -> Div {
+        let id = n.id.clone();
+        let editing = self.note_edit.as_ref().is_some_and(|(e, _)| Some(e) == id.as_ref());
+        let verdict = |label: &'static str, color: u32, key: &'static str, approve: Option<bool>, cx: &mut Context<Self>| {
+            let id = id.clone();
+            mono(9., FontWeight::MEDIUM, rgb(color))
+                .id((key, row))
+                .cursor_pointer()
+                .hover(|s| s.text_color(rgb(t::INK)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let Some(id) = id.clone() else {
+                        this.memory_say(false, super::memory::MEMORY_DEMO_NOTE);
+                        return cx.notify();
+                    };
+                    match approve {
+                        Some(yes) => this.memory_note_decide(id, yes, cx),
+                        None if key == "memory-note-edit" => this.memory_note_edit(id, window, cx),
+                        None => this.memory_note_delete(id, cx),
+                    }
+                }))
+                .child(label)
+        };
+        let actions = if n.approved {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(10.))
+                .child(verdict("Edit", t::INK_3, "memory-note-edit", None, cx))
+                .child(verdict("Delete", t::INK_3, "memory-note-delete", None, cx))
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(10.))
+                .child(verdict("Approve", t::TEAL_INK, "memory-note-approve", Some(true), cx))
+                .child(verdict("Edit", t::INK_3, "memory-note-edit", None, cx))
+                .child(verdict("Reject", t::INK_3, "memory-note-reject", Some(false), cx))
+        };
+        let body = match &self.note_edit {
+            Some((_, edit)) if editing => {
+                let focused = self.note_focus.is_focused(window);
+                let (shown, col) = crate::text_field::single_line_window(&edit.text, edit.cursor, 80);
+                let chars: Vec<char> = shown.chars().collect();
+                let at = col.min(chars.len());
+                let (before, after): (String, String) = (chars[..at].iter().collect(), chars[at..].iter().collect());
+                div()
+                    .id("memory-note-input")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(7.))
+                    .bg(rgb(t::PANEL))
+                    .border_1()
+                    .border_color(if focused { tint(t::ACCENT, 0x66) } else { ink(0x18) })
+                    .cursor_text()
+                    .track_focus(&self.note_focus)
+                    .on_key_down(cx.listener(Self::type_note))
+                    .child(
+                        text(11., FontWeight::NORMAL, rgb(t::INK))
+                            .flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .child(before)
+                            .when(focused, |d| d.child(div().w(px(1.5)).h(px(13.)).flex_none().bg(rgb(t::ACCENT))))
+                            .child(after),
+                    )
+                    .into_any_element()
+            }
+            _ => div().flex_1().min_w_0().child(text(11., FontWeight::NORMAL, rgb(t::INK_BODY)).child(n.text.clone())).into_any_element(),
+        };
+        let (badge_label, badge_color) = if n.approved { ("In use", t::TEAL_INK) } else { ("Pending", t::AMBER) };
+        div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .gap(px(12.))
+            .px(px(2.))
+            .py(px(9.))
+            .border_b_1()
+            .border_color(ink(0x10))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(dot(5., rgb(badge_color)))
+                    .child(mono(9., FontWeight::MEDIUM, rgb(badge_color)).w(px(44.)).flex_none().child(badge_label))
+                    .child(body),
+            )
+            .child(if editing {
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(10.))
+                    .child(link("memory-note-save", "Save", t::ACCENT).on_click(cx.listener(|this, _, window, cx| this.memory_note_save(window, cx))))
+                    .child(link("memory-note-cancel", "Cancel", t::INK_3).on_click(cx.listener(|this, _, window, cx| this.memory_note_cancel(window, cx))))
+            } else {
+                actions
+            })
     }
 
     fn building_blocks(&self, cx: &mut Context<Self>) -> Div {

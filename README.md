@@ -50,6 +50,16 @@ offered or used a tool is discarded. The agent pauses when a Claude usage window
 `AI_CLI_LIVE=1 go test ./internal/ai -run TestLiveLockdown -v` re-checks the lockdown
 against the real CLIs (a few requests on each plan).
 
+The agent also learns your taste. "Not for me" asks why (optional); an answer you rewrite before
+approving it and an employer's rejection or interview reply are noted too. After five new
+choices (or "Learn now" on Career Memory) the Primary model proposes at most three one-line
+notes, which wait under "What WorkCat learned" until you approve, edit, reject or delete them.
+Only approved notes are added to the scoring and answer-drafting prompts, as preferences that
+the prompt tells the model are never skills or facts; they never reach tailoring, so no CV
+line can come from them. Skip reasons and replies are treated as untrusted text: capped,
+flattened to one line and quoted as data. Answers to identity, link, pay, sponsorship and work
+authorization questions are never recorded.
+
 Development: `scripts/dev-env.sh start|serve|token` runs a second server against
 `career_dev` with canned AI answers. Settings are environment variables (`.env.example`).
 Server tests: `cd server && go test ./...` (storage tests need

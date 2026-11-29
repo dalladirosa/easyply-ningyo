@@ -17,6 +17,7 @@ import (
 	"github.com/dalladirosa/easyply-ningyo/server/internal/auth"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/config"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/events"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/feedback"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/httpx"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/secret"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
@@ -82,7 +83,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*App, error)
 
 	d := &Deps{Config: cfg, Log: log, DB: db, Box: box, Events: eventLog, Queue: queue,
 		Runner: runner, Router: router, Models: models}
-	for _, wire := range []func(*Deps) error{wireProfile, wirePipeline, wireApprovals, wireMail} {
+	for _, wire := range []func(*Deps) error{wireProfile, wirePipeline, wireApprovals, wireMail, wireFeedback} {
 		if err := wire(d); err != nil {
 			db.Close()
 			return nil, err
@@ -106,6 +107,7 @@ var periodic = []work.Periodic{
 	{Kind: "daily_report", Every: 24 * time.Hour},
 	{Kind: "sync_gmail", Every: 5 * time.Minute,
 		Users: `SELECT DISTINCT user_id::text AS id FROM email_connections WHERE enabled`},
+	{Kind: "distil_feedback", Every: time.Hour, Users: feedback.EligibleUsers()},
 }
 
 func (a *App) Close() { a.db.Close() }

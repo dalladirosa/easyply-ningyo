@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dalladirosa/easyply-ningyo/server/internal/apigen"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/apperr"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/feedback"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/httpx"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/jobs"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
@@ -85,14 +87,42 @@ func (s *service) move(w http.ResponseWriter, r *http.Request, u httpx.User) err
 	if !slices.Contains(manualStages, string(req.Status)) {
 		return apperr.Invalid("status must be one of %s", strings.Join(manualStages, ", "))
 	}
+	var reason string
+	if req.Reason != nil {
+		if req.Status != apigen.ApplicationStatus(jobs.Skipped) {
+			return apperr.Invalid("a reason goes only with status skipped")
+		}
+		if reason = strings.TrimSpace(*req.Reason); utf8.RuneCountInString(reason) > feedback.MaxReason {
+			return apperr.Invalid("reason is limited to %d characters", feedback.MaxReason)
+		}
+	}
 	ctx := r.Context()
 	err := s.change(ctx, u.ID, func(tx pgx.Tx) error {
-		return moveApplication(ctx, tx, u.ID, r.PathValue("id"), jobs.Status(req.Status))
+		return userMove(ctx, tx, u.ID, r.PathValue("id"), jobs.Status(req.Status), reason)
 	})
 	if err != nil {
 		return err
 	}
 	httpx.NoContent(w)
+	return nil
+}
+
+// userMove is a move the user chose, so it is also feedback: a skip (with the reason given) or
+// an employer's reply the user reports by hand. Moving a card to the stage it is in teaches nothing.
+func userMove(ctx context.Context, tx pgx.Tx, user, app string, status jobs.Status, reason string) error {
+	var prev jobs.Status
+	if err := tx.QueryRow(ctx, `SELECT status FROM applications WHERE id=$1 AND user_id=$2 FOR UPDATE`, app, user).Scan(&prev); err != nil {
+		return err
+	}
+	if err := moveApplication(ctx, tx, user, app, status); err != nil || prev == status {
+		return err
+	}
+	switch status {
+	case jobs.Skipped:
+		return feedback.RecordSkip(ctx, tx, user, app, reason)
+	case jobs.Rejected, jobs.Interview, jobs.Offer:
+		return feedback.RecordOutcome(ctx, tx, user, app, string(status))
+	}
 	return nil
 }
 
