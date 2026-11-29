@@ -26,40 +26,42 @@ OpenAI-compatible endpoint), several connected at once.
 
 1. **Foundation.** Menu bar app, tracker, Career Memory, Job Hunter, Agent Settings, local server. *Done.*
 2. **Use your own models.** Subscription providers, several at once. *Done.*
-3. **The core promise.** A tailored CV per job, checked against your facts, as a PDF you review.
-4. **Trust the inputs.** Review what a CV import extracts; CI on every PR; Gmail working in the installed server.
-5. **Learn from you.** Feedback memory: the agent learns from your skips and edits, and you approve each note.
+3. **The core promise.** A tailored CV per job, checked against your facts, as a PDF you review. *Done.*
+4. **Trust the inputs.** Review what a CV import extracts; CI on every PR; Gmail working in the installed server. *In review (#27, #24, #25).*
+5. **Learn from you.** Feedback memory: the agent learns from your skips and edits, and you approve each note. *In review (#28).*
 6. **Assisted apply.** Fill application forms in a separate browser with per-ATS playbooks (skills) and tools, behind approval gates.
 
 ## In progress
 
-- [ ] **Tailored CV per job** — [PR #23](https://github.com/dalladirosa/easyply-ningyo/pull/23), in review.
-  Prepare tailors a CV in Go (`server/internal/tailor`, ported from the Rust engine with its
-  tests, which is deleted): one tailor call, the never-invent check, one verifier call, stored in
-  `packages.cv` (or why it failed in `cv_error`). The application detail rechecks it against the
-  profile as it is now; `GET /v1/applications/{id}/cv.pdf` renders it with DM Sans embedded.
-  Review & Apply and the Tailor CV page show it: reworded and moved lines marked, gaps listed,
-  removed lines with why, Download PDF to ~/Downloads.
+Each item is one PR; they were branched together from `career-island`, so whichever merges
+second may need a rebase. #27 and #28 both add migration `00012`: renumber the later one.
+
+- [ ] **Review step for CV import** — [PR #27](https://github.com/dalladirosa/easyply-ningyo/pull/27).
+  Extraction stops at a review list (grouped by section, bullets under their role); duplicates
+  and deleted facts start rejected; Apply sends each decision, then applies only accepted ones.
+- [ ] **CI on `career-island`** — [PR #24](https://github.com/dalladirosa/easyply-ningyo/pull/24).
+  Linux job: gofmt, vet, Go tests with a Postgres service, the contract suite. macOS job:
+  `cargo check` and `cargo test`.
+- [ ] **Gmail in the installed server** — [PR #25](https://github.com/dalladirosa/easyply-ningyo/pull/25).
+  The installed server reads the Google OAuth client from the login Keychain
+  (`career-server google-client set`). Still needs your Google Cloud OAuth client (README,
+  "Connecting Gmail").
+- [ ] **Feedback memory** — [PR #28](https://github.com/dalladirosa/easyply-ningyo/pull/28).
+  Skip reasons, edited answers, replies and manual stage moves become signals; a distil task
+  proposes notes you approve in Career Memory; approved notes reach scoring and drafting,
+  never the CV check.
+- [ ] **Survive a reboot** — [PR #26](https://github.com/dalladirosa/easyply-ningyo/pull/26).
+  The server waits for Postgres with backoff instead of crash-looping, `/health` reports the
+  database, and the install script warns when Docker or OrbStack won't start at login. The real
+  reboot test is still yours (checklist in the PR).
+- [ ] **Finish the code review** — [PR #29](https://github.com/dalladirosa/easyply-ningyo/pull/29).
+  No per-user scoping gaps found; seven defects fixed (score cap, visa preference ignored, null
+  policy 500, foreign document ids in imports, oversize inputs, tombstone key on re-create,
+  deleted facts in form answers).
 
 ## Todo
 
-In priority order.
-
-1. **Review step for CV import.** Everything extracted is applied at once today. Show candidates
-   to accept or reject before applying (the server already supports per-candidate decisions).
-2. **CI on `career-island`.** None runs today (the workflow from #9 went to the old
-   `dalladirosa/ningyo` branch). GitHub Actions with a Postgres service: Go vet and tests, the
-   contract suite, `cargo check` and app tests.
-3. **Gmail in the installed server.** `scripts/install-local.sh` passes no
-   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, so connecting Gmail fails. Needs a Google Cloud
-   OAuth client; keep the secret in the Keychain, not the launch agent plist.
-4. **Feedback memory.** Learn from skip reasons, edits to drafted answers and replies; distil
-   short preference notes you approve; feed them into scoring and drafting.
-5. **Survive a reboot.** Confirm Docker Desktop opens at login and the launch agent recovers
-   once Postgres answers; test with a real reboot.
-6. **Finish the code review.** Read line by line the Go packages that only had a `user_id`
-   scan: `jobs` list and routes, `snapshot`, `evaluate`, profile facts/imports/preferences,
-   `approvals/answers.go`.
+Nothing queued; pick the next item from Later.
 
 Later:
 
@@ -82,6 +84,10 @@ Later:
 - Running the subscription CLIs headlessly for background work uses the user's own login; whether
   the providers allow this much automated use isn't confirmed.
 - The tailored CV has only run against the fixture model; no real model has tailored one yet.
+- No real reboot has been tested yet. This Mac runs OrbStack with `app.start_at_login` off, so
+  Postgres won't come back after a reboot until that's turned on
+  (`orbctl config set app.start_at_login true`).
+- Feedback memory has only run against the fixture model.
 
 ## Done
 
@@ -99,3 +105,4 @@ Later:
 | WorkCat menu bar icon with light/dark palettes | #20 |
 | Go server replaces the Rust server; Career Memory backed by it; launch agent, Keychain key and token bootstrap; OpenAPI contract and black-box suite; PDFKit text helper | #21 |
 | Claude and ChatGPT subscriptions as model providers: locked-down `claude -p` / `codex exec` runs, usage pause above 80% of a Claude window, several providers at once, floating model picker | #22 |
+| Tailored CV per job: Go port of the never-invent engine inside Prepare, `cv.pdf`, CV card in Review & Apply and on Tailor CV | #23 |
