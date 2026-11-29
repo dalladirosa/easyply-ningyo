@@ -166,6 +166,9 @@ pub struct StageEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetStatusRequest {
     pub status: ApplicationStatus,
+    /// Why the job was skipped (only with `Skipped`); feeds feedback memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// `POST /v1/applications` body: an application the user sent on their own, logged from the
@@ -331,6 +334,14 @@ pub struct ErrorDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skip_reason_is_sent_only_when_given() {
+        let plain = SetStatusRequest { status: ApplicationStatus::Skipped, reason: None };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"status":"skipped"}"#);
+        let why = SetStatusRequest { status: ApplicationStatus::Skipped, reason: Some("too much on-call".into()) };
+        assert_eq!(serde_json::to_string(&why).unwrap(), r#"{"status":"skipped","reason":"too much on-call"}"#);
+    }
 
     #[test]
     fn statuses_and_states_are_snake_case() {

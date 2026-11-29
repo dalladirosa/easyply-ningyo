@@ -211,6 +211,15 @@ func TestSyncClassifyRetry(t *testing.T) {
 	if notices != 1 || interviews != 1 || changes != 1 || irrelevant != 1 || stage != "interview" {
 		t.Fatalf("notices=%d interviews=%d changes=%d irrelevant=%d status=%s", notices, interviews, changes, irrelevant, stage)
 	}
+	var outcomes int
+	var detail string
+	err = db.QueryRow(ctx, `SELECT count(*), COALESCE(max(detail::text),'') FROM feedback_signals WHERE user_id=$1 AND kind='email_outcome'`, user).Scan(&outcomes, &detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcomes != 1 || !strings.Contains(detail, `"outcome": "interview"`) || strings.Contains(detail, "schedule") {
+		t.Fatalf("interview reply must leave one outcome signal without the email's text: %d %s", outcomes, detail)
+	}
 	if _, err := db.Exec(ctx, `UPDATE email_connections SET expires_at=now() WHERE id=$1`, conn); err != nil {
 		t.Fatal(err)
 	}

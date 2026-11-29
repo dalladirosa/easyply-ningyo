@@ -583,6 +583,27 @@ func (e FactKind) Valid() bool {
 	}
 }
 
+// Defines values for FeedbackNoteState.
+const (
+	FeedbackNoteStateApproved FeedbackNoteState = "approved"
+	FeedbackNoteStatePending  FeedbackNoteState = "pending"
+	FeedbackNoteStateRejected FeedbackNoteState = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackNoteState enum.
+func (e FeedbackNoteState) Valid() bool {
+	switch e {
+	case FeedbackNoteStateApproved:
+		return true
+	case FeedbackNoteStatePending:
+		return true
+	case FeedbackNoteStateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImportStatus.
 const (
 	ImportStatusApplied    ImportStatus = "applied"
@@ -1194,6 +1215,27 @@ type Facts struct {
 	Facts []FactDto `json:"facts"`
 }
 
+// FeedbackNote defines model for FeedbackNote.
+type FeedbackNote struct {
+	CreatedAt time.Time         `json:"created_at"`
+	ID        string            `json:"id"`
+	State     FeedbackNoteState `json:"state"`
+	Text      string            `json:"text"`
+}
+
+// FeedbackNoteState defines model for FeedbackNoteState.
+type FeedbackNoteState string
+
+// FeedbackNotes defines model for FeedbackNotes.
+type FeedbackNotes struct {
+	// DistilAfter New signals after which the agent distils on its own.
+	DistilAfter int `json:"distil_after"`
+
+	// NewSignals Signals not yet distilled.
+	NewSignals int            `json:"new_signals"`
+	Notes      []FeedbackNote `json:"notes"`
+}
+
 // GmailTicket defines model for GmailTicket.
 type GmailTicket struct {
 	URL string `json:"url"`
@@ -1526,6 +1568,8 @@ type RoleMetaInput struct {
 
 // SetStatusRequest defines model for SetStatusRequest.
 type SetStatusRequest struct {
+	// Reason Why the user skipped the job; only with status skipped, at most 300 characters after trimming. Feeds feedback memory.
+	Reason *string           `json:"reason"`
 	Status ApplicationStatus `json:"status"`
 }
 
@@ -1618,6 +1662,12 @@ type TombstoneRequest struct {
 type UpdateFactRequest struct {
 	RoleMeta *RoleMetaInput `json:"role_meta,omitempty"`
 	Text     *string        `json:"text"`
+}
+
+// UpdateFeedbackNoteRequest defines model for UpdateFeedbackNoteRequest.
+type UpdateFeedbackNoteRequest struct {
+	State *FeedbackNoteState `json:"state,omitempty"`
+	Text  *string            `json:"text,omitempty"`
 }
 
 // UpdateSourceRequest defines model for UpdateSourceRequest.
@@ -1743,6 +1793,9 @@ type ResolveApprovalJSONRequestBody = ResolveApprovalRequest
 
 // UploadDocumentMultipartRequestBody defines body for UploadDocument for multipart/form-data ContentType.
 type UploadDocumentMultipartRequestBody = DocumentUpload
+
+// UpdateFeedbackNoteJSONRequestBody defines body for UpdateFeedbackNote for application/json ContentType.
+type UpdateFeedbackNoteJSONRequestBody = UpdateFeedbackNoteRequest
 
 // StartImportJSONRequestBody defines body for StartImport for application/json ContentType.
 type StartImportJSONRequestBody = StartImportRequest

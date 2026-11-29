@@ -13,6 +13,7 @@ import (
 
 	"github.com/dalladirosa/easyply-ningyo/server/internal/ai"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/events"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/feedback"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/work"
 )
@@ -51,6 +52,8 @@ func parseAssessment(reply string) assessment {
 	return assessment{min(*score.Score, 100), *score.Eligible, score.Reasons}
 }
 
+const scoreSystem = `Score how well the profile fits the job requirements, 0-100. eligible=false only for hard blockers (wrong domain, no work auth, seniority far off). Return ONLY JSON: {"score":75,"eligible":true,"reasons":["..."]} — max 3 reasons, each <12 words.`
+
 func (s *Service) score(ctx context.Context, provider ai.Provider, user, title, company string, req requirements) (assessment, error) {
 	rows, err := s.db.Query(ctx, `SELECT kind,text FROM career_facts WHERE user_id=$1 AND deleted_at IS NULL AND kind IN ('summary','skill','role') ORDER BY section,id LIMIT 60`, user)
 	if err != nil {
@@ -78,8 +81,11 @@ func (s *Service) score(ctx context.Context, provider ai.Provider, user, title, 
 		return assessment{}, err
 	}
 	fmt.Fprintf(&prompt, "\n\nRole: %s at %s\nRequirements: %s", title, company, encoded)
-	const system = `Score how well the profile fits the job requirements, 0-100. eligible=false only for hard blockers (wrong domain, no work auth, seniority far off). Return ONLY JSON: {"score":75,"eligible":true,"reasons":["..."]} — max 3 reasons, each <12 words.`
-	c, err := provider.Complete(ctx, system, prompt.String())
+	system, input, err := feedback.Augment(ctx, s.db, user, scoreSystem, prompt.String())
+	if err != nil {
+		return assessment{}, err
+	}
+	c, err := provider.Complete(ctx, system, input)
 	if err != nil {
 		return assessment{}, err
 	}

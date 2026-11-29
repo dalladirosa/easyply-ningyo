@@ -87,13 +87,14 @@ impl Api {
             .map_err(|e| e.to_string())
     }
 
-    /// PATCH /v1/applications/{id} — the tracker's "Move Stage".
+    /// PATCH /v1/applications/{id} — the tracker's "Move Stage". `reason` goes with a skip.
     pub fn set_status(
         &self,
         id: uuid::Uuid,
         status: career_protocol::ApplicationStatus,
+        reason: Option<String>,
     ) -> Result<(), String> {
-        let body = career_protocol::SetStatusRequest { status };
+        let body = career_protocol::SetStatusRequest { status, reason };
         self.req("PATCH", &format!("/v1/applications/{id}"))
             .send_json(serde_json::to_value(body).map_err(|e| e.to_string())?)
             .map(|_| ())
@@ -202,6 +203,28 @@ impl Api {
     /// POST /v1/apply-sessions/{id}/abandon — release the submit lease.
     pub fn abandon(&self, session: &str) -> Result<(), String> {
         self.send("POST", &format!("/v1/apply-sessions/{session}/abandon"), None)
+    }
+
+    // ---- Feedback memory -------------------------------------------------------
+
+    /// GET /v1/feedback/notes — `{notes, new_signals, distil_after}`.
+    pub fn list_feedback_notes(&self) -> Result<Value, String> {
+        self.json("GET", "/v1/feedback/notes", None)
+    }
+
+    /// PATCH /v1/feedback/notes/{id} — `{state}` approves or rejects, `{text}` edits.
+    pub fn update_feedback_note(&self, id: &str, body: &Value) -> Result<(), String> {
+        self.send("PATCH", &format!("/v1/feedback/notes/{id}"), Some(body.clone()))
+    }
+
+    /// DELETE /v1/feedback/notes/{id}.
+    pub fn delete_feedback_note(&self, id: &str) -> Result<(), String> {
+        self.send("DELETE", &format!("/v1/feedback/notes/{id}"), None)
+    }
+
+    /// POST /v1/feedback/distil — learn from the new signals now; 409 when there are none.
+    pub fn distil_feedback(&self) -> Result<(), String> {
+        self.send("POST", "/v1/feedback/distil", None)
     }
 
     // ---- Agent Settings --------------------------------------------------------

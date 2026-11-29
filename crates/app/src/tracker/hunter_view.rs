@@ -70,10 +70,16 @@ pub(super) fn link(id: &'static str, label: impl Into<SharedString>, color: u32)
 }
 
 /// A one-line field drawn like the tracker's search: text, caret in accent, placeholder.
-fn line_field(edit: &TextEdit, focused: bool, placeholder: &str, cols: usize, size: f32, mono_text: bool) -> Div {
+fn line_field(edit: &TextEdit, focused: bool, placeholder: &str, cols: usize, size: f32, mono_text: bool, hint_focused: bool) -> Div {
     let base = |color| if mono_text { mono(size, FontWeight::MEDIUM, rgb(color)) } else { text(size, FontWeight::NORMAL, rgb(color)) };
-    if edit.text.is_empty() && !focused {
-        return text(size, FontWeight::NORMAL, rgb(t::INK_3)).child(placeholder.to_string());
+    if edit.text.is_empty() && (!focused || hint_focused) {
+        // A field that opens already focused still says what to type, caret first.
+        return text(size, FontWeight::NORMAL, rgb(t::INK_3))
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .when(focused, |d| d.child(div().w(px(1.5)).h(px(13.)).flex_none().bg(rgb(t::ACCENT))))
+            .child(placeholder.to_string());
     }
     let (shown, col) = single_line_window(&edit.text, edit.cursor, cols);
     let chars: Vec<char> = shown.chars().collect();
@@ -100,6 +106,7 @@ impl TrackerWindow {
             HuntField::Tag => ("hunt-tag", h.rules.as_ref().and_then(|r| r.tag.as_ref()).unwrap_or(&empty)),
             HuntField::WatchUrl => ("hunt-watch-url", h.watch_modal.as_ref().map_or(&empty, |m| &m.url)),
             HuntField::WatchTag => ("hunt-watch-tag", h.watch_modal.as_ref().and_then(|m| m.tag.as_ref()).unwrap_or(&empty)),
+            HuntField::Reason => ("hunt-skip-reason", h.skip.as_ref().unwrap_or(&empty)),
         };
         let handle = h.focus_of(field);
         let focused = handle.is_focused(window);
@@ -119,10 +126,10 @@ impl TrackerWindow {
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| this.hunt_type(field, e, window, cx)))
-            .child(div().flex_1().min_w_0().overflow_hidden().child(line_field(&edit, focused, placeholder, cols, size, is_mono)))
+            .child(div().flex_1().min_w_0().overflow_hidden().child(line_field(&edit, focused, placeholder, cols, size, is_mono, field == HuntField::Reason)))
             .map(|d| {
                 // The answer and URL lines sit inside boxes their callers draw.
-                if matches!(field, HuntField::Answer | HuntField::Url | HuntField::WatchUrl) {
+                if matches!(field, HuntField::Answer | HuntField::Url | HuntField::WatchUrl | HuntField::Reason) {
                     d
                 } else {
                     d.px(px(12.)).py(px(9.)).rounded(px(8.)).bg(rgb(t::PANEL)).border_1().border_color(if focused { tint(t::ACCENT, 0x66) } else { ink(0x16) })
@@ -134,6 +141,8 @@ impl TrackerWindow {
         let note = self.hunter.note.as_ref().map(|(ok, msg)| {
             text(9.5, FontWeight::MEDIUM, rgb(if *ok { t::TEAL_INK } else { t::RED })).truncate().child(msg.clone())
         });
+        // With a result to show, the guardrail pill and sync label shrink to make room for it.
+        let roomy = note.is_none();
         let synced = self.hunter.synced_at.map_or("Sync".to_string(), |at| ago(at, Utc::now()));
         div()
             .h(px(54.))
@@ -170,7 +179,7 @@ impl TrackerWindow {
                             .cursor_pointer()
                             .hover(|s| s.bg(tint(t::TEAL, 0x22)))
                             .child(icon("icons/lucide/shield-check.svg", 10., t::TEAL_INK))
-                            .child(mono(8.5, FontWeight::SEMIBOLD, rgb(t::TEAL_INK)).child("Manual Approval · Agent Settings →"))
+                            .child(mono(8.5, FontWeight::SEMIBOLD, rgb(t::TEAL_INK)).child(if roomy { "Manual Approval · Agent Settings →" } else { "Manual Approval" }))
                             .on_click(cx.listener(|this, _, window, cx| this.cfg_show(super::agent::CfgTab::General, window, cx)))
                     }))
                     .child(
@@ -186,7 +195,7 @@ impl TrackerWindow {
                             .cursor_pointer()
                             .hover(|s| s.bg(ink(0x08)))
                             .child(icon("icons/lucide/refresh-cw.svg", 10., t::INK_3))
-                            .child(mono(8.5, FontWeight::MEDIUM, rgb(t::INK_3)).child(synced))
+                            .children(roomy.then(|| mono(8.5, FontWeight::MEDIUM, rgb(t::INK_3)).child(synced)))
                             .on_click(cx.listener(|this, _, _, cx| this.hunt_sweep(cx))),
                     )
                     .child(div().flex_1().min_w_0().children(note)),
