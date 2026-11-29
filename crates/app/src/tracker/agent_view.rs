@@ -288,12 +288,28 @@ impl TrackerWindow {
 
     fn cfg_provider_row(&self, kind: ModalKind, cx: &mut Context<Self>) -> Div {
         let d = &self.agent.data;
-        let saved = kind.provider().and_then(|p| provider(d, p));
+        let saved = provider(d, kind.provider());
         let on = saved.is_some();
         let count = saved.and_then(|p| p["models"].as_array()).map_or(0, Vec::len);
         let (title, badge, sub, badge_tint): (&str, String, String, u32) = match kind {
-            ModalKind::ClaudeBridge => ("Claude Bridge", "Claude Code login".into(), "Route through your local Claude Code session (claude /login)  ·  Not available yet".into(), t::INK),
-            ModalKind::ChatGpt => ("OpenAI (ChatGPT Subscription)", "OAuth".into(), "Sign in with ChatGPT Plus / Pro instead of API billing  ·  Not available yet".into(), t::INK),
+            ModalKind::ClaudeBridge => (
+                "Claude Bridge",
+                "Claude Code login".into(),
+                match saved {
+                    Some(p) => format!("Your Claude plan, via claude on this Mac  ·  {}", pinned_names(p)),
+                    None => "Use your Claude Pro / Max plan through your local Claude Code login (claude /login)".into(),
+                },
+                t::INK,
+            ),
+            ModalKind::ChatGpt => (
+                "OpenAI (ChatGPT Subscription)",
+                "Codex login".into(),
+                match saved {
+                    Some(p) => format!("Your ChatGPT plan, via codex on this Mac  ·  {}", pinned_names(p)),
+                    None => "Use your ChatGPT Plus / Pro plan through your local Codex login (codex login)".into(),
+                },
+                t::INK,
+            ),
             ModalKind::CommandCode => (
                 "Command Code",
                 "Multi-Model".into(),
@@ -322,7 +338,6 @@ impl TrackerWindow {
         let status = match (on, kind) {
             (true, ModalKind::CommandCode) => Some(mono(9., FontWeight::SEMIBOLD, rgb(t::TEAL_INK)).child(format!("{count} models"))),
             (true, _) => Some(mono(9., FontWeight::SEMIBOLD, rgb(t::TEAL_INK)).child("Connected")),
-            (false, ModalKind::ClaudeBridge | ModalKind::ChatGpt) => Some(mono(9., FontWeight::SEMIBOLD, rgb(t::INK_3)).child("Soon")),
             _ => None,
         };
         let action = ghost(action_id, if on { "Manage →" } else { "Connect →" })
@@ -469,6 +484,8 @@ impl TrackerWindow {
             .filter_map(|p| match p["provider"].as_str() {
                 Some("commandcode") => Some("Command Code"),
                 Some("custom") => Some("Custom endpoint"),
+                Some("claude") => Some("Claude Bridge"),
+                Some("codex") => Some("ChatGPT"),
                 _ => None,
             })
             .collect();

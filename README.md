@@ -38,7 +38,15 @@ The launch agent (`com.career-island.server`) starts at login and keeps running 
 is quit. It uses the `careerisland` database, keeps its encryption key in the login keychain
 (`career-island` / `encryption-key`) and logs to `~/Library/Logs/career-island/server.log`.
 Connect a model provider in Agent Settings (⌘,) before importing a CV: the server has no
-default model, so nothing is extracted or scored until you do.
+default model, so nothing is extracted or scored until you do. Besides API-key gateways
+(Command Code, any OpenAI-compatible endpoint), it can use the plans you already pay for:
+Claude Bridge runs your signed-in Claude Code (`claude -p`) and ChatGPT runs your signed-in
+Codex (`codex exec`). Both run with every tool, plugin and MCP server off, in an empty
+temporary folder with a scrubbed environment, so text from job postings and emails can't
+make them read files or run commands; each run's event stream is checked, and a run that
+offered or used a tool is discarded. The agent pauses when a Claude usage window passes 80%.
+`AI_CLI_LIVE=1 go test ./internal/ai -run TestLiveLockdown -v` re-checks the lockdown
+against the real CLIs (a few requests on each plan).
 
 Development: `scripts/dev-env.sh start|serve|token` runs a second server against
 `career_dev` with canned AI answers. Settings are environment variables (`.env.example`).
@@ -66,6 +74,7 @@ store is created.
   keep it open (for Macs where the notch hides the icon).
 - `CAREER_ISLAND_OPEN_TRACKER=1`: open the tracker window at start-up.
 - `CAREER_ISLAND_OPEN_MEMORY=1`: open the window on Career Memory at start-up.
+- `CAREER_ISLAND_OPEN_AGENT=1`: open the window on Agent Settings at start-up.
 - `CAREER_ISLAND_OPEN_QUICK_LOG=1`: open the Quick Log form at start-up.
 - `CAREER_ISLAND_DEMO=1`: load the fictional demo snapshot (see `crates/app/assets/demo/`).
 
@@ -102,4 +111,5 @@ Stop a dev instance with `pkill -x career-island`.
 - Answers such as salary are stored unencrypted in the local SQLite file (0600 inside a 0700
   directory).
 - `CAREER_ISLAND_TRAY_STATE`, `CAREER_ISLAND_AUTO_OPEN`, `CAREER_ISLAND_OPEN_TRACKER`,
-  `CAREER_ISLAND_OPEN_MEMORY` and `CAREER_ISLAND_OPEN_QUICK_LOG` are for development.
+  `CAREER_ISLAND_OPEN_MEMORY`, `CAREER_ISLAND_OPEN_AGENT` and `CAREER_ISLAND_OPEN_QUICK_LOG`
+  are for development.
