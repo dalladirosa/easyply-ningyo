@@ -2,7 +2,9 @@ package contract
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +45,99 @@ func TestProfileImportDecisionsAndMigrationTombstones(t *testing.T) {
 		t.Fatalf("tombstoned or rejected fact imported: %v", facts)
 	}
 	call(t, u, "POST", path+"/apply", nil).expect(t, 409, "cannot reapply")
+}
+
+// The review step: decisions can change until apply, apply keeps only accepted candidates (a
+// pending one counts as accepted), and the server flags candidates apply would skip.
+func TestProfileImportReviewHonoursDecisions(t *testing.T) {
+	t.Parallel()
+	u := newUser(t, "profile-review-step")
+	call(t, u, "POST", "/v1/profile/facts", map[string]any{"kind": "skill", "text": "Rust"}).expect(t, 201, "existing skill")
+	gone := call(t, u, "POST", "/v1/profile/facts", map[string]any{"kind": "skill", "text": "Postgres"}).expect(t, 201, "skill to remove")
+	call(t, u, "DELETE", fmt.Sprintf("/v1/profile/facts/%v", get(gone.body, "fact", "id")), nil).expect(t, 204, "remove skill")
+
+	start := call(t, u, "POST", "/v1/imports", map[string]any{"document_ids": []string{}}).expect(t, 202, "start review")
+	path := "/v1/imports/" + str(start.body, "import", "id")
+	var candidates []any
+	waitFor(t, "extraction before review", func() (bool, any) {
+		r := call(t, u, "GET", path, nil).expect(t, 200, "fetch import")
+		candidates = list(r.body, "import", "candidates")
+		return str(r.body, "import", "status") == "extracted", r.body
+	})
+	var order []string
+	for _, c := range candidates {
+		order = append(order, str(c, "kind")+":"+str(c, "text"))
+		if str(c, "decision") != "pending" {
+			t.Fatalf("fresh candidate is decided: %v", c)
+		}
+		want := map[string]string{"Rust": "duplicate", "Postgres": "removed"}[str(c, "text")]
+		if str(c, "skip_reason") != want {
+			t.Fatalf("skip_reason of %q = %q, want %q", str(c, "text"), str(c, "skip_reason"), want)
+		}
+	}
+	// The extractor's order is kept: a role is followed by its bullet.
+	if want := "summary:Fixture summary"; !strings.HasPrefix(order[0], want) || order[3] != "role:Senior Engineer" || order[4] != "bullet:Shipped the fixture pipeline" {
+		t.Fatalf("candidate order: %v", order)
+	}
+	decide := func(text, decision string, status int) {
+		t.Helper()
+		call(t, u, "PATCH", path+"/candidates/"+str(find(candidates, "text", text), "id"), map[string]string{"decision": decision}).expect(t, status, "decide "+text)
+	}
+	call(t, u, "PATCH", path+"/candidates/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", map[string]string{"decision": "accept"}).expect(t, 404, "unknown candidate")
+	for _, c := range candidates {
+		if str(c, "kind") == "summary" {
+			call(t, u, "PATCH", path+"/candidates/"+str(c, "id"), map[string]string{"decision": "reject"}).expect(t, 204, "reject summary")
+		}
+	}
+	decide("Senior Engineer", "reject", 204)
+	decide("Senior Engineer", "accept", 204) // a decision can be changed before apply
+	decide("Rust", "accept", 204)
+	if r := call(t, u, "GET", path, nil).expect(t, 200, "still reviewing"); str(r.body, "import", "status") != "extracted" {
+		t.Fatalf("the bullet and Postgres are pending, expected extracted: %s", r.raw)
+	}
+	// The pending bullet is applied with the accepted role; the duplicate Rust, removed Postgres and rejected summary are not.
+	applied := call(t, u, "POST", path+"/apply", nil).expect(t, 200, "apply")
+	if get(applied.body, "applied") != float64(2) {
+		t.Fatalf("applied count: %s", applied.raw)
+	}
+	facts := list(call(t, u, "GET", "/v1/profile/facts", nil).expect(t, 200, "facts").body, "facts")
+	for _, f := range facts {
+		if str(f, "kind") == "summary" {
+			t.Fatalf("rejected summary became a fact: %v", f)
+		}
+	}
+	if find(facts, "text", "Senior Engineer") == nil || find(facts, "text", "Shipped the fixture pipeline") == nil || find(facts, "text", "Postgres") != nil {
+		t.Fatalf("facts after apply: %v", facts)
+	}
+	decide("Senior Engineer", "reject", 409)
+	for _, c := range list(call(t, u, "GET", path, nil).expect(t, 200, "applied").body, "import", "candidates") {
+		if get(c, "skip_reason") != nil {
+			t.Fatalf("applied import still flags candidates: %v", c)
+		}
+	}
+}
+
+// Rejecting everything is a valid review: nothing is applied.
+func TestProfileImportRejectAll(t *testing.T) {
+	t.Parallel()
+	u := newUser(t, "profile-reject-all")
+	start := call(t, u, "POST", "/v1/imports", map[string]any{"document_ids": []string{}}).expect(t, 202, "start review")
+	path := "/v1/imports/" + str(start.body, "import", "id")
+	var candidates []any
+	waitFor(t, "extraction before review", func() (bool, any) {
+		r := call(t, u, "GET", path, nil).expect(t, 200, "fetch import")
+		candidates = list(r.body, "import", "candidates")
+		return str(r.body, "import", "status") == "extracted", r.body
+	})
+	for _, c := range candidates {
+		call(t, u, "PATCH", path+"/candidates/"+str(c, "id"), map[string]string{"decision": "reject"}).expect(t, 204, "reject")
+	}
+	if got := call(t, u, "POST", path+"/apply", nil).expect(t, 200, "apply nothing").body; get(got, "applied") != float64(0) {
+		t.Fatalf("applied after rejecting everything: %v", got)
+	}
+	if facts := list(call(t, u, "GET", "/v1/profile/facts", nil).expect(t, 200, "facts").body, "facts"); len(facts) != 0 {
+		t.Fatalf("facts after rejecting everything: %v", facts)
+	}
 }
 
 func TestProfilePreferencesRoundTrip(t *testing.T) {
@@ -108,4 +203,15 @@ func TestProfileFailedImportAndDocumentOwnership(t *testing.T) {
 		return true, nil
 	})
 	call(t, u, "POST", path+"/apply", nil).expect(t, 409, "cannot apply failed import")
+}
+
+// An import batch may only read the caller's own documents, and a fact too long for its
+// unique key is a 422 rather than a 500.
+func TestProfileImportRejectsForeignDocumentsAndOversizeFacts(t *testing.T) {
+	t.Parallel()
+	u, other := newUser(t, "import-own"), newUser(t, "import-foreign")
+	foreign := str(upload(t, other, "cv.txt", "text/plain", []byte("Foreign CV "+randHex(t))).expect(t, 201, "upload").body, "document", "id")
+	call(t, u, "POST", "/v1/imports", map[string]any{"document_ids": []string{foreign}}).expect(t, 422, "foreign document")
+	call(t, u, "POST", "/v1/imports", map[string]any{"document_ids": []string{"not-a-uuid"}}).expect(t, 422, "malformed document id")
+	call(t, u, "POST", "/v1/profile/facts", map[string]any{"kind": "skill", "text": strings.Repeat("go ", 1200)}).expect(t, 422, "oversize fact")
 }

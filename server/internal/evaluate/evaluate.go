@@ -49,7 +49,7 @@ func parseAssessment(reply string) assessment {
 	if score.Reasons == nil {
 		score.Reasons = []string{}
 	}
-	return assessment{*score.Score, *score.Eligible, score.Reasons}
+	return assessment{min(*score.Score, 100), *score.Eligible, score.Reasons}
 }
 
 const scoreSystem = `Score how well the profile fits the job requirements, 0-100. eligible=false only for hard blockers (wrong domain, no work auth, seniority far off). Return ONLY JSON: {"score":75,"eligible":true,"reasons":["..."]} — max 3 reasons, each <12 words.`
@@ -149,7 +149,7 @@ func (s *Service) Run(ctx context.Context, t *work.Task) error {
 	err = store.InTx(ctx, s.db, func(tx pgx.Tx) error {
 		var exclusions []string
 		var visa, prepare bool
-		err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(exclusions)='array' THEN exclusions ELSE '[]' END)), COALESCE(policy->'visa_needed'='true'::jsonb,false), COALESCE(policy->>'autonomy'='prepare',false) FROM preferences WHERE user_id=$1`, t.UserID).Scan(&exclusions, &visa, &prepare)
+		err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(exclusions)='array' THEN exclusions ELSE '[]' END)), COALESCE(visa_needed,false) OR COALESCE(policy->'visa_needed'='true'::jsonb,false), COALESCE(policy->>'autonomy'='prepare',false) FROM preferences WHERE user_id=$1`, t.UserID).Scan(&exclusions, &visa, &prepare)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}

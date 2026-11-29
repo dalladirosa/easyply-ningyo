@@ -236,12 +236,16 @@ pub struct CandidateDto {
     pub match_key: String,
     /// `pending` | `accept` | `reject`
     pub decision: String,
+    /// While the import awaits review: `duplicate` (the profile already has it) or `removed`
+    /// (the user deleted it before) when apply would skip the candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImportBatchDto {
     pub id: String,
-    /// `pending` | `extracted` | `reviewed` | `applied` | `failed`
+    /// `pending` | `extracting` | `extracted` | `reviewed` | `applied` | `failed`
     pub status: String,
     pub candidates: Vec<CandidateDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

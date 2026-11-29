@@ -10,10 +10,16 @@ paths:
     get:
       operationId: health
       summary: 'Check server health'
+      description: 'Healthy means the server is up and Postgres answers.'
       security: []
       responses:
         '200':
           description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: Postgres is not answering
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Health'}
@@ -685,7 +691,8 @@ paths:
       - {$ref: '#/components/parameters/CandidateId'}
     patch:
       operationId: decideCandidate
-      summary: 'Accept or reject a pending candidate'
+      summary: 'Accept or reject a candidate until the import is applied'
+      description: 'Sets the decision, replacing an earlier one. Fails with 409 once the import has been applied or while it is still extracting.'
       requestBody:
         required: true
         content:
@@ -695,6 +702,8 @@ paths:
         '204':
           description: 'No content'
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/Validation'}
         '500': {$ref: '#/components/responses/Internal'}
   /v1/imports/{id}/apply:
@@ -702,7 +711,7 @@ paths:
       - {$ref: '#/components/parameters/ResourceId'}
     post:
       operationId: applyImport
-      summary: 'Apply accepted candidates, including those still pending'
+      summary: 'Apply accepted candidates; rejected ones are dropped and pending ones count as accepted'
       responses:
         '200':
           description: Success
@@ -996,7 +1005,7 @@ components:
       additionalProperties: false
       required: [ok]
       properties:
-        ok: {type: boolean, enum: [true]}
+        ok: {type: boolean}
     Metrics:
       type: object
       additionalProperties: false
@@ -1730,6 +1739,10 @@ components:
         role_meta: {$ref: '#/components/schemas/RoleMeta'}
         match_key: {type: string}
         decision: {$ref: '#/components/schemas/CandidateDecision'}
+        skip_reason:
+          type: string
+          enum: [duplicate, removed]
+          description: 'Set while the import awaits review when apply would skip this candidate: duplicate = the profile already has the fact; removed = the user deleted it before, so imports never bring it back. Absent otherwise.'
     ImportStatus: {type: string, enum: [pending, extracting, extracted, reviewed, applied, failed]}
     ImportBatchDto:
       type: object

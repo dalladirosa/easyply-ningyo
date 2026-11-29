@@ -11,6 +11,9 @@ import (
 	"strconv"
 )
 
+// maxFactKey keeps a fact's match key within what the unique (user_id, match_key) index can hold.
+const maxFactKey = 2000
+
 const factColumns = `id, section, kind, text, role_meta, source, user_owned, differs, answers`
 
 func scanFact(row pgx.Row) (apigen.FactDto, error) {
@@ -62,10 +65,13 @@ func (s *service) createFact(w http.ResponseWriter, r *http.Request, u httpx.Use
 		meta = apigen.RoleMeta(*body.RoleMeta)
 	}
 	key := factkey.MatchKey(string(body.Kind), *body.Text, meta.Org)
+	if len(key) > maxFactKey {
+		return apperr.Invalid("text is too long")
+	}
 	f, err := scanFact(s.db.QueryRow(r.Context(), `INSERT INTO career_facts
  (user_id,section,kind,text,role_meta,source,user_owned,differs,answers,match_key)
  VALUES ($1,$2,$3,$4,$5,COALESCE($6,'user'),true,false,$7,$8)
- ON CONFLICT (user_id,match_key) DO UPDATE SET text=EXCLUDED.text,role_meta=EXCLUDED.role_meta,deleted_at=NULL,
+ON CONFLICT (user_id,match_key) DO UPDATE SET text=EXCLUDED.text,role_meta=EXCLUDED.role_meta,deleted_at=NULL,tombstone_key=NULL,
  differs=career_facts.user_owned AND career_facts.text<>EXCLUDED.text RETURNING `+factColumns,
 		u.ID, factkey.Section(string(body.Kind)), body.Kind, *body.Text, meta, body.Source, body.Answers, key))
 	if err != nil {

@@ -22,6 +22,7 @@ func TestScoringDecision(t *testing.T) {
 		{"hard blocker", `{"score":90,"eligible":false}`, nil, false, "skipped", 20},
 		{"exclusion", `{"score":90,"eligible":true}`, []string{"ON-CALL"}, false, "skipped", 20},
 		{"visa", `{"score":10,"eligible":true}`, nil, true, "skipped", 10},
+		{"score above 100 is capped", `{"score":250,"eligible":true}`, nil, false, "shortlisted", 100},
 		{"malformed", "no JSON", nil, false, "evaluated", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

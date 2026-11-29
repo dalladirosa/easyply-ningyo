@@ -2,8 +2,9 @@
 //! page, and the Career Memory page's studio column ("Ultra-Minimal Editorial Studio": base
 //! CV strip, career story, verified building blocks).
 
+use career_protocol::facts::FactKind;
 use super::hunter_view::link;
-use super::memory::{story_lines, Block, Note, StoryLine, StorySave};
+use super::memory::{story_lines, Block, ImportReview, Note, ReviewItem, ReviewRow, StoryLine, StorySave};
 use super::model::Nav;
 use super::theme::{self as t, ink, tint};
 use super::view::{dot, icon, mono, page_header, text};
@@ -123,6 +124,81 @@ fn block_row(b: &Block, cx: &mut Context<TrackerWindow>) -> Div {
                             .child("Remove"),
                     )
                 }),
+        )
+}
+
+/// One candidate: its text, what it is, and Accept / Reject.
+fn review_row(idx: usize, item: &ReviewItem, nested: bool, cx: &mut Context<TrackerWindow>) -> Div {
+    let accepted = item.accept;
+    let pill = |id: &'static str, label: &'static str, on: bool, tone: u32| {
+        let pill = div()
+            .id((id, idx))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(6.))
+            .child(mono(9., FontWeight::SEMIBOLD, rgb(if on { t::SURFACE } else { t::INK_2 })).child(label));
+        match item.skip {
+            // The server would skip it: nothing to choose.
+            Some(_) => pill.opacity(0.4),
+            None => pill
+                .cursor_pointer()
+                .when(on, |d| d.bg(rgb(tone)))
+                .when(!on, |d| d.bg(ink(0x0c)).hover(|s| s.bg(ink(0x18)))),
+        }
+    };
+    let role = item.kind == FactKind::Role;
+    let detail = match (&item.org, &item.dates) {
+        _ if !role => None,
+        (Some(org), Some(dates)) => Some(format!("{org} · {dates}")),
+        (Some(org), None) => Some(org.clone()),
+        (None, Some(dates)) => Some(dates.clone()),
+        (None, None) => None,
+    };
+    div()
+        .flex()
+        .justify_between()
+        .items_center()
+        .gap(px(12.))
+        .py(px(7.))
+        .pl(px(if nested { 22. } else { 2. }))
+        .pr(px(2.))
+        .border_b_1()
+        .border_color(ink(0x10))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(10.))
+                .child(dot(5., rgb(if accepted { t::TEAL } else { t::INK_3 })))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            text(11., if role { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }, rgb(if accepted { t::INK_BODY } else { t::INK_3 }))
+                                .when(!accepted, |d| d.line_through())
+                                .child(item.text.clone()),
+                        )
+                        .children(detail.map(|d| text(9.5, FontWeight::NORMAL, rgb(t::INK_3)).truncate().child(d))),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .children(item.skip.map(|s| mono(9., FontWeight::MEDIUM, rgb(t::AMBER)).child(s.label())))
+                .child(pill("review-accept", "Accept", accepted, t::TEAL_INK).when(item.skip.is_none(), |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| this.memory_decide(idx, true, cx)))
+                }))
+                .child(pill("review-reject", "Reject", !accepted, t::RED).when(item.skip.is_none(), |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| this.memory_decide(idx, false, cx)))
+                })),
         )
 }
 
@@ -331,11 +407,90 @@ impl TrackerWindow {
                     .flex_col()
                     .gap(px(20.))
                     .p(px(20.))
+                    .children(self.memory_sync.review.as_ref().map(|review| self.review_panel(review, cx)))
                     .child(self.cv_strip(cx))
                     .child(self.story_editor(window, cx))
                     .child(self.building_blocks(cx))
                     .child(self.preference_notes(window, cx)),
             )
+    }
+
+    /// The candidates a CV import found, each to accept or reject before anything is added.
+    fn review_panel(&self, review: &ImportReview, cx: &mut Context<Self>) -> Div {
+        let busy = self.memory_sync.busy;
+        let total = review.items.len();
+        let button = |id: &'static str, label: &'static str, primary: bool| {
+            let b = div()
+                .id(id)
+                .px(px(11.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .when(busy, |d| d.opacity(0.5))
+                .when(!busy, |d| d.cursor_pointer())
+                .child(text(10.5, FontWeight::SEMIBOLD, rgb(if primary { t::SURFACE } else { t::INK })).child(label));
+            if primary {
+                b.bg(rgb(t::INK))
+            } else {
+                b.bg(rgb(t::PANEL)).border_1().border_color(ink(0x18))
+            }
+        };
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(14.))
+            .rounded(px(11.))
+            .bg(rgb(t::PANEL))
+            .border_1()
+            .border_color(tint(t::ACCENT, 0x40))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(12.))
+                    .pb(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .min_w_0()
+                            .child(eyebrow("REVIEW WHAT WAS FOUND IN YOUR CV", t::ACCENT))
+                            .child(
+                                text(10.5, FontWeight::NORMAL, rgb(t::INK_2)).truncate().child(format!(
+                                    "{} · {} of {} will be added to Career Memory",
+                                    review.file,
+                                    review.accepted(),
+                                    total
+                                )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                button("review-cancel", "Cancel", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.memory_cancel_review(cx))),
+                            )
+                            .child(
+                                button("review-accept-all", "Accept all", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.memory_accept_all(cx))),
+                            )
+                            .child(
+                                button("review-apply", if busy { "Applying…" } else { "Apply" }, true)
+                                    .on_click(cx.listener(|this, _, _, cx| this.memory_apply_review(cx))),
+                            ),
+                    ),
+            )
+            .children(review.rows().into_iter().map(|row| match row {
+                ReviewRow::Heading(label) => div().pt(px(10.)).pb(px(4.)).child(eyebrow(label, t::INK_3)),
+                ReviewRow::Item { idx, nested } => review_row(idx, &review.items[idx], nested, cx),
+            }))
     }
 
     fn cv_strip(&self, cx: &mut Context<Self>) -> Div {

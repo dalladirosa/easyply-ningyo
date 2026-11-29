@@ -91,7 +91,7 @@ func answerFromFacts(field, category string, facts []fact) *string {
 // draftAnswers prefers facts, then saved answers (even for sensitive categories).
 // Only unanswered required fields reach the model; failed completions leave an ask.
 func (s *service) draftAnswers(ctx context.Context, user string, fields []question) ([]apigen.PackageAnswer, error) {
-	rows, err := s.db.Query(ctx, `SELECT kind,text FROM career_facts WHERE user_id=$1 AND tombstone_key IS NULL`, user)
+	rows, err := s.db.Query(ctx, `SELECT kind,text FROM career_facts WHERE user_id=$1 AND deleted_at IS NULL`, user)
 	if err != nil {
 		return nil, err
 	}
