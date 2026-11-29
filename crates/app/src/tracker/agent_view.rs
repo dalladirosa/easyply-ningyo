@@ -7,7 +7,7 @@ use super::hunter_view::{link, primary};
 use super::theme::{self as t, ink, tint};
 use super::view::{dot, icon, mono, page_header, text};
 use super::{Page, TrackerWindow};
-use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, KeyDownEvent, SharedString, Stateful, Window};
+use gpui::{deferred, div, prelude::*, px, relative, rgb, Context, Div, FontWeight, KeyDownEvent, SharedString, Stateful, Window};
 use serde_json::Value;
 
 fn eyebrow(label: impl Into<SharedString>, color: u32) -> Div {
@@ -381,12 +381,15 @@ impl TrackerWindow {
 
     fn cfg_providers(&self, cx: &mut Context<Self>) -> Div {
         let active = self.agent.data["providers"].as_array().map_or(0, Vec::len);
+        // The dropdown floats over the provider list under its half of the routing panel
+        // instead of pushing the page down: drawn last, and it takes the clicks under it.
         let picker = self.agent.picker.map(|route| {
-            div()
-                .flex()
-                .gap(px(18.))
-                .child(div().flex_1().when(route == Route::Primary, |d| d.child(self.cfg_picker(route, cx))))
-                .child(div().flex_1().when(route == Route::Scout, |d| d.child(self.cfg_picker(route, cx))))
+            let menu = div().absolute().top(relative(1.)).mt(px(6.)).w(relative(0.5)).occlude();
+            let menu = match route {
+                Route::Primary => menu.left_0().pr(px(9.)),
+                Route::Scout => menu.right_0().pl(px(9.)),
+            };
+            deferred(menu.child(self.cfg_picker(route, cx))).with_priority(1)
         });
         div()
             .flex()
@@ -400,6 +403,7 @@ impl TrackerWindow {
                     .child(eyebrow("ACTIVE MODEL ROUTING", t::TEAL_INK))
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .items_center()
                             .gap(px(18.))
@@ -411,9 +415,9 @@ impl TrackerWindow {
                             .border_color(ink(0x14))
                             .child(self.cfg_route(Route::Primary, cx))
                             .child(div().w(px(1.)).h(px(34.)).flex_none().bg(ink(0x18)))
-                            .child(self.cfg_route(Route::Scout, cx)),
-                    )
-                    .children(picker),
+                            .child(self.cfg_route(Route::Scout, cx))
+                            .children(picker),
+                    ),
             )
             .child(
                 div()
