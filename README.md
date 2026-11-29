@@ -58,6 +58,12 @@ suite, which also checks every request and response against `api/openapi.yaml`:
 `scripts/contract-test.sh`. After changing the spec, regenerate the Go models with
 `cd server && go generate ./internal/apigen`.
 
+CI (`.github/workflows/ci.yml`) runs on pull requests to and pushes on `career-island`: a Linux
+job with a Postgres service (gofmt, `go vet`, `go test ./...`, and the contract suite, which
+uses `psql` through `CONTRACT_ADMIN_URL` instead of docker), and a macOS job (`cargo check
+--workspace --all-targets`, `cargo test --workspace`). Tests that need the Swift PDF helper skip
+on Linux. Superseded runs on the same branch are cancelled.
+
 ## Where the data lives
 
 `~/Library/Application Support/career-island/career-island.sqlite3`, with `career-island.lock`
