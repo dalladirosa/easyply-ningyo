@@ -48,7 +48,7 @@ func parseAssessment(reply string) assessment {
 	if score.Reasons == nil {
 		score.Reasons = []string{}
 	}
-	return assessment{*score.Score, *score.Eligible, score.Reasons}
+	return assessment{min(*score.Score, 100), *score.Eligible, score.Reasons}
 }
 
 func (s *Service) score(ctx context.Context, provider ai.Provider, user, title, company string, req requirements) (assessment, error) {
@@ -143,7 +143,7 @@ func (s *Service) Run(ctx context.Context, t *work.Task) error {
 	err = store.InTx(ctx, s.db, func(tx pgx.Tx) error {
 		var exclusions []string
 		var visa, prepare bool
-		err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(exclusions)='array' THEN exclusions ELSE '[]' END)), COALESCE(policy->'visa_needed'='true'::jsonb,false), COALESCE(policy->>'autonomy'='prepare',false) FROM preferences WHERE user_id=$1`, t.UserID).Scan(&exclusions, &visa, &prepare)
+		err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(exclusions)='array' THEN exclusions ELSE '[]' END)), COALESCE(visa_needed,false) OR COALESCE(policy->'visa_needed'='true'::jsonb,false), COALESCE(policy->>'autonomy'='prepare',false) FROM preferences WHERE user_id=$1`, t.UserID).Scan(&exclusions, &visa, &prepare)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}

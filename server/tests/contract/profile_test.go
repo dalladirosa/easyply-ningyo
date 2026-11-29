@@ -3,6 +3,7 @@ package contract
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -108,4 +109,15 @@ func TestProfileFailedImportAndDocumentOwnership(t *testing.T) {
 		return true, nil
 	})
 	call(t, u, "POST", path+"/apply", nil).expect(t, 409, "cannot apply failed import")
+}
+
+// An import batch may only read the caller's own documents, and a fact too long for its
+// unique key is a 422 rather than a 500.
+func TestProfileImportRejectsForeignDocumentsAndOversizeFacts(t *testing.T) {
+	t.Parallel()
+	u, other := newUser(t, "import-own"), newUser(t, "import-foreign")
+	foreign := str(upload(t, other, "cv.txt", "text/plain", []byte("Foreign CV "+randHex(t))).expect(t, 201, "upload").body, "document", "id")
+	call(t, u, "POST", "/v1/imports", map[string]any{"document_ids": []string{foreign}}).expect(t, 422, "foreign document")
+	call(t, u, "POST", "/v1/imports", map[string]any{"document_ids": []string{"not-a-uuid"}}).expect(t, 422, "malformed document id")
+	call(t, u, "POST", "/v1/profile/facts", map[string]any{"kind": "skill", "text": strings.Repeat("go ", 1200)}).expect(t, 422, "oversize fact")
 }

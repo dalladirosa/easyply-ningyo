@@ -78,7 +78,7 @@ func (s service) pause(w http.ResponseWriter, r *http.Request, u httpx.User) err
 	}
 	ctx := r.Context()
 	err := store.InTx(ctx, s.db, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO preferences (user_id,policy) VALUES ($1,jsonb_build_object('paused',$2::boolean)) ON CONFLICT (user_id) DO UPDATE SET policy=jsonb_set(preferences.policy,'{paused}',to_jsonb($2::boolean)),updated_at=now()`, u.ID, *body.Paused)
+		_, err := tx.Exec(ctx, `INSERT INTO preferences (user_id,policy) VALUES ($1,jsonb_build_object('paused',$2::boolean)) ON CONFLICT (user_id) DO UPDATE SET policy=jsonb_set(CASE WHEN jsonb_typeof(preferences.policy)='object' THEN preferences.policy ELSE '{}' END,'{paused}',to_jsonb($2::boolean)),updated_at=now()`, u.ID, *body.Paused)
 		if err != nil {
 			return err
 		}

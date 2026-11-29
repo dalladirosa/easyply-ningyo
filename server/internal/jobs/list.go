@@ -29,7 +29,7 @@ func ListApplications(ctx context.Context, q store.Querier, user string, limit i
 		a.Status = apigen.ApplicationStatus(stage)
 		a.Column = boardColumn(stage)
 		a.Timeline = []apigen.StageEvent{}
-		if a.Score != nil && (*a.Score < 0 || *a.Score > 255) {
+		if a.Score != nil && (*a.Score < 0 || *a.Score > 100) {
 			a.Score = nil
 		}
 		if notes = strings.TrimSpace(notes); notes != "" {
