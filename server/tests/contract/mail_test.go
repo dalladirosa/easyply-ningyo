@@ -43,8 +43,8 @@ func TestMailGmailTicket(t *testing.T) {
 	r := call(t, u, "POST", "/v1/integrations/gmail/ticket", nil)
 	if r.status == 422 {
 		msg := str(r.body, "error", "message")
-		if msg != "validation: GOOGLE_CLIENT_ID not configured" && msg != "validation: GOOGLE_CLIENT_SECRET not configured" {
-			t.Fatalf("unexpected validation: %s", r.raw)
+		if !strings.Contains(msg, "career-server google-client set") || !strings.Contains(msg, "GOOGLE_CLIENT_ID") {
+			t.Fatalf("not-configured message is not actionable: %s", r.raw)
 		}
 		start := call(t, user{}, "GET", "/v1/integrations/gmail/start?t=unconfigured", nil).expect(t, 422, "start without credentials")
 		if str(start.body, "error", "message") != msg {

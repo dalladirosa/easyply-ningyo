@@ -5,6 +5,8 @@
 //	career-server migrate                  apply pending migrations
 //	career-server migrations               list migrations and their state
 //	career-server create-user -email ADDR  create an account; prints its API token
+//	career-server google-client set        store the Gmail OAuth client in the Keychain
+//	career-server google-client status     say whether the Keychain holds it (never prints the secret)
 package main
 
 import (
@@ -33,7 +35,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: career-server serve|migrate|migrations|create-user -email ADDR")
+		return errors.New("usage: career-server serve|migrate|migrations|create-user -email ADDR|google-client set|status")
 	}
 	cfg, err := config.FromEnv()
 	if err != nil {
@@ -94,13 +96,15 @@ func run(args []string) error {
 		}
 		fmt.Println(token)
 		return nil
+	case "google-client":
+		return googleClientCommand(ctx, args[1:], bootstrap.Keychain{}, os.Stdin, os.Stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
 // localBootstrap fills in the encryption key from the Keychain (creating it for an empty
-// database) and makes sure the island app's Keychain token works.
+// database), the Gmail OAuth client, and makes sure the island app's Keychain token works.
 func localBootstrap(ctx context.Context, cfg *config.Config) error {
 	db, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -114,6 +118,13 @@ func localBootstrap(ctx context.Context, cfg *config.Config) error {
 		if cfg.EncryptionKey, err = bootstrap.EncryptionKey(ctx, db, bootstrap.Keychain{}); err != nil {
 			return err
 		}
+	}
+	// Gmail is optional: an unreadable Keychain must not keep the rest of the server down.
+	var gerr error
+	cfg.GoogleClientID, cfg.GoogleClientSecret, gerr = bootstrap.GoogleClient(ctx, bootstrap.Keychain{},
+		cfg.GoogleClientID, cfg.GoogleClientSecret)
+	if gerr != nil {
+		slog.Warn("could not read the Google OAuth client from the Keychain; Gmail stays off", "error", gerr)
 	}
 	path, err := bootstrap.TokenFile()
 	if err != nil {

@@ -50,6 +50,45 @@ offered or used a tool is discarded. The agent pauses when a Claude usage window
 `AI_CLI_LIVE=1 go test ./internal/ai -run TestLiveLockdown -v` re-checks the lockdown
 against the real CLIs (a few requests on each plan).
 
+### Connecting Gmail
+
+Gmail checks need a Google Cloud OAuth client that you create once. Without it, connecting
+Gmail answers "Gmail is not set up: store a Google OAuth client with `career-server
+google-client set` ..." instead of opening Google. The server only ever asks for read-only
+access (`openid email https://www.googleapis.com/auth/gmail.readonly`).
+
+1. In the [Google Cloud console](https://console.cloud.google.com/) create or pick a project
+   and enable the **Gmail API** (APIs & Services > Library).
+2. APIs & Services > **OAuth consent screen** (Google Auth platform > Branding/Audience):
+   user type **External**, any app name, your address as support and developer contact.
+   Under Data access add the scopes `openid`, `email` and `.../auth/gmail.readonly`.
+   Under Audience add **your own Gmail address as a test user**.
+3. APIs & Services > Credentials > **Create credentials > OAuth client ID**, application type
+   **Web application**. Under *Authorized redirect URIs* add exactly
+   `http://localhost:8080/v1/integrations/gmail/callback` (the server's `PUBLIC_URL`
+   defaults to `http://localhost:8080`; if you change it, the redirect URI changes with it).
+   Copy the client ID (`...apps.googleusercontent.com`) and the client secret.
+4. Store them in the login keychain and restart the server. The secret is read from stdin
+   (hidden prompt), never from an argument, and is never logged or written to the launch
+   agent's plist:
+
+   ```
+   ~/Library/Application\ Support/career-island/server/career-server google-client set
+   launchctl kickstart -k gui/$(id -u)/com.career-island.server
+   ```
+
+   `career-server google-client status` shows whether both items are stored (it prints the
+   client ID, never the secret). The items are `career-island` / `google-client-id` and
+   `google-client-secret`. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the server's
+   environment take precedence; the keychain is read only at start-up under
+   `LOCAL_BOOTSTRAP=1` (the launch agent) and only when both variables are empty.
+5. Connect Gmail from the app. Google shows "Google hasn't verified this app" for an
+   unverified client: choose Advanced > continue (you are the test user).
+
+While the consent screen's publishing status is **Testing**, Google expires the refresh
+token after 7 days and Gmail disconnects until you connect again. Setting the status to
+*In production* (without verification, for personal use) avoids that.
+
 Development: `scripts/dev-env.sh start|serve|token` runs a second server against
 `career_dev` with canned AI answers. Settings are environment variables (`.env.example`).
 Server tests: `cd server && go test ./...` (storage tests need
