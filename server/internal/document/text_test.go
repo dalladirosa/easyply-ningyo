@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -79,8 +80,8 @@ func onePagePDF(text string) []byte {
 }
 
 func TestPDFKit(t *testing.T) {
-	if _, err := exec.LookPath("swiftc"); err != nil {
-		t.Skip("Swift compiler unavailable")
+	if _, err := exec.LookPath("swiftc"); err != nil || runtime.GOOS != "darwin" {
+		t.Skip("PDFKit helper needs macOS and the Swift compiler")
 	}
 	root, err := filepath.Abs("../../..")
 	if err != nil {
