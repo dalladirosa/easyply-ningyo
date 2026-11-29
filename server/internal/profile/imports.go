@@ -6,7 +6,10 @@ import (
 	"github.com/dalladirosa/easyply-ningyo/server/internal/httpx"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
 	"github.com/jackc/pgx/v5"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 )
 
 // tombstoned holds when fact f (a deleted fact) forbids candidate c: the same fact, or a role
@@ -23,14 +26,23 @@ func (s *service) startImport(w http.ResponseWriter, r *http.Request, u httpx.Us
 	}
 	ctx := r.Context()
 	var out apigen.StartedImport
+	// Only the caller's own documents can join a batch; anything else names nothing.
+	wanted := make(map[string]bool, len(body.DocumentIds))
+	for _, id := range body.DocumentIds {
+		wanted[strings.ToLower(strings.TrimSpace(id))] = true
+	}
 	err := store.InTx(ctx, s.db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO import_batches(user_id,status) VALUES ($1,'pending') RETURNING id::text`, u.ID).Scan(&out.Import.ID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO import_batch_documents(batch_id,document_id) SELECT $1,id::uuid FROM unnest($2::text[]) ids(id) ON CONFLICT DO NOTHING`, out.Import.ID, body.DocumentIds); err != nil {
+		attached, err := tx.Exec(ctx, `INSERT INTO import_batch_documents(batch_id,document_id) SELECT $1,d.id FROM source_documents d WHERE d.user_id=$3 AND d.id::text=ANY($2::text[])`, out.Import.ID, slices.Collect(maps.Keys(wanted)), u.ID)
+		if err != nil {
 			return err
 		}
-		_, err := s.queue.Enqueue(ctx, tx, u.ID, "extract:"+out.Import.ID, nil)
+		if int(attached.RowsAffected()) != len(wanted) {
+			return apperr.Invalid("document_ids must name your own documents")
+		}
+		_, err = s.queue.Enqueue(ctx, tx, u.ID, "extract:"+out.Import.ID, nil)
 		return err
 	})
 	if err != nil {

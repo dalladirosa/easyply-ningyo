@@ -6,8 +6,10 @@
 #   scripts/install-local.sh uninstall  stop and remove the launch agent (data is kept)
 #
 # Postgres runs in Docker (`docker compose up -d db`; its restart policy brings it back
-# after Docker starts). The server reads its encryption key and gives the island its API
+# after Docker starts, and the server waits for it instead of exiting). After a reboot this
+# only works if Docker itself starts at login: the install checks that and warns. The server reads its encryption key and gives the island its API
 # token through the login Keychain (LOCAL_BOOTSTRAP=1), so no secrets live in files here.
+# Gmail's Google OAuth client is stored there too: `career-server google-client set`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,6 +33,50 @@ stop() {
 
 database="careerisland"
 
+# Warns (never changes anything) when a reboot would leave Postgres down: the container
+# needs a restart policy, and the Docker engine needs to start at login. Read-only.
+warn() { echo "warning: $*" >&2; }
+
+json_key() { # file key...: first key present in a JSON file, else nothing
+  local f="$1" k v; shift
+  [[ -r "$f" ]] || return 0
+  for k in "$@"; do
+    v="$(plutil -extract "$k" raw -o - "$f" 2>/dev/null)" && { echo "$v"; return 0; }
+  done
+}
+
+check_reboot_recovery() {
+  local id policy engine autostart
+  id="$("${compose[@]}" ps -q db 2>/dev/null | head -n1)"
+  policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$id" 2>/dev/null || true)"
+  case "$policy" in
+    always|unless-stopped) ;;
+    *) warn "the Postgres container has restart policy '${policy:-none}', so it stays down after a reboot.
+  Fix: docker update --restart unless-stopped $(docker inspect --format '{{.Name}}' "$id" 2>/dev/null | tr -d /)
+  (docker-compose.yml already sets it; 'docker compose up -d db' recreates the container with it)" ;;
+  esac
+
+  engine="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+  case "$engine" in
+    *OrbStack*)
+      autostart="$(orbctl config get app.start_at_login 2>/dev/null || true)"
+      [[ "$autostart" == "true" ]] || warn "OrbStack does not start at login, so Postgres stays down after a reboot.
+  Fix: orbctl config set app.start_at_login true   (or OrbStack > Settings > System > Start at login)" ;;
+    *"Docker Desktop"*)
+      autostart="$(json_key "$HOME/Library/Group Containers/group.com.docker/settings-store.json" AutoStart autoStart)"
+      [[ -n "$autostart" ]] || autostart="$(json_key "$HOME/Library/Group Containers/group.com.docker/settings.json" autoStart AutoStart)"
+      case "$autostart" in
+        true) ;;
+        false) warn "Docker Desktop does not start at login, so Postgres stays down after a reboot.
+  Fix: Docker Desktop > Settings > General > tick 'Start Docker Desktop when you sign in to your computer'" ;;
+        *) warn "could not read Docker Desktop's start-at-login setting.
+  Check: Docker Desktop > Settings > General > 'Start Docker Desktop when you sign in to your computer' must be ticked" ;;
+      esac ;;
+    *) warn "cannot tell whether your Docker engine ('${engine:-not running}') starts at login.
+  Make sure it does (Docker Desktop: Settings > General > 'Start Docker Desktop when you sign in'; OrbStack: orbctl config set app.start_at_login true), or Postgres stays down after a reboot." ;;
+  esac
+}
+
 if [[ "${1:-}" == "uninstall" ]]; then
   stop
   rm -f "$plist"
@@ -49,6 +95,7 @@ for _ in $(seq 1 30); do
   "${compose[@]}" exec -T db pg_isready -U career -d career >/dev/null 2>&1 && break
   sleep 1
 done
+check_reboot_recovery
 if ! "${compose[@]}" exec -T db psql -U career -d career -tAc \
     "SELECT 1 FROM pg_database WHERE datname = '$database'" | grep -q 1; then
   "${compose[@]}" exec -T db psql -q -U career -d career -c "CREATE DATABASE $database"
@@ -94,7 +141,11 @@ EOF
 
 launchctl bootstrap "$domain" "$plist"
 for _ in $(seq 1 50); do
-  curl -sf http://127.0.0.1:8080/health >/dev/null && { echo "career-server is running on 127.0.0.1:8080 (logs: $logs/server.log)"; exit 0; }
+  if curl -sf http://127.0.0.1:8080/health >/dev/null; then
+    echo "career-server is running on 127.0.0.1:8080 (logs: $logs/server.log)"
+    "$home_dir/career-server" google-client status || true
+    exit 0
+  fi
   sleep 0.2
 done
 echo "career-server did not answer yet; see $logs/server.log" >&2

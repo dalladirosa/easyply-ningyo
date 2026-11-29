@@ -41,6 +41,24 @@ scripts/install-local.sh uninstall  # stop and remove the launch agent (data kep
 The launch agent (`com.career-island.server`) starts at login and keeps running when the app
 is quit. It uses the `careerisland` database, keeps its encryption key in the login keychain
 (`career-island` / `encryption-key`) and logs to `~/Library/Logs/career-island/server.log`.
+
+After a reboot nothing needs doing, provided Docker starts at login. The container
+(`restart: unless-stopped`) comes back with Docker; the launch agent starts at login, and if
+Postgres isn't up yet the server doesn't exit: it logs `waiting for Postgres` and then
+`Postgres is not answering yet; retrying` (probes back off from 1 s to 30 s), runs migrations
+once the database answers, and serves. `/health` returns 200 only while Postgres answers
+(503 `{"ok":false}` otherwise). A wrong password or missing database is not waited out: it
+exits with the error. `scripts/install-local.sh` warns, without changing anything, when Docker
+(Docker Desktop's *Start Docker Desktop when you sign in*, or OrbStack's `orbctl config set
+app.start_at_login true`) or the container's restart policy wouldn't bring Postgres back. To
+check after a reboot:
+
+```
+launchctl print gui/$(id -u)/com.career-island.server | grep -E 'state|pid|last exit'
+curl -s http://127.0.0.1:8080/health          # {"ok":true}
+docker compose -p easyply ps db               # db ... Up (healthy)
+tail -n 20 ~/Library/Logs/career-island/server.log
+```
 Connect a model provider in Agent Settings (⌘,) before importing a CV: the server has no
 default model, so nothing is extracted or scored until you do. Besides API-key gateways
 (Command Code, any OpenAI-compatible endpoint), it can use the plans you already pay for:
@@ -51,6 +69,45 @@ make them read files or run commands; each run's event stream is checked, and a 
 offered or used a tool is discarded. The agent pauses when a Claude usage window passes 80%.
 `AI_CLI_LIVE=1 go test ./internal/ai -run TestLiveLockdown -v` re-checks the lockdown
 against the real CLIs (a few requests on each plan).
+
+### Connecting Gmail
+
+Gmail checks need a Google Cloud OAuth client that you create once. Without it, connecting
+Gmail answers "Gmail is not set up: store a Google OAuth client with `career-server
+google-client set` ..." instead of opening Google. The server only ever asks for read-only
+access (`openid email https://www.googleapis.com/auth/gmail.readonly`).
+
+1. In the [Google Cloud console](https://console.cloud.google.com/) create or pick a project
+   and enable the **Gmail API** (APIs & Services > Library).
+2. APIs & Services > **OAuth consent screen** (Google Auth platform > Branding/Audience):
+   user type **External**, any app name, your address as support and developer contact.
+   Under Data access add the scopes `openid`, `email` and `.../auth/gmail.readonly`.
+   Under Audience add **your own Gmail address as a test user**.
+3. APIs & Services > Credentials > **Create credentials > OAuth client ID**, application type
+   **Web application**. Under *Authorized redirect URIs* add exactly
+   `http://localhost:8080/v1/integrations/gmail/callback` (the server's `PUBLIC_URL`
+   defaults to `http://localhost:8080`; if you change it, the redirect URI changes with it).
+   Copy the client ID (`...apps.googleusercontent.com`) and the client secret.
+4. Store them in the login keychain and restart the server. The secret is read from stdin
+   (hidden prompt), never from an argument, and is never logged or written to the launch
+   agent's plist:
+
+   ```
+   ~/Library/Application\ Support/career-island/server/career-server google-client set
+   launchctl kickstart -k gui/$(id -u)/com.career-island.server
+   ```
+
+   `career-server google-client status` shows whether both items are stored (it prints the
+   client ID, never the secret). The items are `career-island` / `google-client-id` and
+   `google-client-secret`. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the server's
+   environment take precedence; the keychain is read only at start-up under
+   `LOCAL_BOOTSTRAP=1` (the launch agent) and only when both variables are empty.
+5. Connect Gmail from the app. Google shows "Google hasn't verified this app" for an
+   unverified client: choose Advanced > continue (you are the test user).
+
+While the consent screen's publishing status is **Testing**, Google expires the refresh
+token after 7 days and Gmail disconnects until you connect again. Setting the status to
+*In production* (without verification, for personal use) avoids that.
 
 Development: `scripts/dev-env.sh start|serve|token` runs a second server against
 `career_dev` with canned AI answers. Settings are environment variables (`.env.example`).

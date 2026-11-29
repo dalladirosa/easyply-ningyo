@@ -92,3 +92,52 @@ func TestTokenIsIssuedOnceAndReplacedWhenRevoked(t *testing.T) {
 		t.Fatal("revoked token not replaced by a stored, non-expiring one")
 	}
 }
+
+func TestGoogleClientFromKeychainWhenEnvIsAbsent(t *testing.T) {
+	kc := memKeychain{
+		Service + "/" + GoogleIDAccount:     "123.apps.googleusercontent.com",
+		Service + "/" + GoogleSecretAccount: "s3cret\n",
+	}
+	id, secret, err := GoogleClient(context.Background(), kc, "", "")
+	if err != nil || id != "123.apps.googleusercontent.com" || secret != "s3cret" {
+		t.Fatalf("got %q %q %v", id, secret, err)
+	}
+}
+
+func TestGoogleClientEnvWinsAsAPair(t *testing.T) {
+	kc := memKeychain{
+		Service + "/" + GoogleIDAccount:     "keychain-id",
+		Service + "/" + GoogleSecretAccount: "keychain-secret",
+	}
+	for _, c := range [][2]string{{"env-id", "env-secret"}, {"env-id", ""}, {"", "env-secret"}} {
+		id, secret, err := GoogleClient(context.Background(), kc, c[0], c[1])
+		if err != nil || id != c[0] || secret != c[1] {
+			t.Fatalf("env %v: got %q %q %v", c, id, secret, err)
+		}
+	}
+}
+
+func TestGoogleClientNeedsBothKeychainItems(t *testing.T) {
+	kc := memKeychain{Service + "/" + GoogleIDAccount: "123.apps.googleusercontent.com"}
+	id, secret, err := GoogleClient(context.Background(), kc, "", "")
+	if err != nil || id != "" || secret != "" {
+		t.Fatalf("half a client was used: %q %q %v", id, secret, err)
+	}
+	id, secret, err = GoogleClient(context.Background(), memKeychain{}, "", "")
+	if err != nil || id != "" || secret != "" {
+		t.Fatalf("empty keychain: %q %q %v", id, secret, err)
+	}
+}
+
+type failingKeychain struct{ memKeychain }
+
+func (failingKeychain) Get(context.Context, string, string) (string, error) {
+	return "", context.DeadlineExceeded
+}
+
+func TestGoogleClientReportsAnUnreadableKeychain(t *testing.T) {
+	id, secret, err := GoogleClient(context.Background(), failingKeychain{}, "", "")
+	if err == nil || id != "" || secret != "" {
+		t.Fatalf("got %q %q %v", id, secret, err)
+	}
+}
