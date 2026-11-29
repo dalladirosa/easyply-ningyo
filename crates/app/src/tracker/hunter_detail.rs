@@ -238,6 +238,8 @@ impl TrackerWindow {
                     .child(
                         div()
                             .flex()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
                             .gap(px(14.))
                             .children(if self.hunter.skip.is_some() {
@@ -249,14 +251,16 @@ impl TrackerWindow {
                                 ]
                             }),
                     )
-                    .child(
+                    // While asking why, the field takes the row; Enter skips and Esc cancels.
+                    .children(self.hunter.skip.is_none().then(|| {
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap(px(8.))
                             .child(plain("hunt-save", "Save to Tracker").on_click(cx.listener(|this, _, window, cx| this.hunt_save_to_tracker(window, cx))))
-                            .child(next),
-                    ),
+                            .child(next)
+                    })),
             )
     }
 
@@ -265,18 +269,21 @@ impl TrackerWindow {
         let focused = self.hunter.focus_of(HuntField::Reason).is_focused(window);
         div()
             .flex()
+            .flex_1()
+            .min_w_0()
             .items_center()
-            .gap(px(10.))
+            .gap(px(12.))
             .child(
                 div()
-                    .w(px(300.))
+                    .flex_1()
+                    .min_w_0()
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(8.))
                     .bg(rgb(t::PANEL))
                     .border_1()
                     .border_color(if focused { tint(t::ACCENT, 0x66) } else { ink(0x18) })
-                    .child(self.hunt_input(HuntField::Reason, "Why not? (optional) — WorkCat learns from it", 44, window, cx)),
+                    .child(self.hunt_input(HuntField::Reason, "Why not? (optional, helps WorkCat learn)", 60, window, cx)),
             )
             .child(link("hunt-skip-go", "Skip", t::ACCENT).on_click(cx.listener(|this, _, window, cx| this.hunt_skip(window, cx))))
             .child(link("hunt-skip-cancel", "Cancel", t::INK_3).on_click(cx.listener(|this, _, window, cx| this.hunt_cancel_skip(window, cx))))

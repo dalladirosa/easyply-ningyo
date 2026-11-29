@@ -350,7 +350,7 @@ impl TrackerWindow {
             self.hunter.selected = None;
             self.hunter.detail = None;
         }
-        self.hunt_act(cx, "Skipped — WorkCat won't show it again", move |api| {
+        self.hunt_act(cx, "Skipped", move |api| {
             api.set_status(id, career_protocol::ApplicationStatus::Skipped, reason)
         });
     }
