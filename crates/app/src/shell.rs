@@ -343,7 +343,7 @@ impl Shell {
                 self.demo_resolve(&id, approved, cx);
             }
             Effect::MoveStage { id, status } => {
-                self.call_api(move |api| api.set_status(id, status));
+                self.call_api(move |api| api.set_status(id, status, None));
             }
             Effect::DemoMoveStage { id, status } => self.demo_move(id, status, cx),
             Effect::LogApplication(req) => {

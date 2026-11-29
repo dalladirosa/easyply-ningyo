@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 pub(super) const ANSWER_MAX_CHARS: usize = 2_000;
 const URL_MAX_CHARS: usize = 2_048;
 const NOTE_MAX_CHARS: usize = 1_000;
+/// The server keeps at most this many characters of a skip reason.
+const REASON_MAX_CHARS: usize = 300;
 pub(super) const TAG_MAX_CHARS: usize = 40;
 pub(super) const DEMO_NOTE: &str = "Demo data — connect a server to act on matches";
 /// Fields Review & Apply lists before "Inspect all".
@@ -38,6 +40,8 @@ pub(super) enum HuntField {
     Tag,
     WatchUrl,
     WatchTag,
+    /// Why the open match is being skipped (see `hunt_skip`).
+    Reason,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +68,9 @@ pub(super) struct Hunter {
     pub rules: Option<super::hunter_rules::RulesDraft>,
     /// Saved preferences, for the header's rule count and the sheet.
     pub prefs: Value,
-    pub focus: [FocusHandle; 6],
+    pub focus: [FocusHandle; 7],
+    /// `Some` while "Not for me" asks why: the optional reason the server learns from.
+    pub skip: Option<TextEdit>,
     /// Matches (the queue) or Watchlist (the watched boards).
     pub view: HuntView,
     /// `GET /v1/sources`: watched boards with their last check and closed roles.
@@ -100,6 +106,7 @@ impl Hunter {
             rules: None,
             prefs: Value::Null,
             focus: std::array::from_fn(|_| cx.focus_handle()),
+            skip: None,
             view: HuntView::Matches,
             watch: Value::Null,
             watch_tab: WatchTab::All,
@@ -251,6 +258,7 @@ impl TrackerWindow {
             h.tab = HuntTab::Brief;
             h.inspect_all = false;
             h.answer = TextEdit::new(false, ANSWER_MAX_CHARS);
+            h.skip = None;
         }
         h.selected = Some(id.clone());
         self.hunt_load(id, cx);
@@ -314,17 +322,36 @@ impl TrackerWindow {
         self.hunt_act(cx, "Sweeping your sources for new matches", |api| api.run_discovery());
     }
 
-    /// "Not for me": skipped for good; the queue moves on.
-    pub(super) fn hunt_skip(&mut self, cx: &mut Context<Self>) {
+    /// "Not for me": asks why (optional), then `hunt_skip` skips for good.
+    pub(super) fn hunt_ask_why(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hunter.selected.as_ref().and_then(|s| s.parse::<uuid::Uuid>().ok()).is_none() {
+            return self.hunt_say(false, DEMO_NOTE);
+        }
+        self.hunter.skip = Some(TextEdit::new(false, REASON_MAX_CHARS));
+        window.focus(self.hunter.focus_of(HuntField::Reason));
+        cx.notify();
+    }
+
+    pub(super) fn hunt_cancel_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hunter.skip = None;
+        window.focus(&self.root_focus);
+        cx.notify();
+    }
+
+    /// Skipped for good; the queue moves on. The reason, when given, teaches the agent what
+    /// you pass on (it becomes a preference note only once you approve it).
+    pub(super) fn hunt_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.hunter.selected.clone().and_then(|s| s.parse::<uuid::Uuid>().ok()) else {
             return self.hunt_say(false, DEMO_NOTE);
         };
+        let reason = self.hunter.skip.take().map(|r| r.text.trim().to_string()).filter(|r| !r.is_empty());
+        window.focus(&self.root_focus);
         if self.hunt_api().is_some() {
             self.hunter.selected = None;
             self.hunter.detail = None;
         }
-        self.hunt_act(cx, "Skipped — WorkCat won't show it again", move |api| {
-            api.set_status(id, career_protocol::ApplicationStatus::Skipped)
+        self.hunt_act(cx, "Skipped", move |api| {
+            api.set_status(id, career_protocol::ApplicationStatus::Skipped, reason)
         });
     }
 
@@ -482,6 +509,7 @@ impl TrackerWindow {
             HuntField::Tag => h.rules.as_ref().and_then(|r| r.tag.as_ref()),
             HuntField::WatchUrl => h.watch_modal.as_ref().map(|m| &m.url),
             HuntField::WatchTag => h.watch_modal.as_ref().and_then(|m| m.tag.as_ref()),
+            HuntField::Reason => h.skip.as_ref(),
         }
     }
 
@@ -514,6 +542,7 @@ impl TrackerWindow {
                     m.tag = Some(next);
                 }
             }
+            HuntField::Reason => h.skip = Some(next),
         }
     }
 
@@ -543,6 +572,7 @@ impl TrackerWindow {
                     HuntField::Answer => self.hunt_answer(cx),
                     HuntField::Url | HuntField::Note => self.hunt_submit_url(true, window, cx),
                     HuntField::Tag => self.hunt_add_tag(window, cx),
+                    HuntField::Reason => self.hunt_skip(window, cx),
                 };
             }
             KeyOutcome::Cancel => {
@@ -552,6 +582,7 @@ impl TrackerWindow {
                     HuntField::WatchTag => self.hunt_watch_cancel_role(window, cx),
                     HuntField::Url | HuntField::Note => self.hunt_close_add(window, cx),
                     HuntField::Tag => self.hunt_cancel_tag(window, cx),
+                    HuntField::Reason => self.hunt_cancel_skip(window, cx),
                     HuntField::Answer => {
                         window.focus(&self.root_focus);
                         cx.notify();

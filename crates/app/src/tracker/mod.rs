@@ -66,6 +66,9 @@ pub struct TrackerWindow {
     story_focus: FocusHandle,
     /// Career Memory's story saves, CV import and last result.
     memory_sync: MemorySync,
+    /// The preference note being edited: (its id, its text).
+    note_edit: Option<(String, TextEdit)>,
+    note_focus: FocusHandle,
     nav: Nav,
     layout: Layout,
     /// The inspected application; `None` after the inspector is closed.
@@ -183,6 +186,8 @@ impl TrackerWindow {
             story,
             story_focus: cx.focus_handle(),
             memory_sync: MemorySync::default(),
+            note_edit: None,
+            note_focus: cx.focus_handle(),
             nav: Nav::All,
             layout: Layout::Table,
             selected: None,
@@ -217,6 +222,8 @@ impl TrackerWindow {
             self.move_menu = false;
             self.hunter.add = None;
             self.hunter.rules = None;
+            self.hunter.skip = None;
+            self.note_edit = None;
             self.hunter.watch_modal = None;
             self.agent.modal = None;
             self.agent.picker = None;
@@ -282,6 +289,7 @@ impl TrackerWindow {
             self.memory = CareerMemory::new(snapshot.demo);
             self.story = TextEdit::new(true, STORY_MAX_CHARS).with_text(&self.memory.story);
             self.memory_sync = MemorySync::default();
+            self.note_edit = None;
             self.hunter = Hunter::new(snapshot.demo, cx);
             self.agent = AgentCfg::new(snapshot.demo, cx);
             self.memory_shown(cx);

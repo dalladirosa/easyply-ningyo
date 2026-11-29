@@ -18,12 +18,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// gmailNotConfigured is what clients see when no Google OAuth client is set.
+const gmailNotConfigured = "Gmail is not set up: store a Google OAuth client with " +
+	"`career-server google-client set` (or set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET) " +
+	"and restart the server; the README explains how to create the client"
+
 func (s *Service) oauthConfigured() error {
-	if s.Config.GoogleClientID == "" {
-		return apperr.Invalid("GOOGLE_CLIENT_ID not configured")
-	}
-	if s.Config.GoogleClientSecret == "" {
-		return apperr.Invalid("GOOGLE_CLIENT_SECRET not configured")
+	if s.Config.GoogleClientID == "" || s.Config.GoogleClientSecret == "" {
+		return apperr.Invalid(gmailNotConfigured)
 	}
 	return nil
 }

@@ -307,6 +307,24 @@ func (e CandidateDecision) Valid() bool {
 	}
 }
 
+// Defines values for CandidateDtoSkipReason.
+const (
+	CandidateDtoSkipReasonDuplicate CandidateDtoSkipReason = "duplicate"
+	CandidateDtoSkipReasonRemoved   CandidateDtoSkipReason = "removed"
+)
+
+// Valid indicates whether the value is a known member of the CandidateDtoSkipReason enum.
+func (e CandidateDtoSkipReason) Valid() bool {
+	switch e {
+	case CandidateDtoSkipReasonDuplicate:
+		return true
+	case CandidateDtoSkipReasonRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CvLineChange.
 const (
 	CvLineChangeMoved    CvLineChange = "moved"
@@ -565,15 +583,21 @@ func (e FactKind) Valid() bool {
 	}
 }
 
-// Defines values for HealthOk.
+// Defines values for FeedbackNoteState.
 const (
-	HealthOkTrue HealthOk = true
+	FeedbackNoteStateApproved FeedbackNoteState = "approved"
+	FeedbackNoteStatePending  FeedbackNoteState = "pending"
+	FeedbackNoteStateRejected FeedbackNoteState = "rejected"
 )
 
-// Valid indicates whether the value is a known member of the HealthOk enum.
-func (e HealthOk) Valid() bool {
+// Valid indicates whether the value is a known member of the FeedbackNoteState enum.
+func (e FeedbackNoteState) Valid() bool {
 	switch e {
-	case HealthOkTrue:
+	case FeedbackNoteStateApproved:
+		return true
+	case FeedbackNoteStatePending:
+		return true
+	case FeedbackNoteStateRejected:
 		return true
 	default:
 		return false
@@ -1036,8 +1060,14 @@ type CandidateDto struct {
 	MatchKey string            `json:"match_key"`
 	RoleMeta *RoleMeta         `json:"role_meta,omitempty"`
 	Section  ProfileSection    `json:"section"`
-	Text     string            `json:"text"`
+
+	// SkipReason Set while the import awaits review when apply would skip this candidate: duplicate = the profile already has the fact; removed = the user deleted it before, so imports never bring it back. Absent otherwise.
+	SkipReason *CandidateDtoSkipReason `json:"skip_reason,omitempty"`
+	Text       string                  `json:"text"`
 }
+
+// CandidateDtoSkipReason Set while the import awaits review when apply would skip this candidate: duplicate = the profile already has the fact; removed = the user deleted it before, so imports never bring it back. Absent otherwise.
+type CandidateDtoSkipReason string
 
 // ClosedRole defines model for ClosedRole.
 type ClosedRole struct {
@@ -1185,6 +1215,27 @@ type Facts struct {
 	Facts []FactDto `json:"facts"`
 }
 
+// FeedbackNote defines model for FeedbackNote.
+type FeedbackNote struct {
+	CreatedAt time.Time         `json:"created_at"`
+	ID        string            `json:"id"`
+	State     FeedbackNoteState `json:"state"`
+	Text      string            `json:"text"`
+}
+
+// FeedbackNoteState defines model for FeedbackNoteState.
+type FeedbackNoteState string
+
+// FeedbackNotes defines model for FeedbackNotes.
+type FeedbackNotes struct {
+	// DistilAfter New signals after which the agent distils on its own.
+	DistilAfter int `json:"distil_after"`
+
+	// NewSignals Signals not yet distilled.
+	NewSignals int            `json:"new_signals"`
+	Notes      []FeedbackNote `json:"notes"`
+}
+
 // GmailTicket defines model for GmailTicket.
 type GmailTicket struct {
 	URL string `json:"url"`
@@ -1192,11 +1243,8 @@ type GmailTicket struct {
 
 // Health defines model for Health.
 type Health struct {
-	Ok HealthOk `json:"ok"`
+	Ok bool `json:"ok"`
 }
-
-// HealthOk defines model for Health.Ok.
-type HealthOk bool
 
 // ImportBatch defines model for ImportBatch.
 type ImportBatch struct {
@@ -1520,6 +1568,8 @@ type RoleMetaInput struct {
 
 // SetStatusRequest defines model for SetStatusRequest.
 type SetStatusRequest struct {
+	// Reason Why the user skipped the job; only with status skipped, at most 300 characters after trimming. Feeds feedback memory.
+	Reason *string           `json:"reason"`
 	Status ApplicationStatus `json:"status"`
 }
 
@@ -1612,6 +1662,12 @@ type TombstoneRequest struct {
 type UpdateFactRequest struct {
 	RoleMeta *RoleMetaInput `json:"role_meta,omitempty"`
 	Text     *string        `json:"text"`
+}
+
+// UpdateFeedbackNoteRequest defines model for UpdateFeedbackNoteRequest.
+type UpdateFeedbackNoteRequest struct {
+	State *FeedbackNoteState `json:"state,omitempty"`
+	Text  *string            `json:"text,omitempty"`
 }
 
 // UpdateSourceRequest defines model for UpdateSourceRequest.
@@ -1737,6 +1793,9 @@ type ResolveApprovalJSONRequestBody = ResolveApprovalRequest
 
 // UploadDocumentMultipartRequestBody defines body for UploadDocument for multipart/form-data ContentType.
 type UploadDocumentMultipartRequestBody = DocumentUpload
+
+// UpdateFeedbackNoteJSONRequestBody defines body for UpdateFeedbackNote for application/json ContentType.
+type UpdateFeedbackNoteJSONRequestBody = UpdateFeedbackNoteRequest
 
 // StartImportJSONRequestBody defines body for StartImport for application/json ContentType.
 type StartImportJSONRequestBody = StartImportRequest

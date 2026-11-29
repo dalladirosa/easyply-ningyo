@@ -146,3 +146,18 @@ func TestTailoredCV(t *testing.T) {
 	}
 	call(t, other, "GET", "/v1/applications/"+empty+"/cv.pdf", nil).expect(t, 404, "no tailored cv")
 }
+
+// A deleted contact fact must not fill a form field in a later package.
+func TestPrepareIgnoresDeletedFacts(t *testing.T) {
+	t.Parallel()
+	u := newUser(t, "deleted-contact")
+	f := call(t, u, "POST", "/v1/profile/facts", map[string]any{"kind": "contact", "text": "Morgan Lee"}).expect(t, 201, "create contact").body
+	call(t, u, "DELETE", "/v1/profile/facts/"+fmt.Sprint(get(f, "fact", "id")), nil).expect(t, 204, "delete contact")
+	app := seedApp(t, u, seedJob(t, u, "url", randHex(t), "Engineer", "Co", "https://jobs.example/"+randHex(t), "Build things"), "shortlisted", "")
+	call(t, u, "POST", "/v1/applications/"+app+"/prepare", nil).expect(t, 202, "prepare")
+	d := waitStatus(t, u, app, "awaiting_approval")
+	answer := find(list(d, "package"), "field", "first_name")
+	if get(answer, "value") != nil || str(answer, "source") != "none" {
+		t.Fatalf("deleted contact fact leaked into the package: %v", answer)
+	}
+}

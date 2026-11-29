@@ -6,6 +6,10 @@
 //     encryption-key, which only the server reads (through /usr/bin/security, so no
 //     prompt). A missing key is generated only while nothing sealed exists yet; otherwise
 //     start-up fails, because a new key could not open the old data.
+//   - Google OAuth client (Gmail): GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET if set, else the
+//     Keychain items career-island / google-client-id and google-client-secret (both needed),
+//     stored by
+//     `career-server google-client set`. Missing items leave Gmail off.
 //   - API token: one local account, and a valid non-expiring token in
 //     ~/.career-island/token (0600 in a 0700 directory), which the island app reads. Not the
 //     Keychain: an item written by /usr/bin/security makes macOS ask for the login password
@@ -33,6 +37,9 @@ import (
 const (
 	Service    = "career-island"
 	KeyAccount = "encryption-key"
+	// GoogleIDAccount and GoogleSecretAccount hold the Gmail OAuth client.
+	GoogleIDAccount     = "google-client-id"
+	GoogleSecretAccount = "google-client-secret"
 	// LocalEmail is the single account a local install uses.
 	LocalEmail = "me@localhost"
 )
@@ -79,6 +86,35 @@ func EncryptionKey(ctx context.Context, db *pgxpool.Pool, kc Store) (string, err
 		return "", err
 	}
 	return key, nil
+}
+
+// GoogleClient returns the Gmail OAuth client. Values from the environment win as a pair
+// (an ID from one place and a secret from another would never match); only when both are
+// empty is the Keychain read. A missing item is not an error (Gmail stays off); an
+// unreadable Keychain is.
+func GoogleClient(ctx context.Context, kc Store, id, secret string) (string, string, error) {
+	if id != "" || secret != "" {
+		return id, secret, nil
+	}
+	read := func(account string) (string, error) {
+		v, err := kc.Get(ctx, Service, account)
+		if errors.Is(err, keychain.ErrNotFound) {
+			return "", nil
+		}
+		return strings.TrimSpace(v), err
+	}
+	id, err := read(GoogleIDAccount)
+	if err != nil {
+		return "", "", err
+	}
+	secret, err = read(GoogleSecretAccount)
+	if err != nil {
+		return "", "", err
+	}
+	if id == "" || secret == "" {
+		return "", "", nil
+	}
+	return id, secret, nil
 }
 
 // TokenFile is where the island app looks for its token: ~/.career-island/token.

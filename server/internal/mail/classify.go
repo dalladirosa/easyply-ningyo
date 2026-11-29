@@ -9,6 +9,7 @@ import (
 
 	"github.com/dalladirosa/easyply-ningyo/server/internal/ai"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/events"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/feedback"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/jobs"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/notify"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/store"
@@ -132,12 +133,22 @@ func (s *Service) applyIntent(ctx context.Context, tx pgx.Tx, user, email, sende
 		}
 	}
 	transition := func(app string, status jobs.Status) error {
+		var before jobs.Status
+		if err := tx.QueryRow(ctx, `SELECT status FROM applications WHERE id=$1 AND user_id=$2`, app, user).Scan(&before); err != nil {
+			return err
+		}
 		changed, err := jobs.SetStatus(ctx, tx, user, app, status)
 		if err != nil || !changed {
 			return err
 		}
-		_, err = events.Append(ctx, tx, user, "application.updated", "application", app, map[string]string{"status": string(status), "via": "email", "email": email})
-		return err
+		if _, err := events.Append(ctx, tx, user, "application.updated", "application", app, map[string]string{"status": string(status), "via": "email", "email": email}); err != nil {
+			return err
+		}
+		// Only the outcome and the job reach feedback memory, never the email's text.
+		if before != status && (status == jobs.Rejected || status == jobs.Interview) {
+			return feedback.RecordOutcome(ctx, tx, user, app, string(status))
+		}
+		return nil
 	}
 	alert := func(kind, title, body string, priority int) error {
 		_, err := notify.Append(ctx, tx, user, notify.Notification{Kind: kind, Title: title, Body: body, Priority: priority, EntityKind: "email", EntityID: email})

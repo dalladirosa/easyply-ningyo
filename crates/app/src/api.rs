@@ -4,7 +4,7 @@
 
 use crate::session::Session;
 use career_core::Settings;
-use career_protocol::facts::{FactDto, NewFactDto};
+use career_protocol::facts::{FactDto, ImportBatchDto, NewFactDto};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::PathBuf;
@@ -87,13 +87,14 @@ impl Api {
             .map_err(|e| e.to_string())
     }
 
-    /// PATCH /v1/applications/{id} — the tracker's "Move Stage".
+    /// PATCH /v1/applications/{id} — the tracker's "Move Stage". `reason` goes with a skip.
     pub fn set_status(
         &self,
         id: uuid::Uuid,
         status: career_protocol::ApplicationStatus,
+        reason: Option<String>,
     ) -> Result<(), String> {
-        let body = career_protocol::SetStatusRequest { status };
+        let body = career_protocol::SetStatusRequest { status, reason };
         self.req("PATCH", &format!("/v1/applications/{id}"))
             .send_json(serde_json::to_value(body).map_err(|e| e.to_string())?)
             .map(|_| ())
@@ -204,6 +205,28 @@ impl Api {
         self.send("POST", &format!("/v1/apply-sessions/{session}/abandon"), None)
     }
 
+    // ---- Feedback memory -------------------------------------------------------
+
+    /// GET /v1/feedback/notes — `{notes, new_signals, distil_after}`.
+    pub fn list_feedback_notes(&self) -> Result<Value, String> {
+        self.json("GET", "/v1/feedback/notes", None)
+    }
+
+    /// PATCH /v1/feedback/notes/{id} — `{state}` approves or rejects, `{text}` edits.
+    pub fn update_feedback_note(&self, id: &str, body: &Value) -> Result<(), String> {
+        self.send("PATCH", &format!("/v1/feedback/notes/{id}"), Some(body.clone()))
+    }
+
+    /// DELETE /v1/feedback/notes/{id}.
+    pub fn delete_feedback_note(&self, id: &str) -> Result<(), String> {
+        self.send("DELETE", &format!("/v1/feedback/notes/{id}"), None)
+    }
+
+    /// POST /v1/feedback/distil — learn from the new signals now; 409 when there are none.
+    pub fn distil_feedback(&self) -> Result<(), String> {
+        self.send("POST", "/v1/feedback/distil", None)
+    }
+
     // ---- Agent Settings --------------------------------------------------------
 
     /// GET /v1/agent/settings — models, voice and connected providers (keys never return).
@@ -306,14 +329,30 @@ impl Api {
         resp["import"]["id"].as_str().map(String::from).ok_or_else(|| "import returned no id".into())
     }
 
-    /// GET /v1/imports/{id} — `{import: {status, candidates, error}}`.
-    pub fn get_import(&self, id: &str) -> Result<Value, String> {
-        self.json("GET", &format!("/v1/imports/{id}"), None)
+    /// GET /v1/imports/{id} — status and candidates (with the server's decisions so far).
+    pub fn get_import(&self, id: &str) -> Result<ImportBatchDto, String> {
+        #[derive(serde::Deserialize)]
+        struct Batch {
+            import: ImportBatchDto,
+        }
+        self.json::<Batch>("GET", &format!("/v1/imports/{id}"), None).map(|b| b.import)
     }
 
-    /// POST /v1/imports/{id}/apply — accepts every candidate; returns how many facts were new.
+    /// PATCH /v1/imports/{id}/candidates/{cid} — accept or reject one candidate.
+    pub fn decide_candidate(&self, import: &str, candidate: &str, accept: bool) -> Result<(), String> {
+        let decision = if accept { "accept" } else { "reject" };
+        self.send("PATCH", &format!("/v1/imports/{import}/candidates/{candidate}"), Some(json!({ "decision": decision })))
+    }
+
+    /// POST /v1/imports/{id}/apply — adds the accepted candidates (pending ones count as
+    /// accepted) as facts; returns how many facts were new.
     pub fn apply_import(&self, id: &str) -> Result<i64, String> {
         let resp: Value = self.json("POST", &format!("/v1/imports/{id}/apply"), None)?;
         resp["applied"].as_i64().ok_or_else(|| "apply returned no count".into())
+    }
+
+    /// DELETE /v1/documents/{id}.
+    pub fn delete_document(&self, id: &str) -> Result<(), String> {
+        self.send("DELETE", &format!("/v1/documents/{id}"), None)
     }
 }

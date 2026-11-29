@@ -10,6 +10,7 @@ import (
 
 	"github.com/dalladirosa/easyply-ningyo/server/internal/ai"
 	"github.com/dalladirosa/easyply-ningyo/server/internal/apigen"
+	"github.com/dalladirosa/easyply-ningyo/server/internal/feedback"
 )
 
 type question struct {
@@ -90,7 +91,7 @@ func answerFromFacts(field, category string, facts []fact) *string {
 // draftAnswers prefers facts, then saved answers (even for sensitive categories).
 // Only unanswered required fields reach the model; failed completions leave an ask.
 func (s *service) draftAnswers(ctx context.Context, user string, fields []question) ([]apigen.PackageAnswer, error) {
-	rows, err := s.db.Query(ctx, `SELECT kind,text FROM career_facts WHERE user_id=$1 AND tombstone_key IS NULL`, user)
+	rows, err := s.db.Query(ctx, `SELECT kind,text FROM career_facts WHERE user_id=$1 AND deleted_at IS NULL`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -112,8 +113,7 @@ func (s *service) draftAnswers(ctx context.Context, user string, fields []questi
 		return nil, err
 	}
 	var model ai.Provider
-	var profile strings.Builder
-	system := `Answer a job application question from the profile. Return ONLY json {"answer":"<short answer or ''>","confidence":0-1}`
+	var system, input string
 	answers := make([]apigen.PackageAnswer, len(fields))
 	for i, q := range fields {
 		category, risk := classifyQuestion(q)
@@ -128,29 +128,43 @@ func (s *service) draftAnswers(ctx context.Context, user string, fields []questi
 				if err != nil {
 					return nil, err
 				}
-				voice, err := s.models.Voice(ctx, s.db, user)
-				if err != nil {
+				if system, input, err = s.answerPrompt(ctx, user, facts); err != nil {
 					return nil, err
 				}
-				if voice != "" {
-					system += "\nWrite in the applicant's voice — " + voice
-				}
-				for i, f := range facts {
-					if i != 0 {
-						profile.WriteByte('\n')
-					}
-					profile.WriteString(f.Kind)
-					profile.WriteString(": ")
-					profile.WriteString(f.Text)
-				}
 			}
-			if a.Value = suggest(ctx, model, system, profile.String(), q); a.Value != nil {
+			if a.Value = suggest(ctx, model, system, input, q); a.Value != nil {
 				a.Source = apigen.AnswerSourceAiSuggestion
 			}
 		}
 		answers[i] = a
 	}
 	return answers, nil
+}
+
+const answerSystem = `Answer a job application question from the profile. Return ONLY json {"answer":"<short answer or ''>","confidence":0-1}`
+
+// answerPrompt is the system text and the profile every drafted answer shares: the user's
+// writing voice on the system side, their approved preferences after the facts. Preferences
+// shape style and taste only; the facts block alone is what an answer may claim.
+func (s *service) answerPrompt(ctx context.Context, user string, facts []fact) (system, input string, err error) {
+	system = answerSystem
+	voice, err := s.models.Voice(ctx, s.db, user)
+	if err != nil {
+		return "", "", err
+	}
+	if voice != "" {
+		system += "\nWrite in the applicant's voice — " + voice
+	}
+	var profile strings.Builder
+	for i, f := range facts {
+		if i != 0 {
+			profile.WriteByte('\n')
+		}
+		profile.WriteString(f.Kind)
+		profile.WriteString(": ")
+		profile.WriteString(f.Text)
+	}
+	return feedback.Augment(ctx, s.db, user, system, profile.String())
 }
 
 func suggest(ctx context.Context, model ai.Provider, system, profile string, q question) *string {
