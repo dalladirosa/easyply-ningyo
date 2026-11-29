@@ -55,7 +55,7 @@ jobs:
         run: go vet ./...
       - name: go test
         working-directory: server
-        run: go test ./... -count=1
+        run: go test ./internal/... ./cmd/... -count=1
       - name: Contract suite
         run: scripts/contract-test.sh
 

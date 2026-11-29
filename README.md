@@ -52,14 +52,14 @@ against the real CLIs (a few requests on each plan).
 
 Development: `scripts/dev-env.sh start|serve|token` runs a second server against
 `career_dev` with canned AI answers. Settings are environment variables (`.env.example`).
-Server tests: `cd server && go test ./...` (storage tests need
+Server tests: `cd server && go test ./internal/...` (storage tests need
 `TEST_DATABASE_URL=postgres://career:career@127.0.0.1:5433/career`), and the black-box API
 suite, which also checks every request and response against `api/openapi.yaml`:
 `scripts/contract-test.sh`. After changing the spec, regenerate the Go models with
 `cd server && go generate ./internal/apigen`.
 
 CI (`.github/workflows/ci.yml`) runs on pull requests to and pushes on `career-island`: a Linux
-job with a Postgres service (gofmt, `go vet`, `go test ./...`, and the contract suite, which
+job with a Postgres service (gofmt, `go vet`, `go test ./internal/... ./cmd/...`, and the contract suite, which
 uses `psql` through `CONTRACT_ADMIN_URL` instead of docker), and a macOS job (`cargo check
 --workspace --all-targets`, `cargo test --workspace`). Tests that need the Swift PDF helper skip
 on Linux. Superseded runs on the same branch are cancelled.
