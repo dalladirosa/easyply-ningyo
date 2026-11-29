@@ -5,7 +5,9 @@ agent is doing, a hover card with the pipeline and a Quick Log form (⌘N), and 
 window (left-click the icon) listing every application. The window's Career Memory page
 (tray menu → Career Memory, or the tracker's sidebar) shows the base CV, the career story and
 the verified building blocks tailored CVs use, all from the server: Update CV uploads a PDF,
-.docx or text file and adds what the agent extracts from it, Remove drops a wrong block for good,
+.docx or text file and lists what the agent extracts from it so you can accept or reject each
+item (roles with their bullets, skills, education…) before Apply adds the accepted ones,
+Remove drops a wrong block for good,
 and the story saves itself a moment after you stop typing. Demo mode shows sample content.
 Rust, GPUI 0.2.2 and tray-icon.
 
