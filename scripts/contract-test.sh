@@ -17,7 +17,7 @@ port="${CONTRACT_PORT:-18181}"
 db="career_contract_$$"
 admin="${CONTRACT_ADMIN_URL:-postgres://career:career@127.0.0.1:5433/career}"
 url="${admin%/*}/$db"
-log="$(mktemp -t contract-server)"
+log="$(mktemp "${TMPDIR:-/tmp}/contract-server.XXXXXX")"
 pid=""
 
 # -p easyply: the compose project is named after the repo folder, which copies don't share.
