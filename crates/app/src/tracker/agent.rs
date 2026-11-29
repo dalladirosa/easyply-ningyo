@@ -142,11 +142,23 @@ pub(super) fn model_refs(data: &Value) -> Vec<String> {
         .collect()
 }
 
-/// "commandcode/z-ai/glm-4.6" -> "commandcode / z-ai/glm-4.6".
+/// "commandcode/z-ai/glm-4.6" -> "Command Code · z-ai/glm-4.6": the connection by name, so
+/// models from several connected subscriptions read apart in one list.
 pub(super) fn pretty(r: &str) -> String {
     match r.split_once('/') {
-        Some((p, m)) => format!("{p} / {m}"),
+        Some((p, m)) => format!("{} · {m}", provider_label(p)),
         None => r.to_string(),
+    }
+}
+
+/// The display name of a provider key.
+fn provider_label(p: &str) -> &str {
+    match p {
+        "claude" => "Claude",
+        "codex" => "ChatGPT",
+        "commandcode" => "Command Code",
+        "custom" => "Custom",
+        other => other,
     }
 }
 
@@ -525,10 +537,10 @@ mod tests {
     #[test]
     fn routes_fall_back_like_the_server() {
         let mut d = demo_settings();
-        assert_eq!(effective(&d, Route::Primary), "commandcode / kimi-k2");
-        assert_eq!(effective(&d, Route::Scout), "commandcode / glm-4.6");
+        assert_eq!(effective(&d, Route::Primary), "Command Code · kimi-k2");
+        assert_eq!(effective(&d, Route::Scout), "Command Code · glm-4.6");
         d["scout"] = Value::Null;
-        assert_eq!(effective(&d, Route::Scout), "commandcode / kimi-k2", "scout falls back to primary");
+        assert_eq!(effective(&d, Route::Scout), "Command Code · kimi-k2", "scout falls back to primary");
         d["primary"] = Value::Null;
         assert_eq!(effective(&d, Route::Primary), "server default / demo answers");
         d["default"] = json!({"provider": "openai", "model": "gpt-4o-mini"});
@@ -539,13 +551,16 @@ mod tests {
     }
 
     #[test]
-    fn model_refs_keep_slashes_in_model_ids() {
+    fn models_from_every_connected_provider_share_one_list() {
         let d = json!({"providers": [
+            {"provider": "claude", "models": ["sonnet"]},
+            {"provider": "codex", "models": ["gpt-6.2-sol"]},
             {"provider": "commandcode", "models": ["kimi-k2", "z-ai/glm-5"]},
             {"provider": "custom", "models": []},
         ]});
-        assert_eq!(model_refs(&d), ["commandcode/kimi-k2", "commandcode/z-ai/glm-5"]);
-        assert_eq!(pretty("commandcode/z-ai/glm-5"), "commandcode / z-ai/glm-5");
+        assert_eq!(model_refs(&d), ["claude/sonnet", "codex/gpt-6.2-sol", "commandcode/kimi-k2", "commandcode/z-ai/glm-5"]);
+        assert_eq!(pretty("codex/gpt-6.2-sol"), "ChatGPT · gpt-6.2-sol");
+        assert_eq!(pretty("commandcode/z-ai/glm-5"), "Command Code · z-ai/glm-5", "model ids keep their slashes");
         assert!(provider(&d, "custom").is_some() && provider(&d, "nope").is_none());
     }
 

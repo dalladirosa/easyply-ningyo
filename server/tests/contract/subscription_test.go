@@ -49,3 +49,47 @@ func TestSubscriptionProviderServesTheAgent(t *testing.T) {
 		t.Fatalf("the import did not go through the subscription provider: %v", facts)
 	}
 }
+
+// fakeCodex stands in for the Codex CLI: signed in, messages only, and every answer is a
+// strong fit score.
+const fakeCodex = `#!/bin/sh
+if [ "$1" = "login" ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+cat > /dev/null
+echo '{"type":"thread.started"}'
+echo '{"type":"turn.started"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"score\":88,\"eligible\":true,\"reasons\":[\"scored by codex\"]}"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}'
+`
+
+// Several subscriptions connect side by side, and each role uses the model chosen for it:
+// the CV import (primary) runs on Claude while job scoring (scout) runs on ChatGPT.
+func TestEachRoleUsesItsChosenConnection(t *testing.T) {
+	t.Parallel()
+	u := newUser(t, "multi")
+	dir := t.TempDir()
+	claude, codex := filepath.Join(dir, "claude"), filepath.Join(t.TempDir(), "codex")
+	for path, script := range map[string]string{claude: fakeClaude, codex: fakeCodex} {
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(t, u, "PUT", "/v1/agent/providers/claude", map[string]any{"base_url": claude, "models": []string{"sonnet"}}).expect(t, 204, "connect claude")
+	call(t, u, "PUT", "/v1/agent/providers/codex", map[string]any{"base_url": codex, "models": []string{"gpt-6.2-sol"}}).expect(t, 204, "connect codex")
+	if n := len(list(call(t, u, "GET", "/v1/agent/settings", nil).expect(t, 200, "settings").body, "providers")); n != 2 {
+		t.Fatalf("%d providers connected, want both", n)
+	}
+	call(t, u, "PUT", "/v1/agent/settings", map[string]any{"primary": "claude/sonnet", "scout": "codex/gpt-6.2-sol"}).expect(t, 204, "route")
+
+	doc := str(upload(t, u, "cv.txt", "text/plain", []byte("Jane Doe "+randHex(t))).expect(t, 201, "upload").body, "document", "id")
+	importDoc(t, u, doc)
+	if find(list(call(t, u, "GET", "/v1/profile/facts", nil).body, "facts"), "text", "Subscription skill") == nil {
+		t.Fatal("the primary role did not run on Claude")
+	}
+
+	app := seedApp(t, u, seedJob(t, u, "greenhouse", randHex(t), "Platform Engineer", "Acme", "https://boards.example/"+randHex(t), "Short."), "", "")
+	enqueue(t, u, "evaluate:"+app)
+	detail := waitStatus(t, u, app, "shortlisted")
+	if !slices.Contains(list(detail, "reasons"), any("scored by codex")) {
+		t.Fatalf("the scout role did not run on ChatGPT: %v", list(detail, "reasons"))
+	}
+}
