@@ -33,7 +33,7 @@ OpenAI-compatible endpoint), several connected at once.
 
 ## In progress
 
-- [ ] **Tailored CV per job** — PR not opened yet.
+- [ ] **Tailored CV per job** — [PR #23](https://github.com/dalladirosa/easyply-ningyo/pull/23), in review.
   Prepare tailors a CV in Go (`server/internal/tailor`, ported from the Rust engine with its
   tests, which is deleted): one tailor call, the never-invent check, one verifier call, stored in
   `packages.cv` (or why it failed in `cv_error`). The application detail rechecks it against the
