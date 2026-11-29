@@ -31,7 +31,7 @@ func Normalise(text string) string {
 	out.Grow(len(text))
 	gap := false
 	for _, r := range text {
-		if !alphanumeric(r) {
+		if !Alphanumeric(r) {
 			gap = true
 			continue
 		}
@@ -51,7 +51,8 @@ func Normalise(text string) string {
 	return out.String()
 }
 
-func alphanumeric(r rune) bool {
+// Alphanumeric matches Rust's char::is_alphanumeric (alphabetic or numeric).
+func Alphanumeric(r rune) bool {
 	if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.Other_Alphabetic, r) {
 		return true
 	}

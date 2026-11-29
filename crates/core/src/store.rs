@@ -50,18 +50,7 @@ CREATE TABLE IF NOT EXISTS facts (
     differs INTEGER NOT NULL DEFAULT 0,
     answers TEXT
 );
-CREATE TABLE IF NOT EXISTS tombstones (key TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS tailorings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at INTEGER NOT NULL,
-    company TEXT NOT NULL,
-    role TEXT NOT NULL,
-    post TEXT NOT NULL,
-    requirements_json TEXT NOT NULL,
-    cv_json TEXT NOT NULL,
-    removed_json TEXT NOT NULL,
-    skipped_json TEXT NOT NULL
-);";
+CREATE TABLE IF NOT EXISTS tombstones (key TEXT PRIMARY KEY);";
 
 /// Stores made before `facts.answers` existed get the column.
 fn add_answers_column(conn: &Connection) -> Result<(), StoreError> {

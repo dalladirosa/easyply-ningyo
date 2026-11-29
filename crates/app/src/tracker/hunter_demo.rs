@@ -30,7 +30,7 @@ pub(super) fn skipped() -> Vec<(String, String)> {
 }
 
 /// `/v1/applications/{id}` for a demo match, plus the fields only the design has
-/// (`tags`, `gap`, `cv`, `follow_up`), which live data never carries.
+/// (`tags`, `gap`, `follow_up`), which live data never carries.
 pub(super) fn detail(id: &str, now: DateTime<Utc>) -> Option<Value> {
     let (apps, _) = lists(now);
     let app = apps["applications"].as_array()?.iter().find(|a| a["id"] == id)?.clone();
@@ -51,7 +51,22 @@ pub(super) fn detail(id: &str, now: DateTime<Utc>) -> Option<Value> {
         ("UI Detail You're Proud Of", None),
     ];
     let package: Vec<Value> = fields.iter().map(|(l, v)| json!({"label": l, "value": v})).collect();
-    let cv = |file: &str| json!({"file": file, "proofs": 3, "invented": 0});
+    let cv = |file: &str| {
+        json!({
+            "file": file, "proofs": 5,
+            "summary": [{"text": "Design engineer who builds design systems and ships them in code", "change": "reworded"}],
+            "sections": [
+                {"heading": "Experience", "lines": [
+                    {"text": "Staff Design Engineer, Acme Corp, 2020 to 2024", "change": "same"},
+                    {"text": "Built the Figma, React and SwiftUI design system 40 engineers adopted", "change": "reworded"},
+                    {"text": "Redesigned checkout: +18% conversion, -12% mobile drop-off", "change": "moved"},
+                ]},
+                {"heading": "Skills", "lines": [{"text": "SwiftUI, React, Figma", "change": "same"}]},
+            ],
+            "gaps": ["Next.js App Router leadership"],
+            "removed": [{"text": "Led a team of 12 designers", "reason": "number", "detail": "12"}],
+        })
+    };
     let (location, url, tags, approvals, package, cv) = match id {
         "demo-vercel" => (
             "Remote (US) · $195k–$220k",

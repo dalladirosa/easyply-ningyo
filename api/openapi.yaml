@@ -218,6 +218,23 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '500': {$ref: '#/components/responses/Internal'}
+  /v1/applications/{id}/cv.pdf:
+    parameters:
+      - {$ref: '#/components/parameters/ResourceId'}
+    get:
+      operationId: downloadTailoredCv
+      summary: 'Render the latest package''s tailored CV as an A4 PDF'
+      description: 'Drawn from the lines the profile still backs, under a header of the profile''s current contact facts. 404 when the latest package has no tailored CV; 422 when its text has characters the CV font cannot draw.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/pdf:
+              schema: {type: string, format: binary, x-go-type: '[]byte'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
   /v1/applications/{id}/apply-session:
     parameters:
       - {$ref: '#/components/parameters/ResourceId'}
@@ -1228,7 +1245,7 @@ components:
     ApplicationDetail:
       type: object
       additionalProperties: false
-      required: [id, title, company, location, url, status, score, package, reasons, compensation, notes, submitted_at, approvals, emails, updated_at]
+      required: [id, title, company, location, url, status, score, package, cv, cv_error, reasons, compensation, notes, submitted_at, approvals, emails, updated_at]
       properties:
         id: {type: string, format: uuid, x-go-type: string}
         title: {type: string}
@@ -1238,6 +1255,13 @@ components:
         status: {$ref: '#/components/schemas/ApplicationStatus'}
         score: {type: integer, minimum: 0, maximum: 100, nullable: true}
         package: {type: array, items: {$ref: '#/components/schemas/PackageAnswer'}, nullable: true}
+        cv:
+          description: 'The latest package''s tailored CV, checked again against the profile as it is now; null before one is tailored or when tailoring failed.'
+          oneOf:
+            - {$ref: '#/components/schemas/TailoredCv'}
+            - {$ref: '#/components/schemas/Null'}
+          x-go-type: '*TailoredCv'
+        cv_error: {type: string, nullable: true, description: 'Why the latest package has no tailored CV.'}
         reasons: {type: array, items: {type: string}}
         compensation:
           oneOf:
@@ -1254,6 +1278,47 @@ components:
         updated_at:
           type: string
           description: 'PostgreSQL timestamptz text, not necessarily RFC 3339.'
+    TailoredCv:
+      type: object
+      additionalProperties: false
+      required: [file, summary, sections, gaps, removed, proofs]
+      properties:
+        file: {type: string, description: 'Suggested file name for the PDF.'}
+        summary: {type: array, items: {$ref: '#/components/schemas/CvLine'}}
+        sections: {type: array, items: {$ref: '#/components/schemas/CvSection'}}
+        gaps: {type: array, items: {type: string}, description: 'Job requirements no profile fact meets and no told or not-true answer covers.'}
+        removed: {type: array, items: {$ref: '#/components/schemas/RemovedCvLine'}}
+        proofs: {type: integer, minimum: 0, description: 'Distinct profile facts the CV cites.'}
+    CvSection:
+      type: object
+      additionalProperties: false
+      required: [heading, lines]
+      properties:
+        heading: {type: string, enum: [Experience, Skills, Education]}
+        lines: {type: array, items: {$ref: '#/components/schemas/CvLine'}}
+    CvLine:
+      type: object
+      additionalProperties: false
+      required: [text, change]
+      properties:
+        text: {type: string}
+        change: {$ref: '#/components/schemas/CvLineChange'}
+    CvLineChange:
+      type: string
+      enum: [same, reworded, moved]
+      description: 'same: one fact, word for word, in its profile position; moved: one fact word for word, elsewhere; reworded: anything else.'
+    RemovedCvLine:
+      type: object
+      additionalProperties: false
+      required: [text, reason, detail]
+      properties:
+        text: {type: string}
+        reason: {$ref: '#/components/schemas/CvRemovedReason'}
+        detail: {type: string, nullable: true, description: 'number: the raw token; name: the normalised name; unknown_fact/not_true_fact: the fact id.'}
+    CvRemovedReason:
+      type: string
+      enum: [no_facts, unknown_fact, not_true_fact, number, name, verifier, misplaced, outdated]
+      description: 'Why a line the model wrote is not in the CV. outdated: the profile no longer backs a line it backed when tailored.'
     OpenApplySession:
       type: object
       additionalProperties: false

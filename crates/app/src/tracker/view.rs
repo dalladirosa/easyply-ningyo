@@ -672,8 +672,10 @@ impl TrackerWindow {
     }
 
     fn inspector(&self, cx: &mut Context<Self>) -> Div {
+        // Tailor CV shows the CV itself, so its inspector is wider.
+        let tailor = self.nav == Nav::TailorCv;
         let panel = div()
-            .w(px(266.))
+            .w(px(if tailor { 340. } else { 266. }))
             .h_full()
             .flex_none()
             .flex()
@@ -794,6 +796,13 @@ impl TrackerWindow {
                     .child(n),
             )
         });
+        if tailor {
+            return panel
+                .gap(px(12.))
+                .child(div().flex().flex_col().gap(px(12.)).child(header).child(status).child(divider()))
+                .child(div().id("inspector-cv").flex_1().min_h_0().overflow_y_scroll().child(self.inspector_cv(cx)))
+                .child(self.inspector_actions(r, cx));
+        }
         panel
             .child(
                 div()

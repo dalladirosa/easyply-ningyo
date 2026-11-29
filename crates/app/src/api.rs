@@ -115,9 +115,17 @@ impl Api {
         self.json("GET", "/v1/applications", None)
     }
 
-    /// GET /v1/applications/{id} — job, score, fit reasons, package, approvals.
+    /// GET /v1/applications/{id} — job, score, fit reasons, package, tailored CV, approvals.
     pub fn get_application(&self, id: &str) -> Result<Value, String> {
         self.json("GET", &format!("/v1/applications/{id}"), None)
+    }
+
+    /// GET /v1/applications/{id}/cv.pdf — the latest package's tailored CV as a PDF.
+    pub fn download_cv(&self, id: &str) -> Result<Vec<u8>, String> {
+        let resp = self.req("GET", &format!("/v1/applications/{id}/cv.pdf")).call().map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        resp.into_reader().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(bytes)
     }
 
     /// GET /v1/approvals — pending approvals, oldest first.

@@ -9,6 +9,8 @@ the verified building blocks tailored CVs use, all from the server: Update CV up
 and the story saves itself a moment after you stop typing. Demo mode shows sample content.
 Rust, GPUI 0.2.2 and tray-icon.
 
+Goal, plan and status of the work: [BACKLOG.md](BACKLOG.md).
+
 In Quick Log, enter annual pay separately from its currency. Choose a currency preset or
 enter a three-letter code, and choose Remote, Hybrid, or On-site independently of location.
 

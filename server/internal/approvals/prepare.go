@@ -20,7 +20,7 @@ import (
 func (s *service) prepare(ctx context.Context, task *work.Task) error {
 	app := strings.TrimPrefix(task.Kind, "prepare:")
 	var done bool
-	var title, company, url string
+	var title, company, url, description string
 	var questions json.RawMessage
 	err := store.InTx(ctx, s.db, func(tx pgx.Tx) error {
 		var err error
@@ -31,14 +31,18 @@ func (s *service) prepare(ctx context.Context, task *work.Task) error {
 		if _, err := jobs.SetStatus(ctx, tx, task.UserID, app, jobs.Preparing); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT j.title,j.company,j.url,j.requirements->'questions'
-			FROM jobs j JOIN applications a ON a.job_id=j.id WHERE a.id=$1`, app).Scan(&title, &company, &url, &questions)
+		return tx.QueryRow(ctx, `SELECT j.title,j.company,j.url,j.description,j.requirements->'questions'
+			FROM jobs j JOIN applications a ON a.job_id=j.id WHERE a.id=$1`, app).Scan(&title, &company, &url, &description, &questions)
 	})
 	if done || err != nil {
 		return err
 	}
 	fields := formFields(questions)
 	answers, err := s.draftAnswers(ctx, task.UserID, fields)
+	if err != nil {
+		return err
+	}
+	cv, cvErr, err := s.tailorCV(ctx, task.UserID, title, company, description)
 	if err != nil {
 		return err
 	}
@@ -73,8 +77,8 @@ func (s *service) prepare(ctx context.Context, task *work.Task) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO packages(id,application_id,version,answers,adapter)
-			SELECT $1,$2,COALESCE(MAX(version),0)+1,$3,$4 FROM packages WHERE application_id=$2`, task.ID, app, body, adapter)
+		_, err = tx.Exec(ctx, `INSERT INTO packages(id,application_id,version,answers,adapter,cv,cv_error)
+			SELECT $1,$2,COALESCE(MAX(version),0)+1,$3,$4,$5,$6 FROM packages WHERE application_id=$2`, task.ID, app, body, adapter, cv, cvErr)
 		if err != nil {
 			return err
 		}

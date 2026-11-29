@@ -12,6 +12,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -151,6 +153,10 @@ type Fixture struct{}
 func (Fixture) Complete(_ context.Context, system, user string) (Completion, error) {
 	var text string
 	switch {
+	case strings.HasPrefix(system, "You tailor a CV"):
+		text = fixtureCV(user)
+	case strings.HasPrefix(system, "You check a tailored CV"):
+		text = `{"unsupported":[]}`
 	case strings.Contains(system, "career facts"):
 		text = fmt.Sprintf(`{"candidates":[
 		  {"kind":"summary","text":"Fixture summary %d"},
@@ -170,6 +176,32 @@ func (Fixture) Complete(_ context.Context, system, user string) (Completion, err
 	}
 	return Completion{Text: text, Usage: Usage{InputTokens: (len(system) + len(user)) / 4, OutputTokens: 8}, Model: "fixture"}, nil
 }
+
+// fixtureCV cites every profile fact verbatim as an Experience line, meets one requirement
+// with the first fact and leaves one as a gap.
+func fixtureCV(user string) string {
+	profile, _, _ := strings.Cut(user, "NEVER CLAIM")
+	type line struct {
+		Text    string  `json:"text"`
+		FactIDs []int64 `json:"fact_ids"`
+	}
+	lines := []line{}
+	for _, m := range fixtureFact.FindAllStringSubmatch(profile, -1) {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		lines = append(lines, line{m[2], []int64{id}})
+	}
+	reqs := []line{{"Kubernetes in production", []int64{}}}
+	if len(lines) > 0 {
+		reqs = append(reqs, line{lines[0].Text, lines[0].FactIDs})
+	}
+	out, _ := json.Marshal(map[string]any{
+		"requirements": reqs, "summary": []line{},
+		"sections": []map[string]any{{"heading": "Experience", "lines": lines}},
+	})
+	return string(out)
+}
+
+var fixtureFact = regexp.MustCompile(`(?m)^\[(\d+)\] (.+)$`)
 
 // ---------- OpenAI-compatible -------------------------------------------------
 

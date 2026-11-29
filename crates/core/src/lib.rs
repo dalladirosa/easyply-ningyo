@@ -8,9 +8,6 @@ pub mod reimport;
 pub mod settings;
 #[cfg(feature = "sqlite")]
 pub mod store;
-pub mod tailored;
-#[cfg(feature = "sqlite")]
-pub mod tailoring_store;
 
 pub use pipeline::{transition, ApplicationStatus, TransitionError, Trigger};
 #[cfg(feature = "sqlite")]
