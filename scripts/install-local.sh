@@ -8,6 +8,7 @@
 # Postgres runs in Docker (`docker compose up -d db`; its restart policy brings it back
 # after Docker starts). The server reads its encryption key and gives the island its API
 # token through the login Keychain (LOCAL_BOOTSTRAP=1), so no secrets live in files here.
+# Gmail's Google OAuth client is stored there too: `career-server google-client set`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -94,7 +95,11 @@ EOF
 
 launchctl bootstrap "$domain" "$plist"
 for _ in $(seq 1 50); do
-  curl -sf http://127.0.0.1:8080/health >/dev/null && { echo "career-server is running on 127.0.0.1:8080 (logs: $logs/server.log)"; exit 0; }
+  if curl -sf http://127.0.0.1:8080/health >/dev/null; then
+    echo "career-server is running on 127.0.0.1:8080 (logs: $logs/server.log)"
+    "$home_dir/career-server" google-client status || true
+    exit 0
+  fi
   sleep 0.2
 done
 echo "career-server did not answer yet; see $logs/server.log" >&2
