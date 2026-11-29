@@ -33,38 +33,40 @@ OpenAI-compatible endpoint), several connected at once.
 
 ## In progress
 
-Nothing. Next: Todo 1, tailored CV per job.
+- [ ] **Tailored CV per job** — PR not opened yet.
+  Prepare tailors a CV in Go (`server/internal/tailor`, ported from the Rust engine with its
+  tests, which is deleted): one tailor call, the never-invent check, one verifier call, stored in
+  `packages.cv` (or why it failed in `cv_error`). The application detail rechecks it against the
+  profile as it is now; `GET /v1/applications/{id}/cv.pdf` renders it with DM Sans embedded.
+  Review & Apply and the Tailor CV page show it: reworded and moved lines marked, gaps listed,
+  removed lines with why, Download PDF to ~/Downloads.
 
 ## Todo
 
 In priority order.
 
-1. **Tailored CV per job.** The server never writes one: `packages.resume_text` exists but nothing
-   fills it, and "Prepare" only drafts form answers. A tested Rust engine exists in
-   `crates/agent/src/tailor.rs`, `crates/core/src/tailored.rs` and `crates/agent/src/pdf_out.rs`
-   (tailor call, "never invent" check, verifier call, PDF), unused by the app.
-   - [ ] Port tailoring, the never-invent check and the verifier to Go, inside Prepare; port the Rust tests.
-   - [ ] PDF output in Go with the font embedded.
-   - [ ] Show it in Review & Apply and on the Tailor CV page: changed lines highlighted, gaps listed, download.
-2. **Review step for CV import.** Everything extracted is applied at once today. Show candidates
+1. **Review step for CV import.** Everything extracted is applied at once today. Show candidates
    to accept or reject before applying (the server already supports per-candidate decisions).
-3. **CI on `career-island`.** None runs today (the workflow from #9 went to the old
+2. **CI on `career-island`.** None runs today (the workflow from #9 went to the old
    `dalladirosa/ningyo` branch). GitHub Actions with a Postgres service: Go vet and tests, the
    contract suite, `cargo check` and app tests.
-4. **Gmail in the installed server.** `scripts/install-local.sh` passes no
+3. **Gmail in the installed server.** `scripts/install-local.sh` passes no
    `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, so connecting Gmail fails. Needs a Google Cloud
    OAuth client; keep the secret in the Keychain, not the launch agent plist.
-5. **Feedback memory.** Learn from skip reasons, edits to drafted answers and replies; distil
+4. **Feedback memory.** Learn from skip reasons, edits to drafted answers and replies; distil
    short preference notes you approve; feed them into scoring and drafting.
-6. **Survive a reboot.** Confirm Docker Desktop opens at login and the launch agent recovers
+5. **Survive a reboot.** Confirm Docker Desktop opens at login and the launch agent recovers
    once Postgres answers; test with a real reboot.
-7. **Finish the code review.** Read line by line the Go packages that only had a `user_id`
+6. **Finish the code review.** Read line by line the Go packages that only had a `user_id`
    scan: `jobs` list and routes, `snapshot`, `evaluate`, profile facts/imports/preferences,
    `approvals/answers.go`.
 
 Later:
 
 - [ ] Assisted apply: per-ATS skills, browser tools, approval gates (plan step 6).
+- [ ] Answer a CV gap in place (I have it / not true / skip), as the Rust engine's UI did; today a
+  `told` or `not_true` fact added in Career Memory closes the gap on the next view.
+- [ ] Attach the tailored CV to the form's `resume` field instead of asking for it.
 - [ ] Planning loop for multi-step goals ("find 5 fintech roles, research, tailor, queue them").
 - [ ] `Memory.md` view of Career Memory you can read, edit and load back.
 - [ ] Usage guard for ChatGPT (Codex reports no usage today).
@@ -79,6 +81,7 @@ Later:
   Claude uses its plan for the same work.
 - Running the subscription CLIs headlessly for background work uses the user's own login; whether
   the providers allow this much automated use isn't confirmed.
+- The tailored CV has only run against the fixture model; no real model has tailored one yet.
 
 ## Done
 
