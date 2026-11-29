@@ -127,6 +127,9 @@ func (b board) addURL(w http.ResponseWriter, r *http.Request, u httpx.User) erro
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return apperr.Invalid("an http(s) job url is required")
 	}
+	if utf8.RuneCountInString(url) > 2000 {
+		return apperr.Invalid("url is limited to 2000 characters")
+	}
 	if utf8.RuneCountInString(note) > 1000 {
 		return apperr.Invalid("note is limited to 1000 characters")
 	}
