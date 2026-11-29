@@ -307,6 +307,24 @@ func (e CandidateDecision) Valid() bool {
 	}
 }
 
+// Defines values for CandidateDtoSkipReason.
+const (
+	CandidateDtoSkipReasonDuplicate CandidateDtoSkipReason = "duplicate"
+	CandidateDtoSkipReasonRemoved   CandidateDtoSkipReason = "removed"
+)
+
+// Valid indicates whether the value is a known member of the CandidateDtoSkipReason enum.
+func (e CandidateDtoSkipReason) Valid() bool {
+	switch e {
+	case CandidateDtoSkipReasonDuplicate:
+		return true
+	case CandidateDtoSkipReasonRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CvLineChange.
 const (
 	CvLineChangeMoved    CvLineChange = "moved"
@@ -1021,8 +1039,14 @@ type CandidateDto struct {
 	MatchKey string            `json:"match_key"`
 	RoleMeta *RoleMeta         `json:"role_meta,omitempty"`
 	Section  ProfileSection    `json:"section"`
-	Text     string            `json:"text"`
+
+	// SkipReason Set while the import awaits review when apply would skip this candidate: duplicate = the profile already has the fact; removed = the user deleted it before, so imports never bring it back. Absent otherwise.
+	SkipReason *CandidateDtoSkipReason `json:"skip_reason,omitempty"`
+	Text       string                  `json:"text"`
 }
+
+// CandidateDtoSkipReason Set while the import awaits review when apply would skip this candidate: duplicate = the profile already has the fact; removed = the user deleted it before, so imports never bring it back. Absent otherwise.
+type CandidateDtoSkipReason string
 
 // ClosedRole defines model for ClosedRole.
 type ClosedRole struct {

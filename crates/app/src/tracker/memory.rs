@@ -2,14 +2,15 @@
 //! tailored CV is cut from. Data is the server's profile: the newest upload in
 //! `/v1/documents` is the base CV, `/v1/profile/facts` holds the blocks, and the story is one
 //! `told` fact with source `story`, so the agent drafts from it like any other fact.
-//! "Update CV" uploads a file and applies what the server extracts from it; the story saves
+//! "Update CV" uploads a file and lists what the server extracts from it for review: each
+//! candidate is accepted or rejected before anything becomes a fact. The story saves
 //! itself shortly after typing stops. In demo mode the page shows the design's fixture and
 //! nothing is saved.
 
 use super::hunter::run;
 use super::{Page, TrackerWindow};
 use crate::api::ApiSource;
-use career_protocol::facts::{FactDto, FactKind, NewFactDto};
+use career_protocol::facts::{FactDto, FactKind, ImportBatchDto, NewFactDto, ProfileSection};
 use gpui::{Context, PathPromptOptions, SharedString};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -196,36 +197,210 @@ pub struct MemorySync {
     rev: u64,
     /// A story save is on the wire; another waits for it so the story is created once.
     in_flight: bool,
-    /// A CV upload and import is running.
+    /// A CV upload and extraction is running, or the reviewed import is being applied.
     pub busy: bool,
+    /// Extracted candidates awaiting the user's decisions.
+    pub review: Option<ImportReview>,
     /// Last action's result: (ok, message).
     pub note: Option<(bool, SharedString)>,
 }
 
-/// Uploads the CV, waits for the server to extract it and applies the result. Returns how
-/// many facts were new. Blocking: runs on the background executor.
-fn import_cv(source: &ApiSource, path: &Path, file: &str, content_type: &str) -> Result<i64, String> {
+/// Why apply would skip a candidate, as the server reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// The profile already has this fact.
+    Duplicate,
+    /// The user removed this fact before; imports never bring it back.
+    Removed,
+}
+
+impl Skip {
+    pub fn label(self) -> &'static str {
+        match self {
+            Skip::Duplicate => "Already in Career Memory",
+            Skip::Removed => "You removed this before",
+        }
+    }
+}
+
+/// One extracted candidate and the user's decision on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewItem {
+    pub id: String,
+    pub kind: FactKind,
+    pub section: ProfileSection,
+    pub text: String,
+    pub org: Option<String>,
+    pub dates: Option<String>,
+    /// Set when apply would skip it anyway: the item is shown rejected and cannot be accepted.
+    pub skip: Option<Skip>,
+    pub accept: bool,
+}
+
+/// One line of the review list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewRow {
+    Heading(&'static str),
+    /// `nested`: a bullet shown under its role.
+    Item { idx: usize, nested: bool },
+}
+
+/// The sections in reading order, with their headings.
+const REVIEW_SECTIONS: [(ProfileSection, &str); 7] = [
+    (ProfileSection::Experience, "EXPERIENCE"),
+    (ProfileSection::Summary, "SUMMARY"),
+    (ProfileSection::Contact, "CONTACT"),
+    (ProfileSection::Skills, "SKILLS"),
+    (ProfileSection::Education, "EDUCATION"),
+    (ProfileSection::Extras, "PROJECTS, CERTIFICATIONS & MORE"),
+    (ProfileSection::ToldUser, "TOLD BY YOU"),
+];
+
+/// A CV import waiting for the user's review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportReview {
+    pub batch: String,
+    pub file: String,
+    /// The document this import uploaded, when it did not exist before: cancelling removes it
+    /// again so it does not become the base CV.
+    pub fresh_doc: Option<String>,
+    pub items: Vec<ReviewItem>,
+}
+
+fn same_org(a: &Option<String>, b: &Option<String>) -> bool {
+    let norm = |o: &Option<String>| o.as_deref().map(|o| o.trim().to_lowercase()).filter(|o| !o.is_empty());
+    norm(a).is_some() && norm(a) == norm(b)
+}
+
+impl ImportReview {
+    /// The review of an extracted batch. A candidate is accepted unless the server says apply
+    /// would skip it.
+    pub fn new(batch: ImportBatchDto, file: String, fresh_doc: Option<String>) -> ImportReview {
+        let items = batch
+            .candidates
+            .into_iter()
+            .map(|c| {
+                let skip = match c.skip_reason.as_deref() {
+                    Some("duplicate") => Some(Skip::Duplicate),
+                    Some("removed") => Some(Skip::Removed),
+                    _ => None,
+                };
+                let meta = c.role_meta.unwrap_or_default();
+                ReviewItem {
+                    id: c.id,
+                    kind: c.kind,
+                    section: c.section,
+                    text: c.text,
+                    org: meta.org.filter(|o| !o.trim().is_empty()),
+                    dates: meta.dates.filter(|d| !d.trim().is_empty()),
+                    accept: skip.is_none(),
+                    skip,
+                }
+            })
+            .collect();
+        ImportReview { batch: batch.id, file, fresh_doc, items }
+    }
+
+    /// The list grouped by section; a role's bullets follow it, nested.
+    pub fn rows(&self) -> Vec<ReviewRow> {
+        let mut rows = Vec::with_capacity(self.items.len() + REVIEW_SECTIONS.len());
+        for (section, heading) in REVIEW_SECTIONS {
+            let idxs: Vec<usize> = (0..self.items.len()).filter(|&i| self.items[i].section == section).collect();
+            if idxs.is_empty() {
+                continue;
+            }
+            rows.push(ReviewRow::Heading(heading));
+            if section != ProfileSection::Experience {
+                rows.extend(idxs.into_iter().map(|idx| ReviewRow::Item { idx, nested: false }));
+                continue;
+            }
+            let is_role = |i: &usize| self.items[*i].kind == FactKind::Role;
+            let mut placed = vec![false; self.items.len()];
+            for role in idxs.iter().filter(|i| is_role(i)) {
+                rows.push(ReviewRow::Item { idx: *role, nested: false });
+                for bullet in idxs.iter().filter(|i| !is_role(i)) {
+                    if !placed[*bullet] && same_org(&self.items[*bullet].org, &self.items[*role].org) {
+                        placed[*bullet] = true;
+                        rows.push(ReviewRow::Item { idx: *bullet, nested: true });
+                    }
+                }
+            }
+            // Bullets of a role the extractor never listed.
+            rows.extend(
+                idxs.iter().filter(|i| !is_role(i) && !placed[**i]).map(|&idx| ReviewRow::Item { idx, nested: false }),
+            );
+        }
+        rows
+    }
+
+    /// Candidates that will be applied.
+    pub fn accepted(&self) -> usize {
+        self.items.iter().filter(|i| i.accept).count()
+    }
+
+    pub fn accept_all(&mut self) {
+        for item in self.items.iter_mut().filter(|i| i.skip.is_none()) {
+            item.accept = true;
+        }
+    }
+
+    /// Sets one decision; a candidate the server would skip stays rejected.
+    pub fn decide(&mut self, idx: usize, accept: bool) {
+        if let Some(item) = self.items.get_mut(idx).filter(|i| i.skip.is_none()) {
+            item.accept = accept;
+        }
+    }
+}
+
+/// The result line after Apply: `applied` facts were new; `rejected` candidates were not wanted.
+fn applied_note(applied: i64, rejected: usize) -> String {
+    let facts = match applied {
+        0 => "no new facts".to_string(),
+        1 => "1 new fact".to_string(),
+        n => format!("{n} new facts"),
+    };
+    match rejected {
+        0 => format!("CV indexed — {facts}"),
+        r => format!("CV indexed — {facts}, {r} left out"),
+    }
+}
+
+/// Uploads the CV and waits for the server to extract it. Returns the review to show; nothing
+/// becomes a fact until the user applies it. Blocking: runs on the background executor.
+fn extract_cv(source: &ApiSource, path: &Path, file: &str, content_type: &str) -> Result<ImportReview, String> {
     let len = std::fs::metadata(path).map_err(|e| format!("cannot read the file: {e}"))?.len();
     if len > CV_MAX_BYTES {
         return Err("the file is over 10 MB".into());
     }
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
     let api = source.api().ok_or("Not signed in to the server")?;
+    let known = api.list_documents()?;
     let doc = api.upload_document(file, content_type, &bytes)?;
+    let existed = known["documents"].as_array().is_some_and(|d| d.iter().any(|d| d["id"].as_str() == Some(&doc)));
+    let fresh_doc = (!existed).then(|| doc.clone());
     let batch = api.start_import(&doc)?;
     let deadline = Instant::now() + IMPORT_TIMEOUT;
     loop {
         std::thread::sleep(IMPORT_POLL);
-        let import = &api.get_import(&batch)?["import"];
-        match import["status"].as_str() {
-            Some("extracted" | "reviewed") => return api.apply_import(&batch),
-            Some("failed") => return Err(import["error"].as_str().unwrap_or("extraction failed").to_string()),
+        let import = api.get_import(&batch)?;
+        match import.status.as_str() {
+            "extracted" | "reviewed" => return Ok(ImportReview::new(import, file.to_string(), fresh_doc)),
+            "failed" => return Err(import.error.unwrap_or_else(|| "extraction failed".into())),
             _ if Instant::now() >= deadline => {
                 return Err("the server is still reading it; try again in a few minutes".into())
             }
             _ => {}
         }
     }
+}
+
+/// Sends every decision, then applies the import. Returns how many facts were new.
+fn apply_review(source: &ApiSource, review: &ImportReview) -> Result<i64, String> {
+    let api = source.api().ok_or("Not signed in to the server")?;
+    for item in &review.items {
+        api.decide_candidate(&review.batch, &item.id, item.accept)?;
+    }
+    api.apply_import(&review.batch)
 }
 
 impl TrackerWindow {
@@ -381,17 +556,100 @@ impl TrackerWindow {
         };
         let file = path.file_name().map_or_else(|| "CV".into(), |n| n.to_string_lossy().into_owned());
         self.memory_sync.busy = true;
-        self.memory_say(true, format!("Indexing {file} — this takes a minute"));
+        self.memory_sync.review = None;
+        self.memory_say(true, format!("Reading {file} — this takes a minute"));
         run(
             cx,
-            move || import_cv(&source, &path, &file, content_type),
+            move || extract_cv(&source, &path, &file, content_type),
             |this, result, cx| {
                 this.memory_sync.busy = false;
                 match result {
-                    Ok(0) => this.memory_say(true, "CV indexed — nothing new to add"),
-                    Ok(1) => this.memory_say(true, "CV indexed — 1 new fact"),
-                    Ok(n) => this.memory_say(true, format!("CV indexed — {n} new facts")),
+                    Ok(review) if review.items.is_empty() => {
+                        this.memory_say(true, "Nothing to add: no facts found in the CV");
+                        this.memory_discard_upload(review.fresh_doc, cx);
+                    }
+                    Ok(review) => {
+                        this.memory_say(true, format!("Review what was found in {}, then Apply", review.file));
+                        this.memory_sync.review = Some(review);
+                    }
                     Err(e) => this.memory_say(false, format!("CV not indexed: {e}")),
+                }
+                this.memory_refresh(cx);
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    /// Accept or reject one candidate in the review.
+    pub(super) fn memory_decide(&mut self, idx: usize, accept: bool, cx: &mut Context<Self>) {
+        if self.memory_sync.busy {
+            return;
+        }
+        if let Some(review) = &mut self.memory_sync.review {
+            review.decide(idx, accept);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn memory_accept_all(&mut self, cx: &mut Context<Self>) {
+        if self.memory_sync.busy {
+            return;
+        }
+        if let Some(review) = &mut self.memory_sync.review {
+            review.accept_all();
+            cx.notify();
+        }
+    }
+
+    /// Drops the review: nothing is added, and an upload this import made is removed again.
+    pub(super) fn memory_cancel_review(&mut self, cx: &mut Context<Self>) {
+        if self.memory_sync.busy {
+            return;
+        }
+        let Some(review) = self.memory_sync.review.take() else { return };
+        self.memory_say(true, "Import cancelled — nothing was added");
+        self.memory_discard_upload(review.fresh_doc, cx);
+        cx.notify();
+    }
+
+    /// Deletes the document an abandoned import uploaded, so it is not taken for the base CV.
+    fn memory_discard_upload(&mut self, doc: Option<String>, cx: &mut Context<Self>) {
+        let (Some(doc), Some(source)) = (doc, self.memory_api()) else { return };
+        run(
+            cx,
+            move || source.api().ok_or("Not signed in to the server".to_string())?.delete_document(&doc),
+            |this, result, cx| {
+                if let Err(e) = result {
+                    this.memory_say(false, format!("Could not remove the unused upload: {e}"));
+                }
+                this.memory_refresh(cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Apply: send each decision, then add the accepted candidates as facts.
+    pub(super) fn memory_apply_review(&mut self, cx: &mut Context<Self>) {
+        let (Some(source), Some(review)) = (self.memory_api(), self.memory_sync.review.clone()) else { return };
+        if self.memory_sync.busy {
+            return;
+        }
+        self.memory_sync.busy = true;
+        self.memory_say(true, "Adding the accepted facts…");
+        let rejected = review.items.len() - review.accepted();
+        run(
+            cx,
+            move || apply_review(&source, &review),
+            move |this, result, cx| {
+                this.memory_sync.busy = false;
+                match result {
+                    Ok(applied) => {
+                        this.memory_sync.review = None;
+                        this.memory_say(true, applied_note(applied, rejected));
+                    }
+                    // The review stays, so Apply can be tried again.
+                    Err(e) => this.memory_say(false, format!("Could not apply the import: {e}")),
                 }
                 this.memory_refresh(cx);
                 cx.notify();
@@ -485,7 +743,7 @@ pub fn story_lines(text: &str, cursor: Option<usize>) -> Vec<StoryLine<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use career_protocol::facts::RoleMeta;
+    use career_protocol::facts::{CandidateDto, RoleMeta};
     use serde_json::json;
 
     fn fact(id: i64, kind: FactKind, text: &str, source: &str, org: Option<&str>) -> FactDto {
@@ -532,6 +790,100 @@ mod tests {
                 (Some(6), "Project", Source::BaseCv),
             ]
         );
+    }
+
+    fn candidate(id: &str, kind: FactKind, text: &str, org: Option<&str>, skip: Option<&str>) -> CandidateDto {
+        CandidateDto {
+            id: id.into(),
+            section: kind.section(),
+            kind,
+            text: text.into(),
+            role_meta: org.map(|o| RoleMeta { org: Some(o.into()), ..RoleMeta::default() }),
+            match_key: String::new(),
+            decision: "pending".into(),
+            skip_reason: skip.map(String::from),
+        }
+    }
+
+    fn review(candidates: Vec<CandidateDto>) -> ImportReview {
+        let batch = ImportBatchDto { id: "b1".into(), status: "extracted".into(), candidates, error: None };
+        ImportReview::new(batch, "cv.pdf".into(), None)
+    }
+
+    #[test]
+    fn review_accepts_everything_the_server_would_apply() {
+        let r = review(vec![
+            candidate("1", FactKind::Skill, "Rust", None, Some("duplicate")),
+            candidate("2", FactKind::Skill, "Go", None, None),
+            candidate("3", FactKind::Skill, "Perl", None, Some("removed")),
+        ]);
+        let state: Vec<_> = r.items.iter().map(|i| (i.accept, i.skip)).collect();
+        assert_eq!(state, [(false, Some(Skip::Duplicate)), (true, None), (false, Some(Skip::Removed))]);
+        assert_eq!(r.accepted(), 1);
+    }
+
+    #[test]
+    fn decisions_stick_and_skipped_candidates_stay_rejected() {
+        let mut r = review(vec![
+            candidate("1", FactKind::Skill, "Rust", None, Some("duplicate")),
+            candidate("2", FactKind::Skill, "Go", None, None),
+            candidate("3", FactKind::Skill, "C", None, None),
+        ]);
+        r.decide(1, false);
+        r.decide(0, true);
+        assert_eq!(r.items.iter().map(|i| i.accept).collect::<Vec<_>>(), [false, false, true]);
+        r.accept_all();
+        assert_eq!(r.items.iter().map(|i| i.accept).collect::<Vec<_>>(), [false, true, true]);
+        r.decide(9, true); // out of range is ignored
+    }
+
+    #[test]
+    fn review_groups_by_section_with_bullets_under_their_role() {
+        let r = review(vec![
+            candidate("s", FactKind::Skill, "Rust", None, None),
+            candidate("r1", FactKind::Role, "Engineer", Some("Acme"), None),
+            candidate("b1", FactKind::Bullet, "Shipped x", Some("acme "), None),
+            candidate("r2", FactKind::Role, "Lead", Some("Beta"), None),
+            candidate("b2", FactKind::Bullet, "Led y", Some("Beta"), None),
+            candidate("b3", FactKind::Bullet, "Orphan", Some("Gamma"), None),
+            candidate("u", FactKind::Summary, "Hello", None, None),
+        ]);
+        let ids: Vec<String> = r
+            .rows()
+            .into_iter()
+            .map(|row| match row {
+                ReviewRow::Heading(h) => h.to_string(),
+                ReviewRow::Item { idx, nested } => format!("{}{}", if nested { ">" } else { "" }, r.items[idx].id),
+            })
+            .collect();
+        assert_eq!(ids, ["EXPERIENCE", "r1", ">b1", "r2", ">b2", "b3", "SUMMARY", "u", "SKILLS", "s"]);
+    }
+
+    #[test]
+    fn review_reads_the_servers_import_json() {
+        let batch: ImportBatchDto = serde_json::from_value(json!({
+            "id": "b", "status": "extracted",
+            "candidates": [
+                { "id": "1", "section": "experience", "kind": "role", "text": "Senior Engineer", "match_key": "k",
+                  "decision": "pending", "role_meta": { "org": "Fixture Co", "title": "Senior Engineer", "dates": "2020-2024" } },
+                { "id": "2", "section": "skills", "kind": "skill", "text": "Rust", "match_key": "k2",
+                  "decision": "pending", "role_meta": {}, "skip_reason": "duplicate" },
+            ],
+        }))
+        .unwrap();
+        let r = ImportReview::new(batch, "cv.txt".into(), None);
+        assert_eq!(
+            (r.items[0].org.as_deref(), r.items[0].dates.as_deref(), r.items[0].accept),
+            (Some("Fixture Co"), Some("2020-2024"), true)
+        );
+        assert_eq!((r.items[1].skip, r.items[1].accept), (Some(Skip::Duplicate), false));
+    }
+
+    #[test]
+    fn result_note_counts_applied_facts() {
+        assert_eq!(applied_note(0, 0), "CV indexed — no new facts");
+        assert_eq!(applied_note(1, 0), "CV indexed — 1 new fact");
+        assert_eq!(applied_note(4, 2), "CV indexed — 4 new facts, 2 left out");
     }
 
     #[test]

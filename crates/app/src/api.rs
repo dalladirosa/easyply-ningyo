@@ -4,7 +4,7 @@
 
 use crate::session::Session;
 use career_core::Settings;
-use career_protocol::facts::{FactDto, NewFactDto};
+use career_protocol::facts::{FactDto, ImportBatchDto, NewFactDto};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::PathBuf;
@@ -306,14 +306,30 @@ impl Api {
         resp["import"]["id"].as_str().map(String::from).ok_or_else(|| "import returned no id".into())
     }
 
-    /// GET /v1/imports/{id} — `{import: {status, candidates, error}}`.
-    pub fn get_import(&self, id: &str) -> Result<Value, String> {
-        self.json("GET", &format!("/v1/imports/{id}"), None)
+    /// GET /v1/imports/{id} — status and candidates (with the server's decisions so far).
+    pub fn get_import(&self, id: &str) -> Result<ImportBatchDto, String> {
+        #[derive(serde::Deserialize)]
+        struct Batch {
+            import: ImportBatchDto,
+        }
+        self.json::<Batch>("GET", &format!("/v1/imports/{id}"), None).map(|b| b.import)
     }
 
-    /// POST /v1/imports/{id}/apply — accepts every candidate; returns how many facts were new.
+    /// PATCH /v1/imports/{id}/candidates/{cid} — accept or reject one candidate.
+    pub fn decide_candidate(&self, import: &str, candidate: &str, accept: bool) -> Result<(), String> {
+        let decision = if accept { "accept" } else { "reject" };
+        self.send("PATCH", &format!("/v1/imports/{import}/candidates/{candidate}"), Some(json!({ "decision": decision })))
+    }
+
+    /// POST /v1/imports/{id}/apply — adds the accepted candidates (pending ones count as
+    /// accepted) as facts; returns how many facts were new.
     pub fn apply_import(&self, id: &str) -> Result<i64, String> {
         let resp: Value = self.json("POST", &format!("/v1/imports/{id}/apply"), None)?;
         resp["applied"].as_i64().ok_or_else(|| "apply returned no count".into())
+    }
+
+    /// DELETE /v1/documents/{id}.
+    pub fn delete_document(&self, id: &str) -> Result<(), String> {
+        self.send("DELETE", &format!("/v1/documents/{id}"), None)
     }
 }
