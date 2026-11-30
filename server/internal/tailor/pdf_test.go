@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -19,8 +20,8 @@ var buildHelper sync.Once
 // text extracts the PDF's text with the server's own PDFKit helper.
 func text(t *testing.T, pdf []byte) string {
 	t.Helper()
-	if _, err := exec.LookPath("swiftc"); err != nil {
-		t.Skip("Swift compiler unavailable")
+	if _, err := exec.LookPath("swiftc"); err != nil || runtime.GOOS != "darwin" {
+		t.Skip("PDFKit helper needs macOS and the Swift compiler")
 	}
 	root, err := filepath.Abs("../../..")
 	if err != nil {

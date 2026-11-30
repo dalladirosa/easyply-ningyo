@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [career-island]
+  push:
+    branches: [career-island]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Go server (vet, tests, contract)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: career
+          POSTGRES_PASSWORD: career
+          POSTGRES_DB: career
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U career -d career"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://career:career@127.0.0.1:5432/career
+      CONTRACT_ADMIN_URL: postgres://career:career@127.0.0.1:5432/career
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: gofmt
+        working-directory: server
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+      - name: go vet
+        working-directory: server
+        run: go vet ./...
+      - name: go test
+        working-directory: server
+        run: go test ./internal/... ./cmd/... -count=1
+      - name: Contract suite
+        run: scripts/contract-test.sh
+
+  app:
+    name: Rust app (check, tests)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check
+        run: cargo check --locked --workspace --all-targets
+      - name: cargo test
+        run: cargo test --locked --workspace

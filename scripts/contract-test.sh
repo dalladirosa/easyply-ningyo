@@ -6,19 +6,28 @@
 #   scripts/contract-test.sh -v -run TestQuickLog  # args go to `go test`
 #
 # CONTRACT_PORT picks the port (default 18181), so several runs can share the machine.
-# Needs the docker-compose Postgres on 127.0.0.1:5433 (`docker compose up -d db`).
+# Locally it needs the docker-compose Postgres on 127.0.0.1:5433 (`docker compose up -d db`).
+# In CI (or anywhere else) set CONTRACT_ADMIN_URL to a Postgres URL ending in an existing
+# database, e.g. postgres://career:career@127.0.0.1:5432/career; the script then uses `psql`
+# instead of docker to create and drop its throwaway database.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 port="${CONTRACT_PORT:-18181}"
 db="career_contract_$$"
-admin="postgres://career:career@127.0.0.1:5433/career"
-url="postgres://career:career@127.0.0.1:5433/$db"
-log="$(mktemp -t contract-server)"
+admin="${CONTRACT_ADMIN_URL:-postgres://career:career@127.0.0.1:5433/career}"
+url="${admin%/*}/$db"
+log="$(mktemp "${TMPDIR:-/tmp}/contract-server.XXXXXX")"
 pid=""
 
 # -p easyply: the compose project is named after the repo folder, which copies don't share.
-psql_admin() { docker compose -p easyply -f "$root/docker-compose.yml" exec -T db psql -q -U career -d career -c "$1"; }
+psql_admin() {
+  if [[ -n "${CONTRACT_ADMIN_URL:-}" ]]; then
+    psql -q -v ON_ERROR_STOP=1 "$admin" -c "$1"
+  else
+    docker compose -p easyply -f "$root/docker-compose.yml" exec -T db psql -q -U career -d career -c "$1"
+  fi
+}
 
 cleanup() {
   [[ -n "$pid" ]] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true
